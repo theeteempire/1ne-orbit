@@ -3738,7 +3738,7 @@ static void draw_shop_content(Ui* ui) {
             /* URL + status pill, right-aligned on the tab row. */
             snprintf(line, sizeof(line), "http://%s:%u%s%s", ipbuf,
                      g_transfer_server ? (unsigned)st.port : 7777u,
-                     g_transfer_server ? "  Code: " : "", st.pair_code);
+                     g_transfer_server ? (ds_guest?"  Guest files / Remote code: ":"  Code: ") : "", st.pair_code);
             int urlw = ui_text_width(ui, line, 13) + 24;
             if (urlw < 220) urlw = 220;
             const int stw = 62;
@@ -7951,11 +7951,11 @@ static void draw_workspace(Ui* ui) {
         else draw_pill_outline(ui,x,76,250,42,tabs[i],15,COLOR_OUTLINE,COLOR_MUTED);
         touch_add(x,76,250,42,TCH_WORKSPACE_TAB,i+1);
     }
-    workspace_button(ui,1062,76,186,"B  Store",0);
+    workspace_button(ui,1062,76,186,"B  Workspace",0);
     char line[512];int count=g_workspace_view==1?g_marked_count:g_workspace_view==2?(int)g_files.count:0;
     if(g_workspace_selected>=count)g_workspace_selected=count?count-1:0;
     if(g_workspace_selected<0)g_workspace_selected=0;
-    if(g_workspace_view==1||g_workspace_view==2) {
+    if(g_workspace_view==1) {
         if(g_workspace_view==1)snprintf(line,sizeof line,"%d queued packages - install in selection order",count);
         else snprintf(line,sizeof line,"SD:/%s  |  %d entries%s",g_files.relative,count,g_files.truncated?" (first 1024)":"");
         ui_text_truncated(ui,36,140,line,16,COLOR_TEXT,1200);
@@ -7968,11 +7968,6 @@ static void draw_workspace(Ui* ui) {
                 snprintf(line,sizeof line,"%02d   %s",i+1,p?p->title:g_marked[i]);
                 ui_text_truncated(ui,48,y+13,line,16,COLOR_TEXT,890);
                 ui_text(ui,1010,y+14,p?"Queued":"Unavailable",13,p?COLOR_MUTED:COLOR_RED);
-            } else {
-                FbEntry* e=&g_files.entries[i];
-                snprintf(line,sizeof line,"%s   %s",e->dir?"DIR":"FILE",e->name);
-                ui_text_truncated(ui,48,y+13,line,16,e->dir?COLOR_ACCENT:COLOR_TEXT,890);
-                if(!e->dir) {format_byte_size(e->size,line,sizeof line);ui_text(ui,1010,y+14,line,13,COLOR_MUTED);}
             }
             touch_add(32,y,1216,43,TCH_WORKSPACE_ROW,i);
         }
@@ -7982,14 +7977,6 @@ static void draw_workspace(Ui* ui) {
             workspace_button(ui,278,580,240,"X  Remove item",2);
             workspace_button(ui,534,580,230,"Y  Clear queue",3);
             ui_text(ui,32,638,"Failed or cancelled items stay queued. Queue is saved on SD.",14,COLOR_MUTED);
-        } else {
-            workspace_button(ui,32,580,184,"A  Open",1);
-            workspace_button(ui,226,580,184,"ZL  Parent",4);
-            workspace_button(ui,420,580,184,"X  Rename",2);
-            workspace_button(ui,614,580,184,"Y  Folder",3);
-            workspace_button(ui,808,580,184,"ZR  Copy",5);
-            workspace_button(ui,1002,580,246,"-  Trash (rename)",6);
-            ui_text(ui,32,638,"Browse all SD. Writes: switch (except protected folders), allnrostore/files. Copy max 64 MiB.",13,COLOR_MUTED);
         }
     } else {
         MtpServerStatus m;memset(&m,0,sizeof m);mtp_server_get_status(&m);
@@ -8001,7 +7988,7 @@ static void draw_workspace(Ui* ui) {
         snprintf(vals[0],sizeof vals[0],"%s (packet %lu bytes; not a measured link rate)",mtp_server_link_label(m.link_mps),(unsigned long)m.link_mps);
         snprintf(vals[1],sizeof vals[1],"%s / %s%s%s",m.running?"Running":"Stopped",m.configured?"Configured":"Not configured",m.error[0]?" / ":"",m.error);
         snprintf(vals[2],sizeof vals[2],"PC %llu bytes / SD %llu bytes  |  %llu B/s",m.bytes_to_pc,m.bytes_to_switch,m.speed_bps);
-        snprintf(vals[3],sizeof vals[3],"%s / %d active connections",g_transfer_server?"Paired LAN service":"Stopped",net.active_transfers);
+        snprintf(vals[3],sizeof vals[3],"%s / %d active connections",g_transfer_server?(ds_guest?"Guest file access":"Paired LAN service"):"Stopped",net.active_transfers);
         snprintf(vals[4],sizeof vals[4],"Sent %llu / received %llu bytes",(unsigned long long)net.bytes_sent,(unsigned long long)net.bytes_recv);
         snprintf(vals[5],sizeof vals[5],"%s",free_text);
         snprintf(vals[6],sizeof vals[6],"%d entries / v%s / %s",g_manifest.count,APP_VERSION,catalog_sync_active()?"syncing":"idle");
@@ -8080,6 +8067,15 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
             draw_shop(g_ui);return;}
     }
     if((down&HidNpadButton_B)||key_exit){workspace_action(fm_menu?28:0);return;}
+    if(g_workspace_view==2&&fm_menu){
+        int old=fm_choice;
+        if((nav&HidNpadButton_Up)||key_up)fm_choice=(fm_choice+9)%10;
+        if((nav&HidNpadButton_Down)||key_down)fm_choice=(fm_choice+1)%10;
+        if((down&HidNpadButton_A)||key_accept){workspace_action(fm_command(fm_choice));return;}
+        if(down&HidNpadButton_X){workspace_action(28);return;}
+        if(old!=fm_choice)draw_shop(g_ui);
+        return;
+    }
     if(g_workspace_view==4){
         int prev=g_workspace_selected;
         if(nav&(HidNpadButton_Left|HidNpadButton_Right))g_workspace_selected^=1;

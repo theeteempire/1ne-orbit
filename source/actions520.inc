@@ -15,7 +15,7 @@ static bool fm_action(int action){
     fm_menu=false;fm_velocity=0;
     if(action>=4000){
         int i=action-4000;
-        if(i<(int)g_files.count){g_workspace_selected=i;fm_menu=true;}
+        if(i<(int)g_files.count||!g_files.count){g_workspace_selected=i;fm_choice=g_files.count?0:5;fm_menu=true;}
     }else if(action>=2000){
         int i=action-2000;
         if(i<(int)g_files.count){fm_mark[i]=!fm_mark[i];fm_count+=fm_mark[i]?1:-1;g_workspace_selected=i;}

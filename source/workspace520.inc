@@ -1,5 +1,9 @@
 static bool fm_mark[FB_MAX],fm_menu,fm_grid,fm_reverse,fm_move;
-static int fm_count,fm_clip_count;
+static int fm_count,fm_clip_count,fm_choice;
+static int fm_command(int index){
+    int ids[]={1,2000+g_workspace_selected,2,27,23,22,3,5,6,28};
+    return ids[index];
+}
 static float fm_top,fm_velocity;
 static char fm_clip[FB_MAX][256],fm_source[FB_PATH];
 static void fm_reset(void){
@@ -95,13 +99,13 @@ static void ds_files(Ui* u){
     ui_text_truncated(u,42,683,g_status,16,DS_BLUE,1170);
     if(fm_menu){
         touch_targets_clear();touch_add(0,0,1280,720,TCH_WORKSPACE_ACTION,28);
-        ui_rect_rounded(u,26,175,320,462,16,DS_BG);
-        ui_rect_rounded_outline(u,26,175,320,462,16,2,DS_BLUE);
-        const char* opts[]={"Open / Info","Select","Rename","Copy","Move","Duplicate as...","Move to trash","Close"};
-        int ids[]={1,2000+g_workspace_selected,2,27,23,5,6,28};
-        for(int j=0;j<8;j++){
-            ui_text(u,54,196+56*j,opts[j],19,j==6?RGBA8(255,144,135,255):DS_WHITE);
-            touch_add(30,180+j*56,310,55,TCH_WORKSPACE_ACTION,ids[j]);
+        ui_rect_rounded(u,26,115,320,570,16,DS_BG);
+        ui_rect_rounded_outline(u,26,115,320,570,16,2,DS_BLUE);
+        const char* opts[]={"Open / Info","Select","Rename","Copy","Move","Paste","New folder","Duplicate as...","Move to trash","Close"};
+        for(int j=0;j<10;j++){
+            if(j==fm_choice)ui_rect_rounded(u,34,121+j*56,304,54,10,DS_HI);
+            ui_text(u,54,136+56*j,opts[j],19,j==8?RGBA8(255,144,135,255):DS_WHITE);
+            touch_add(30,120+j*56,310,55,TCH_WORKSPACE_ACTION,fm_command(j));
         }
     }
 }
