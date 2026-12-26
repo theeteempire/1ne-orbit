@@ -3,7 +3,7 @@ No full-file allocation; speed refers only to the local pipe/disk, not USB.
 """
 import hashlib, os, struct, subprocess, tempfile, time
 from mtp_test import Host, PipePair, MPS, BIN, STORAGE, OK, CMD, DATA, RESP, mtp_str, object_info
-def run(size, legacy=False, wire=None):
+def run(size, legacy=False, wire=None, manifest=False):
     with tempfile.TemporaryDirectory(dir=os.environ.get("MTP_TEST_DIR", ".")) as root:
         with tempfile.TemporaryFile() as logs:
             p = subprocess.Popen([BIN, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -14,7 +14,7 @@ def run(size, legacy=False, wire=None):
                 name="boundary.bin"
                 props=(struct.pack("<I I H H", 2,0,0xDC07,0xffff)+mtp_str(name)
                        +struct.pack("<I H H Q",0,0xDC04,8,size))
-                if legacy:
+                if manifest:
                     expected = hashlib.sha256()
                     block = bytes(range(256))*4096
                     for start in range(0,size,len(block)):
@@ -68,4 +68,7 @@ if __name__=="__main__":
     run(1<<32, wire=0)
     run((1<<32)+1, wire=13)
     run((1<<32)+MPS-12, legacy=True, wire=11)
+    run((1<<32)+1, legacy=True, wire=0)
+    run((1<<32)+13, legacy=True, wire=25)
+    run((1<<32)+MPS-12, legacy=True, wire=11, manifest=True)
     run((1<<32)+2)

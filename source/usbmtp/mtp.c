@@ -528,6 +528,8 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
      * a stalled >4 GiB copy from a PC, so report rate and where the time goes. */
     uint64_t t0 = status_now_ms(), t_sink = 0, next_report = 256ull << 20;
     bool hdr_logged = false, size_mismatch = false;
+    const bool explorer_stream = track && hint == LEN_UNKNOWN;
+    uint32_t wire_length = 0;
     const uint32_t chunk = track && mps >= 1024 ? g_rx_sz : g_buf_sz;
 
     /* Data that arrived glued to the command packet is the start of this
@@ -595,12 +597,12 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                     status_log("!! header len=%u type=%u op=%04x tid=%u want=%u", len, type, op, id, tid);
                     return TP_ERROR;
                 }
-                /* Windows sentinel lengths and libmtp wrap are ambiguous.
-                 * Only independent metadata can authorize a final rename. */
-                if (track && hint == LEN_UNKNOWN) {
-                    status_log("!! no exact size: len=%08x tid=%u; use .ns2verify", len, id);
-                    size_mismatch = true;
-                    sink = NULL;
+                /* Explorer can announce UINT32_MAX via SendObjectInfo
+                 * without providing ObjectSize. A finite wire length can
+                 * itself wrap, so never stop at the low 32 bits. */
+                if (explorer_stream) {
+                    wire_length = len;
+                    status_log("rx Explorer stream tid=%u header=%08x", id, len);
                 } else if (track && hint >= UINT32_MAX - 12u &&
                            (len == 0 || len == 11 || len == (uint32_t)(hint + 12))) {
                     expected = hint;
@@ -672,6 +674,18 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
         }
 
         if (done) {
+            if (explorer_stream) {
+                /* A normal short USB packet or ZLP ends the stream. Never
+                 * infer EOF from timeout, cancellation or disconnect. A
+                 * sentinel alone cannot prove the original source length. */
+                const bool sentinel = wire_length == 0 || wire_length == 11 ||
+                                      wire_length == UINT32_MAX;
+                const bool terminal = short_pkt && !header_only && hdr_have == 12;
+                size_mismatch = !terminal || res->got < UINT32_MAX ||
+                                (!sentinel && (uint32_t)(res->got + 12) != wire_length);
+                status_log("rx Explorer end bytes=%llu terminal=%d length_ok=%d",
+                           (unsigned long long)res->got, terminal, !size_mismatch);
+            }
             res->complete = !size_mismatch && (hdr_have == 12) && (expected == LEN_UNKNOWN || res->got == expected);
             return TP_OK;
         }
@@ -1155,16 +1169,6 @@ static void create_object(const req_t *rq, resp_t *rs, uint32_t parent,
         status_log("New folder %s", name);
     } else {
         if (exists && S_ISDIR(st.st_mode)) { rs->code = RC_GeneralError; return; }
-        /* Never consume several GiB only to reject an unverifiable stream.
-         * Re-read the manifest at SendObject, before opening the stage. */
-        if (size == LEN_UNKNOWN) {
-            VerifySidecar check;
-            if (verify_sidecar_read(path, &check) != 1) {
-                status_log("!! no exact upload size; copy <file>.ns2verify first");
-                rs->code = RC_IncompleteTransfer;
-                return;
-            }
-        }
         /* Refuse up front if it obviously won't fit. */
         if (size != LEN_UNKNOWN) {
             char root[OBJ_PATH_MAX];
@@ -1403,14 +1407,14 @@ static int op_send_object(const req_t *rq, resp_t *rs)
     char stage[OBJ_PATH_MAX] = {0};
     const char *slash = strrchr(path, '/');
     int slot = -1;
-    if (slash && verify >= 0 && hint != LEN_UNKNOWN) for (unsigned attempt = 0; attempt < 128; ++attempt) {
+    if (slash && verify >= 0) for (unsigned attempt = 0; attempt < 128; ++attempt) {
         int n = snprintf(stage, sizeof(stage), "%.*s/.allnro-%08x-%03u.part",
                          (int)(slash-path), path, h, attempt);
         if (n < 0 || (size_t)n >= sizeof(stage)) break;
         slot = sf_open_stage(stage, hint == LEN_UNKNOWN ? 0 : hint);
         if (slot >= 0 || errno != EEXIST) break;
     }
-    int open_err = verify < 0 ? EINVAL : hint == LEN_UNKNOWN ? 0 : (errno ? errno : EIO);
+    int open_err = verify < 0 ? EINVAL : (errno ? errno : EIO);
     mtp_sfsink_t f = { slot, 0, slot < 0 ? open_err : 0, 0, verify > 0 ? &hash : NULL };
     status_xfer_begin(DIR_TO_SWITCH, name, hint);
     uint64_t t_xfer = status_now_ms();
@@ -1447,10 +1451,7 @@ static int op_send_object(const req_t *rq, resp_t *rs)
         /* Never leave a truncated file that looks complete. */
         if (slot >= 0) unlink(stage);
         objdb_remove(h);
-        if (hint == LEN_UNKNOWN) {
-            status_log("!! missing size: send .ns2verify first");
-            rs->code = RC_IncompleteTransfer;
-        } else if (slot < 0 || f.err) {
+        if (slot < 0 || f.err) {
             status_log("!! SD   %s: write failed (%s)", name,
                        f.err == EFBIG ? "file > 4 GiB on FAT32?" : f.err == ENOSPC ? "SD full" : "I/O error");
             rs->code = (f.err == ENOSPC) ? RC_StoreFull : (f.err == EFBIG ? RC_ObjectTooLarge : RC_GeneralError);

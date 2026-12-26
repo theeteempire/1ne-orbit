@@ -281,7 +281,10 @@ def run(root, mps_label):
     # > 4 GiB style: unknown size announced, terminated by short packet
     payload = rnd.randbytes(2 * (1 << 20) + 333)
     rc, rp, _ = h.op(0x100C, (STORAGE, 0xFFFFFFFF), data_out=object_info("unknown_len.bin", 0xFFFFFFFF))
-    check(rc == 0x2007 and not os.path.exists(os.path.join(root, "unknown_len.bin")), "reject unverified stream")
+    check(rc == OK, "accept Explorer without sidecar")
+    rc, _, _ = h.op(0x100D, (), data_out=payload, unknown_len=True)
+    check(rc == 0x2007 and not os.path.exists(os.path.join(root, "unknown_len.bin")),
+          "reject premature end of large Explorer stream")
     import hashlib
     for valid in (False, True):
         name = f"verified_{valid}.bin"
@@ -406,7 +409,7 @@ def run(root, mps_label):
         print("  responder log tail:\n    " + "\n    ".join(l for l in err.splitlines() if l.startswith(("LOG", "TOTALS")))[-1500:])
 
 
-def run_interrupted_upload(root):
+def run_interrupted_upload(root, unknown=False):
     env = dict(os.environ, MTP_MPS=str(MPS))
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1")
     proc = subprocess.Popen([BIN, root], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -415,12 +418,12 @@ def run_interrupted_upload(root):
     try:
         rc, _, _ = h.op(0x1002, (1,))
         check(rc == OK, "open a fresh transfer session")
-        name, size = "cancelled-upload.bin", 3 * (1 << 20)
+        name, size = "cancelled-upload.bin", 0xffffffff if unknown else 3 * (1 << 20)
         rc, _, _ = h.op(0x100C, (STORAGE, 0xFFFFFFFF), data_out=object_info(name, size))
         check(rc == OK, "reserve a file for an interrupted copy")
         h.tid += 1
         h.out_transfer(struct.pack("<IHHI", 12, CMD, 0x100D, h.tid))
-        h.out_transfer(struct.pack("<IHHI", 12 + size, DATA, 0x100D, h.tid) + b"x" * (MPS - 12))
+        h.out_transfer(struct.pack("<IHHI", 11 if unknown else 12 + size, DATA, 0x100D, h.tid) + b"x" * (MPS - 12))
         deadline = time.monotonic() + 3
         while not any(n.startswith(".allnro-") for n in os.listdir(root)) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -459,6 +462,7 @@ if __name__ == "__main__":
     try:
         run(root, f"mps={MPS}")
         run_interrupted_upload(root)
+        run_interrupted_upload(root, unknown=True)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(f"\n{CHECKS - len(FAILS)}/{CHECKS} checks passed in {time.time() - t:.1f}s")
