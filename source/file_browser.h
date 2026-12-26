@@ -16,4 +16,5 @@ int fb_parent(FileBrowser*,const char*);
 int fb_mkdir(const FileBrowser*,const char*,const char*);
 int fb_rename(const FileBrowser*,const char*,size_t,const char*);
 int fb_copy(const FileBrowser*,const char*,size_t,const char*);
+int fb_paste(const FileBrowser*,const char*,const char*,const char*,bool);
 #endif

@@ -70,6 +70,7 @@ typedef struct {
 } UlFile;
 
 struct TransferServer {
+    bool guest;
     _Atomic bool running;
     _Atomic bool listening;
     uint16_t port;
@@ -1212,7 +1213,12 @@ static void handle_client(TransferServer* s, int fd) {
     if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
         handle_pairing(s, fd, buf); return;
     }
-    if (!paired_request(s, buf)) {
+    /* Guest mode is explicitly enabled on the console for this run.
+     * Keep remote control, logs and destructive management paired. */
+    bool file_route = !strcmp(path,"/api/list") || !strcmp(path,"/api/stat") ||
+        !strcmp(path,"/api/info") || !strcmp(path,"/api/status") || !strcmp(path,"/api/jobs") ||
+        !strncmp(path,"/ul/",4) || !strncmp(path,"/dl/",4);
+    if (!(s->guest && file_route) && !paired_request(s, buf)) {
         if (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)
             send_simple(fd, 401, "Unauthorized", "text/html", "<p>Pair with the console first. <a href='/'>Open All NRO Store</a></p>");
         else send_json_error(fd, 401, "password required");
@@ -1345,6 +1351,12 @@ static void server_thread(void* arg) {
             svcSleepThread(10000000ULL);
             continue;
         }
+        if (s->guest) {
+            uint32_t ip = ntohl(addr.sin_addr.s_addr);
+            if ((ip>>24)!=10 && (ip>>20)!=0xac1 && (ip>>16)!=0xc0a8) {
+                close(cfd); continue;
+            }
+        }
         struct timeval tv; tv.tv_sec = 10; tv.tv_usec = 0;
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
@@ -1400,7 +1412,7 @@ static void server_thread(void* arg) {
     }
 }
 
-int transfer_server_start(TransferServer** out, uint16_t port, char* err, size_t err_size) {
+int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char* err, size_t err_size) {
     if (!out) return -1;
     *out = NULL;
     TransferServer* s = (TransferServer*)calloc(1, sizeof(TransferServer));
@@ -1412,6 +1424,7 @@ int transfer_server_start(TransferServer** out, uint16_t port, char* err, size_t
     mutexInit(&s->ul_lock);
     ts_lock_init();
     for (int i = 0; i < TS_MAX_CONN; i++) { s->conn_fd[i] = -1; s->conn_busy[i] = 0; s->conn_started[i] = 0; }
+    s->guest = guest;
     s->port = port ? port : 8181;
     random_hex(s->pair_code, 8);
     random_hex(s->session_token, 16);

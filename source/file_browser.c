@@ -102,11 +102,13 @@ int fb_rename(const FileBrowser* f,const char* root,size_t i,const char* name) {
     if(lstat(b,&st)==0||errno!=ENOENT)return -1; /* never overwrite */
     return rename(a,b);
 }
-int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name) {
+static int transfer_entry(const FileBrowser* f,const char* root,const char* from,const char* name,bool move) {
     char a[FB_PATH*2],b[FB_PATH*2];struct stat st;
-    if(i>=f->count||f->entries[i].dir||!writable_child(f,root,f->entries[i].name,a,sizeof a)||!writable_child(f,root,name,b,sizeof b)||
-       lstat(a,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<0||(uint64_t)st.st_size>64ULL*1024*1024)return -1;
+    if(!fb_writable(from)||!fb_join(a,sizeof a,root,from)||!writable_child(f,root,name,b,sizeof b)||
+       lstat(a,&st)!=0||(!S_ISREG(st.st_mode)&&!(move&&S_ISDIR(st.st_mode)))||st.st_size<0)return -1;
     struct stat dest; if(lstat(b,&dest)==0||errno!=ENOENT)return -1;
+    if(move)return rename(a,b);
+    if((uint64_t)st.st_size>64ULL*1024*1024)return -1;
     char tmp[FB_PATH*2+32];int n=snprintf(tmp,sizeof tmp,"%s.allnro-partial",b);
     if(n<0||(size_t)n>=sizeof tmp)return -1;
     FILE* in=fopen(a,"rb");if(!in)return -1;
@@ -117,4 +119,13 @@ int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name) {
     if(ferror(in)||copied!=(uint64_t)st.st_size)ok=false;
     free(buf);fclose(in);if(fflush(out)!=0)ok=false;if(fclose(out)!=0)ok=false;
     if(!ok||lstat(b,&dest)==0||errno!=ENOENT||rename(tmp,b)!=0){remove(tmp);return -1;}return 0;
+}
+
+int fb_paste(const FileBrowser* f,const char* root,const char* from,const char* name,bool move) {
+    return transfer_entry(f,root,from,name,move);
+}
+int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name) {
+    char rel[FB_PATH];
+    if(i>=f->count||!relative_child(f,f->entries[i].name,rel,sizeof rel))return -1;
+    return transfer_entry(f,root,rel,name,false);
 }

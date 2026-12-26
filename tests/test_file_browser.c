@@ -17,6 +17,11 @@ int main(void) {
     assert(!fb_writable("switch/ALLNROSTORE/data")&&!fb_writable("kaihen/plugins/ftpd")&&!fb_writable("switch"));
     assert(fb_rename(f,dir,0,"old")!=0);assert(fb_rename(f,dir,2,"example")!=0);
     assert(!fb_copy(f,dir,2,"copy.txt"));assert(fb_copy(f,dir,2,"copy.txt")!=0);
+    assert(!fb_paste(f,dir,"switch/data.txt","second.txt",false));
+    assert(fb_paste(f,dir,"switch/second.txt","data.txt",true)!=0);
+    assert(fb_paste(f,dir,"../escape","more",true)!=0);
+    assert(!fb_paste(f,dir,"switch/second.txt","moved.txt",true));
+    assert(!unlink("switch/moved.txt"));
     assert(!fb_rename(f,dir,2,"data.txt.trash"));assert(!fb_mkdir(f,dir,"new"));assert(fb_mkdir(f,dir,"../escape")!=0);
     assert(!fb_scan(f,dir));assert(!fb_parent(f,dir));assert(!strcmp(f->relative,""));
     fp=fopen("switch/copy.txt","rb");assert(fp);char b[8]={0};assert(fread(b,1,4,fp)==4&&!strcmp(b,"data"));fclose(fp);

@@ -131,7 +131,7 @@ int mtp_server_start(const char* root_path, char* err, size_t err_size) {
 #ifdef APP_VERSION
     g_cfg.version = APP_VERSION;
 #else
-    g_cfg.version = "5.1.1";
+    g_cfg.version = "5.2.0";
 #endif
     g_cfg.serial = g_serial;
     g_cfg.stop = &g_stop;
@@ -298,6 +298,10 @@ void mtp_server_get_status(MtpServerStatus* out) {
             start = status.log_head - STATUS_LOG_LINES;
         for (uint32_t i = start; i < status.log_head; i++) {
             const char* line = status.log[i % STATUS_LOG_LINES];
+            /* Avoid opening and closing an SD log for every progress
+             * sample while the same volume is receiving a large file. */
+            if (status.state == ST_TRANSFER && strncmp(line, "rx: ", 4)==0 &&
+                strstr(line, "ms in SD")) continue;
             if (line && line[0])
                 usb_log("mtp: %s", line);
         }
