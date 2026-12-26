@@ -25,6 +25,7 @@
 #include "objdb.h"
 #include "dataset.h"
 #include "shared_file.h"
+#include "verify_sidecar.h"
 #include "status.h"
 
 #include <errno.h>
@@ -143,11 +144,20 @@ enum {
 #define STORAGE_ID      0x00010001u
 #define ALL_HANDLES     0xFFFFFFFFu
 #define LEN_UNKNOWN     UINT64_MAX
-#ifdef __SWITCH__
-#define BUF_SZ_MAX      (8u << 20)   /* 8 MiB USB 3.0 SuperSpeed ping-pong DMA buffers */
-#else
-#define BUF_SZ_MAX      (1u << 20)
+#ifndef NS2USB_BUFFER_MIB
+#define NS2USB_BUFFER_MIB 1
 #endif
+#if NS2USB_BUFFER_MIB != 1 && NS2USB_BUFFER_MIB != 2 && NS2USB_BUFFER_MIB != 4
+#error "NS2USB_BUFFER_MIB must be 1, 2 or 4"
+#endif
+#ifndef NS2USB_RX_MIB
+#define NS2USB_RX_MIB NS2USB_BUFFER_MIB
+#endif
+#if NS2USB_RX_MIB < NS2USB_BUFFER_MIB || NS2USB_RX_MIB > 8
+#error "invalid USB receive buffer limit"
+#endif
+#define BUF_SZ_MAX (NS2USB_RX_MIB * (1u << 20))
+static uint32_t g_rx_sz;
 #define ALIGN_BLK       (1u << 20)   /* 1 MiB: fewer, larger fsFileWrite calls -> higher sustained MB/s */
 #define CMD_BUF_SZ      0x1000u
 #define XFER_TIMEOUT_MS 60000u
@@ -503,7 +513,7 @@ typedef struct {
  * Even when the sink fails (disk full) the whole phase is drained, because
  * the host will not listen for our response until it has sent everything.
  */
-static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, bool track)
+static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, bool track, uint32_t tid)
 {
     const uint32_t mps = tp_max_packet();
     uint8_t  hdr[12];
@@ -518,6 +528,9 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
      * a stalled >4 GiB copy from a PC, so report rate and where the time goes. */
     uint64_t t0 = status_now_ms(), t_sink = 0, next_report = 256ull << 20;
     bool hdr_logged = false, size_mismatch = false;
+    const bool explorer_stream = track && hint == LEN_UNKNOWN;
+    uint32_t wire_length = 0;
+    const uint32_t chunk = track && mps >= 1024 ? g_rx_sz : g_buf_sz;
 
     /* Data that arrived glued to the command packet is the start of this
      * phase; serve it before touching the endpoint. */
@@ -530,15 +543,11 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                               (unsigned)carry);
     }
 
-    /* First read: exact size if we know it; otherwise one packet, which is
-     * enough to learn the length without risking an over-read. */
+    /* Bulk for uploads, one packet for metadata with no length hint. */
     uint32_t post = 0;
     if (!carry) {
-        /* When the size is unknown (>4 GiB) the host streams a large chunk at
-         * once, so posting a single 1 KiB packet makes usb:ds refuse the URB
-         * (observed: r=-4 right after posts=1 last=1024). Post a full buffer. */
-        post = (hint != LEN_UNKNOWN && hint + 12 < g_buf_sz) ? round_up((uint32_t)hint + 12, mps)
-             : g_buf_sz;
+        post = hint == LEN_UNKNOWN ? (track ? chunk : mps) :
+               hint < chunk - 12 ? round_up((uint32_t)hint + 12, mps) : chunk;
         if ((r = tp_read_begin(g_buf[cur], post))) {
             if (track) status_log("!! rx: post %u failed r=%d (before any data)", post, r);
             return r;
@@ -582,32 +591,37 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
             pos = take;
             if (hdr_have == 12) {
                 uint32_t len = rd32(hdr);
-                if (rd16(hdr + 4) != CT_DATA) {                  /* host skipped the data phase */
-                    status_log("!! rx: unexpected container type %u (len %u) at data phase; "
-                               "hdr %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
-                               (unsigned)rd16(hdr + 4), (unsigned)rd32(hdr),
-                               hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[5],
-                               hdr[6], hdr[7], hdr[8], hdr[9], hdr[10], hdr[11]);
+                uint16_t type = rd16(hdr + 4), op = rd16(hdr + 6);
+                uint32_t id = rd32(hdr + 8);
+                if (type != CT_DATA || (track && (op != OP_SendObject || id != tid))) {
+                    status_log("!! header len=%u type=%u op=%04x tid=%u want=%u", len, type, op, id, tid);
                     return TP_ERROR;
                 }
-                if (len != 0xFFFFFFFFu) {
-                    if (len < 12) return TP_ERROR;
+                /* Explorer can announce UINT32_MAX via SendObjectInfo
+                 * without providing ObjectSize. A finite wire length can
+                 * itself wrap, so never stop at the low 32 bits. */
+                if (explorer_stream) {
+                    wire_length = len;
+                    status_log("rx Explorer stream tid=%u header=%08x", id, len);
+                } else if (track && hint >= UINT32_MAX - 12u &&
+                           (len == 0 || len == 11 || len == (uint32_t)(hint + 12))) {
+                    expected = hint;
+                } else if (len == UINT32_MAX) {
+                    expected = hint;
+                } else {
+                    if (len < 12) {
+                        status_log("!! invalid len=%u tid=%u", len, id);
+                        return TP_ERROR;
+                    }
                     expected = len - 12;
                     size_mismatch = hint != LEN_UNKNOWN && expected != hint;
-                } else if (hint != LEN_UNKNOWN) {
-                    /* >4 GiB transfer announced with exact 64-bit size via SendObjectPropList. */
-                    expected = hint;
                 }
                 res->expected = expected;
                 header_only = (pos == n);
                 if (track && !hdr_logged) {
                     hdr_logged = true;
-                    if (len == 0xFFFFFFFFu)
-                        status_log("rx: data phase open-ended (>4 GiB), hint=%s, first read %u",
-                                   hint == LEN_UNKNOWN ? "unknown" : "known", (unsigned)n);
-                    else
-                        status_log("rx: data phase %u bytes in the header, first read %u",
-                                   (unsigned)len, (unsigned)n);
+                    status_log("rx header=%08x tid=%u hint=%llu first=%u", len, id,
+                               (unsigned long long)hint, n);
                 }
             }
         }
@@ -622,13 +636,13 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
         bool done;
         if (hdr_have < 12)                                       done = n == 0;
         else if (expected != LEN_UNKNOWN && res->got + pay >= expected) done = true;
-        else if (short_pkt && !header_only && expected == LEN_UNKNOWN) done = true;
+        else if (short_pkt && !header_only && (track || expected == LEN_UNKNOWN)) done = true;
         else if (short_pkt && !header_only && n == 0)             done = true;
         else                                                     done = false;
 
         if (!done) {
             /* Post the next read before touching the disk so USB keeps going. */
-            uint32_t next = g_buf_sz;
+            uint32_t next = chunk;
             if (expected != LEN_UNKNOWN) {
                 uint64_t rem = expected - (res->got + pay);
                 if (rem < next) next = round_up((uint32_t)rem, mps);
@@ -660,6 +674,18 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
         }
 
         if (done) {
+            if (explorer_stream) {
+                /* A normal short USB packet or ZLP ends the stream. Never
+                 * infer EOF from timeout, cancellation or disconnect. A
+                 * sentinel alone cannot prove the original source length. */
+                const bool sentinel = wire_length == 0 || wire_length == 11 ||
+                                      wire_length == UINT32_MAX;
+                const bool terminal = short_pkt && !header_only && hdr_have == 12;
+                size_mismatch = !terminal || res->got < UINT32_MAX ||
+                                (!sentinel && (uint32_t)(res->got + 12) != wire_length);
+                status_log("rx Explorer end bytes=%llu terminal=%d length_ok=%d",
+                           (unsigned long long)res->got, terminal, !size_mismatch);
+            }
             res->complete = !size_mismatch && (hdr_have == 12) && (expected == LEN_UNKNOWN || res->got == expected);
             return TP_OK;
         }
@@ -671,7 +697,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
 static int drain_data(void)
 {
     rx_result_t res;
-    return rx_stream(LEN_UNKNOWN, NULL, NULL, &res, false);
+    return rx_stream(LEN_UNKNOWN, NULL, NULL, &res, false, 0);
 }
 
 static int dbuf_sink(void *ctx, const uint8_t *data, uint32_t n)
@@ -687,7 +713,7 @@ static int recv_dataset(bool *ok)
 {
     rx_result_t res;
     dbuf_reset(&g_db);
-    int r = rx_stream(LEN_UNKNOWN, dbuf_sink, &g_db, &res, false);
+    int r = rx_stream(LEN_UNKNOWN, dbuf_sink, &g_db, &res, false, 0);
     *ok = (r == TP_OK) && res.complete && !res.sink_failed;
     return r;
 }
@@ -1301,11 +1327,13 @@ typedef struct {
     uint64_t offset;
     int      err;
     uint32_t carry;
+    VerifyHash *hash;
 } mtp_sfsink_t;
 
 static int mtp_sf_sink(void *ctx, const uint8_t *data, uint32_t n)
 {
     mtp_sfsink_t *f = ctx;
+    if (f->hash && !verify_hash_update(f->hash, data, n)) { f->err = EIO; return -1; }
     if (f->carry) {
         uint32_t fill = ALIGN_BLK - f->carry;
         if (n < fill) {
@@ -1360,7 +1388,17 @@ static int op_send_object(const req_t *rq, resp_t *rs)
         return r;
     }
     const uint32_t h = g_pend_handle;
-    const uint64_t hint = g_pend_size;
+    uint64_t hint = g_pend_size;
+    VerifySidecar manifest;
+    VerifyHash hash = {0};
+    int verify = verify_sidecar_read(path, &manifest);
+    if (verify > 0) {
+        if (hint == LEN_UNKNOWN || (manifest.size > UINT32_MAX && hint == (uint32_t)manifest.size))
+            hint = manifest.size;
+        if (hint != manifest.size) verify = -1;
+        else if (!verify_hash_start(&hash)) { verify_hash_close(&hash); verify = -1; }
+    }
+    if (verify < 0) status_log("!! invalid or conflicting .ns2verify");
     g_pend_valid = false;
     snprintf(name, sizeof(name), "%s", objdb_get(h)->name);
 
@@ -1369,19 +1407,28 @@ static int op_send_object(const req_t *rq, resp_t *rs)
     char stage[OBJ_PATH_MAX] = {0};
     const char *slash = strrchr(path, '/');
     int slot = -1;
-    if (slash) for (unsigned attempt = 0; attempt < 128; ++attempt) {
+    if (slash && verify >= 0) for (unsigned attempt = 0; attempt < 128; ++attempt) {
         int n = snprintf(stage, sizeof(stage), "%.*s/.allnro-%08x-%03u.part",
                          (int)(slash-path), path, h, attempt);
         if (n < 0 || (size_t)n >= sizeof(stage)) break;
         slot = sf_open_stage(stage, hint == LEN_UNKNOWN ? 0 : hint);
         if (slot >= 0 || errno != EEXIST) break;
     }
-    mtp_sfsink_t f = { slot, 0, 0, 0 };
+    int open_err = verify < 0 ? EINVAL : (errno ? errno : EIO);
+    mtp_sfsink_t f = { slot, 0, slot < 0 ? open_err : 0, 0, verify > 0 ? &hash : NULL };
     status_xfer_begin(DIR_TO_SWITCH, name, hint);
     uint64_t t_xfer = status_now_ms();
     rx_result_t res;
-    int r = rx_stream(hint, (slot >= 0) ? mtp_sf_sink : NULL, &f, &res, true);
+    int r = rx_stream(hint, (slot >= 0) ? mtp_sf_sink : NULL, &f, &res, true, rq->tid);
 
+    if (verify > 0) {
+        unsigned char digest[VERIFY_SHA_LEN];
+        if (!verify_hash_end(&hash, digest) || memcmp(digest, manifest.sha, sizeof(digest))) {
+            status_log("!! upload SHA-256 mismatch");
+            res.sink_failed = true;
+        }
+        verify_hash_close(&hash);
+    }
     if (slot >= 0 && r == TP_OK && !f.err && !res.sink_failed && res.complete) {
         if (mtp_sf_flush(&f) < 0) res.sink_failed = true;
     }
@@ -1409,7 +1456,7 @@ static int op_send_object(const req_t *rq, resp_t *rs)
                        f.err == EFBIG ? "file > 4 GiB on FAT32?" : f.err == ENOSPC ? "SD full" : "I/O error");
             rs->code = (f.err == ENOSPC) ? RC_StoreFull : (f.err == EFBIG ? RC_ObjectTooLarge : RC_GeneralError);
         } else {
-            status_log("!! SD   %s: transfer incomplete", name);
+            status_log("!! incomplete tid=%u stage=%d rx=%d", rq->tid, slot, r);
             rs->code = RC_IncompleteTransfer;
         }
         /* Why it stopped: transport result, byte counts, and the read shape of
@@ -1684,7 +1731,7 @@ static int op_send_partial_object(const req_t *rq, resp_t *rs)
     filesink_t f = { open(path, O_WRONLY), 0, 0 };
     if (f.fd >= 0 && lseek(f.fd, (off_t)off, SEEK_SET) < 0) { close(f.fd); f.fd = -1; }
     rx_result_t res;
-    int r = rx_stream(rq->p[3], f.fd >= 0 ? file_sink : NULL, &f, &res, false);
+    int r = rx_stream(rq->p[3], f.fd >= 0 ? file_sink : NULL, &f, &res, false, 0);
     if (f.fd >= 0 && r == TP_OK && !f.err && !res.sink_failed) {
         if (file_sink_flush(&f) < 0) res.sink_failed = true;
     }
@@ -1885,7 +1932,7 @@ static int op_turbo_write_chunk(const req_t *rq, resp_t *rs)
     turbo_io_t t = { slot, off, 0, 0 };
     status_net_begin(DIR_TO_SWITCH, name, fsize);
     rx_result_t res;
-    int r = rx_stream(hint, turbo_sf_sink, &t, &res, false);
+    int r = rx_stream(hint, turbo_sf_sink, &t, &res, false, 0);
     if (r == TP_OK && !t.err && !res.sink_failed && res.complete) {
         if (turbo_sf_flush(&t) < 0) res.sink_failed = true;
     }
@@ -2186,8 +2233,7 @@ bool mtp_init(const mtp_config_t *cfg)
 {
     g_cfg = *cfg;
     sf_init();
-    /* Try 8 MiB USB 3.0 SuperSpeed ping-pong DMA buffers first, then 4 MiB -> 1 MiB. */
-    static const uint32_t k_sizes[] = { BUF_SZ_MAX, (4u << 20), (1u << 20) };
+    static const uint32_t k_sizes[] = { 8u << 20, 4u << 20, 2u << 20, 1u << 20 };
     g_buf[0] = g_buf[1] = NULL;
     g_buf_sz = 0;
     for (size_t i = 0; i < sizeof(k_sizes) / sizeof(k_sizes[0]); i++) {
@@ -2198,7 +2244,8 @@ bool mtp_init(const mtp_config_t *cfg)
         if (a && b) {
             g_buf[0] = a;
             g_buf[1] = b;
-            g_buf_sz = sz;
+            g_rx_sz = sz;
+            g_buf_sz = sz < (NS2USB_BUFFER_MIB << 20) ? sz : (NS2USB_BUFFER_MIB << 20);
             break;
         }
         free(a);
@@ -2241,6 +2288,7 @@ void mtp_run(void)
             connected = true;
             status_set_speed(tp_max_packet());
             status_set_state(ST_CONNECTED);
+            status_log("rx buffer=%u packet=%u", tp_max_packet() >= 1024 ? g_rx_sz : g_buf_sz, tp_max_packet());
             status_log("PC connected (%s)", tp_max_packet() >= 1024 ? "USB 3 SuperSpeed" : "USB 2 High-Speed");
         }
 
@@ -2295,7 +2343,7 @@ void mtp_run(void)
             /* Stalled or garbled phase: the host has most likely cancelled.
              * Flush our side and wait for its next command. */
             tp_abort();
-            status_log("Transfer aborted by host (resync) r=%d", r);
+            status_log("Transfer interrupted (resync) r=%d", r);
 #ifdef __SWITCH__
             status_log("!! usb  step=%s rc=0x%08X",
                        tp_last_step()[0] ? tp_last_step() : "-",
