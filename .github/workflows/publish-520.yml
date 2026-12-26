@@ -1,0 +1,44 @@
+name: Publish verified AllNROStore v5.2.0
+on:
+  push:
+    branches: [release/v5.2.0]
+    paths: ['.github/workflows/publish-520.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'theeteempire/allnrostore'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: theeteempire/allnrostore
+      BUILD_SHA: 70f993aeb0b7f48962a14fcca0fe8459d44736f7
+      RUN_ID: 52020844111
+    steps:
+      - name: Verify the tested application and publish once
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.head_sha')" = "$BUILD_SHA"
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.conclusion')" = success
+          gh run download "$RUN_ID" -n allnrostore-nro -D verified
+          cd verified
+          echo "9633e67450424d01b063ebb1468db2cfc95d26b313d326a22eb4f9bb6bbed574  allnrostore.nro" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'END'
+          ## AllNROStore 5.2.0
+
+          - Open Workspace from the sidebar. Y still marks apps for the queue. Six shortcuts connect the SD file manager, install queue, Wi-Fi, Turbo USB, diagnostics and kaiHEN plugins.
+          - Touch-scroll the SD list, switch to a grid, find names, select several entries and open the three-dot menu. Copy and move between supported folders without replacing existing targets. In-app copy is limited to 64 MiB per regular file. This limit does not apply to MTP.
+          - Settings groups connections and system controls. Choose USB or Wi-Fi at startup. USB retains exclusive transfer access. Pairing is enabled by default. Optional guest transfers allow private LAN clients to read and upload files until exit. Only enable on a trusted network.
+          - Direct Explorer transfers support files over 4 GiB without a PC helper. Reduce SD log writes during transfers. Cable speed and sustained throughput depend on hardware and storage.
+
+          ## Installation and verification
+
+          Keep a backup of your current NRO. Replace the application with allnrostore.nro and retain the existing data folders. Check SHA256SUMS.txt before installation.
+
+          The previous Direct build passed a user-reported large transfer. This build passed automated host tests and a Switch 2 build. The new interface and sustained speed have not been independently tested on hardware. If the sender omits both exact size and hash, clean early termination beyond 4 GiB cannot always be detected. Verify important files before removing originals.
+          END
+          gh release create v5.2.0 --target "$BUILD_SHA" --latest --title 'AllNROStore v5.2.0 — Workspace & Direct USB' --notes-file notes.md allnrostore.nro SHA256SUMS.txt
+
