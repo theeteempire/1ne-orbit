@@ -281,10 +281,35 @@ def run(root, mps_label):
     # > 4 GiB style: unknown size announced, terminated by short packet
     payload = rnd.randbytes(2 * (1 << 20) + 333)
     rc, rp, _ = h.op(0x100C, (STORAGE, 0xFFFFFFFF), data_out=object_info("unknown_len.bin", 0xFFFFFFFF))
-    rc, _, _ = h.op(0x100D, (), data_out=payload, unknown_len=True)
-    check(rc == OK and open(os.path.join(root, "unknown_len.bin"), "rb").read() == payload, "unknown-length SendObject")
+    check(rc == 0x2007 and not os.path.exists(os.path.join(root, "unknown_len.bin")), "reject unverified stream")
+    import hashlib
+    for valid in (False, True):
+        name = f"verified_{valid}.bin"
+        digest = hashlib.sha256(payload).hexdigest() if valid else "0"*64
+        with open(os.path.join(root,name+".ns2verify"),"w") as mf:
+            mf.write(f"NS2USB-VERIFY-1\n{len(payload)}\n{digest}\n")
+        h.op(0x100C, (STORAGE, 0), data_out=object_info(name, 0xffffffff))
+        rc, _, _ = h.op(0x100D, (), data_out=payload, unknown_len=True)
+        check((rc == OK) == valid and os.path.exists(os.path.join(root,name)) == valid, "sidecar integrity")
 
-    # SendObjectInfo size disagrees with the data header: the header wins
+    # Zero length must not publish a prefix. A mismatched transaction must
+    # not deliver bytes to the pending file or break the next command.
+    for bad_tid in (False, True):
+        name = f"invalid_large_{bad_tid}.bin"
+        with open(os.path.join(root,name+".ns2verify"),"w") as mf:
+            mf.write("NS2USB-VERIFY-1\n4294967296\n" + "0"*64 + "\n")
+        rc, _, _ = h.op(0x100C, (STORAGE, 0), data_out=object_info(name, 0xffffffff))
+        check(rc == OK, "reserve large upload")
+        h.tid += 1
+        h.out_transfer(struct.pack("<IHHI", 12, CMD, 0x100D, h.tid))
+        h.out_transfer(struct.pack("<IHHI", 0xffffffff if bad_tid else 0,
+                                   DATA, 0x100D, h.tid + int(bad_tid)) + b"prefix")
+        if not bad_tid:
+            check(struct.unpack_from("<IHHI", h.in_transfer())[2] != OK, "reject short zero-length stream")
+        check(h.op(0x1004)[0] == OK and not os.path.exists(os.path.join(root, name)),
+              "invalid upload cleaned up and session usable")
+
+    # SendObjectInfo size disagrees with the data header: reject the upload
     for announced, real in ((100, 5000), (3 * (1 << 20), 700), (10, 2 * (1 << 20) + MPS - 12)):
         payload = rnd.randbytes(real)
         nm = f"mismatch_{announced}_{real}.bin"

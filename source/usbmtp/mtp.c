@@ -25,6 +25,7 @@
 #include "objdb.h"
 #include "dataset.h"
 #include "shared_file.h"
+#include "verify_sidecar.h"
 #include "status.h"
 
 #include <errno.h>
@@ -149,7 +150,14 @@ enum {
 #if NS2USB_BUFFER_MIB != 1 && NS2USB_BUFFER_MIB != 2 && NS2USB_BUFFER_MIB != 4
 #error "NS2USB_BUFFER_MIB must be 1, 2 or 4"
 #endif
-#define BUF_SZ_MAX (NS2USB_BUFFER_MIB * (1u << 20))
+#ifndef NS2USB_RX_MIB
+#define NS2USB_RX_MIB NS2USB_BUFFER_MIB
+#endif
+#if NS2USB_RX_MIB < NS2USB_BUFFER_MIB || NS2USB_RX_MIB > 8
+#error "invalid USB receive buffer limit"
+#endif
+#define BUF_SZ_MAX (NS2USB_RX_MIB * (1u << 20))
+static uint32_t g_rx_sz;
 #define ALIGN_BLK       (1u << 20)   /* 1 MiB: fewer, larger fsFileWrite calls -> higher sustained MB/s */
 #define CMD_BUF_SZ      0x1000u
 #define XFER_TIMEOUT_MS 60000u
@@ -519,7 +527,8 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
     /* Progress instrumentation: the console log is the only view we have into
      * a stalled >4 GiB copy from a PC, so report rate and where the time goes. */
     uint64_t t0 = status_now_ms(), t_sink = 0, next_report = 256ull << 20;
-    bool hdr_logged = false, size_mismatch = false, zero_large = false;
+    bool hdr_logged = false, size_mismatch = false;
+    const uint32_t chunk = track && mps >= 1024 ? g_rx_sz : g_buf_sz;
 
     /* Data that arrived glued to the command packet is the start of this
      * phase; serve it before touching the endpoint. */
@@ -532,12 +541,11 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                               (unsigned)carry);
     }
 
-    /* First read: exact size if we know it; otherwise one packet, which is
-     * enough to learn the length without risking an over-read. */
+    /* Bulk for uploads, one packet for metadata with no length hint. */
     uint32_t post = 0;
     if (!carry) {
-        post = hint == LEN_UNKNOWN ? mps :
-               hint < g_buf_sz - 12 ? round_up((uint32_t)hint + 12, mps) : g_buf_sz;
+        post = hint == LEN_UNKNOWN ? (track ? chunk : mps) :
+               hint < chunk - 12 ? round_up((uint32_t)hint + 12, mps) : chunk;
         if ((r = tp_read_begin(g_buf[cur], post))) {
             if (track) status_log("!! rx: post %u failed r=%d (before any data)", post, r);
             return r;
@@ -583,32 +591,35 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                 uint32_t len = rd32(hdr);
                 uint16_t type = rd16(hdr + 4), op = rd16(hdr + 6);
                 uint32_t id = rd32(hdr + 8);
-                /* A zero container length is ambiguous. Permit it only for a
-                 * matching large SendObject and never publish a short prefix. */
-                zero_large = track && len == 0 && hint >= UINT32_MAX;
-                if (type != CT_DATA || (track && (op != OP_SendObject || id != tid)) ||
-                    (len < 12 && !zero_large)) {
+                if (type != CT_DATA || (track && (op != OP_SendObject || id != tid))) {
                     status_log("!! header len=%u type=%u op=%04x tid=%u want=%u", len, type, op, id, tid);
                     return TP_ERROR;
                 }
-                if (len != UINT32_MAX && !zero_large) {
+                /* Windows sentinel lengths and libmtp wrap are ambiguous.
+                 * Only independent metadata can authorize a final rename. */
+                if (track && hint == LEN_UNKNOWN) {
+                    status_log("!! no exact size: len=%08x tid=%u; use .ns2verify", len, id);
+                    size_mismatch = true;
+                    sink = NULL;
+                } else if (track && hint >= UINT32_MAX - 12u &&
+                           (len == 0 || len == 11 || len == (uint32_t)(hint + 12))) {
+                    expected = hint;
+                } else if (len == UINT32_MAX) {
+                    expected = hint;
+                } else {
+                    if (len < 12) {
+                        status_log("!! invalid len=%u tid=%u", len, id);
+                        return TP_ERROR;
+                    }
                     expected = len - 12;
                     size_mismatch = hint != LEN_UNKNOWN && expected != hint;
-                } else if (hint != LEN_UNKNOWN) {
-                    /* >4 GiB transfer announced with exact 64-bit size via SendObjectPropList. */
-                    expected = hint;
                 }
                 res->expected = expected;
                 header_only = (pos == n);
                 if (track && !hdr_logged) {
                     hdr_logged = true;
-                    if (zero_large) status_log("rx: zero-length large header tid=%u", id);
-                    else if (len == 0xFFFFFFFFu)
-                        status_log("rx: data phase open-ended (>4 GiB), hint=%s, first read %u",
-                                   hint == LEN_UNKNOWN ? "unknown" : "known", (unsigned)n);
-                    else
-                        status_log("rx: data phase %u bytes in the header, first read %u",
-                                   (unsigned)len, (unsigned)n);
+                    status_log("rx header=%08x tid=%u hint=%llu first=%u", len, id,
+                               (unsigned long long)hint, n);
                 }
             }
         }
@@ -623,13 +634,13 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
         bool done;
         if (hdr_have < 12)                                       done = n == 0;
         else if (expected != LEN_UNKNOWN && res->got + pay >= expected) done = true;
-        else if (short_pkt && !header_only && expected == LEN_UNKNOWN) done = true;
+        else if (short_pkt && !header_only && (track || expected == LEN_UNKNOWN)) done = true;
         else if (short_pkt && !header_only && n == 0)             done = true;
         else                                                     done = false;
 
         if (!done) {
             /* Post the next read before touching the disk so USB keeps going. */
-            uint32_t next = g_buf_sz;
+            uint32_t next = chunk;
             if (expected != LEN_UNKNOWN) {
                 uint64_t rem = expected - (res->got + pay);
                 if (rem < next) next = round_up((uint32_t)rem, mps);
@@ -661,7 +672,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
         }
 
         if (done) {
-            res->complete = (!zero_large || res->got >= UINT32_MAX) && !size_mismatch && (hdr_have == 12) && (expected == LEN_UNKNOWN || res->got == expected);
+            res->complete = !size_mismatch && (hdr_have == 12) && (expected == LEN_UNKNOWN || res->got == expected);
             return TP_OK;
         }
         cur ^= 1;
@@ -1144,6 +1155,16 @@ static void create_object(const req_t *rq, resp_t *rs, uint32_t parent,
         status_log("New folder %s", name);
     } else {
         if (exists && S_ISDIR(st.st_mode)) { rs->code = RC_GeneralError; return; }
+        /* Never consume several GiB only to reject an unverifiable stream.
+         * Re-read the manifest at SendObject, before opening the stage. */
+        if (size == LEN_UNKNOWN) {
+            VerifySidecar check;
+            if (verify_sidecar_read(path, &check) != 1) {
+                status_log("!! no exact upload size; copy <file>.ns2verify first");
+                rs->code = RC_IncompleteTransfer;
+                return;
+            }
+        }
         /* Refuse up front if it obviously won't fit. */
         if (size != LEN_UNKNOWN) {
             char root[OBJ_PATH_MAX];
@@ -1302,11 +1323,13 @@ typedef struct {
     uint64_t offset;
     int      err;
     uint32_t carry;
+    VerifyHash *hash;
 } mtp_sfsink_t;
 
 static int mtp_sf_sink(void *ctx, const uint8_t *data, uint32_t n)
 {
     mtp_sfsink_t *f = ctx;
+    if (f->hash && !verify_hash_update(f->hash, data, n)) { f->err = EIO; return -1; }
     if (f->carry) {
         uint32_t fill = ALIGN_BLK - f->carry;
         if (n < fill) {
@@ -1361,7 +1384,17 @@ static int op_send_object(const req_t *rq, resp_t *rs)
         return r;
     }
     const uint32_t h = g_pend_handle;
-    const uint64_t hint = g_pend_size;
+    uint64_t hint = g_pend_size;
+    VerifySidecar manifest;
+    VerifyHash hash = {0};
+    int verify = verify_sidecar_read(path, &manifest);
+    if (verify > 0) {
+        if (hint == LEN_UNKNOWN || (manifest.size > UINT32_MAX && hint == (uint32_t)manifest.size))
+            hint = manifest.size;
+        if (hint != manifest.size) verify = -1;
+        else if (!verify_hash_start(&hash)) { verify_hash_close(&hash); verify = -1; }
+    }
+    if (verify < 0) status_log("!! invalid or conflicting .ns2verify");
     g_pend_valid = false;
     snprintf(name, sizeof(name), "%s", objdb_get(h)->name);
 
@@ -1370,19 +1403,28 @@ static int op_send_object(const req_t *rq, resp_t *rs)
     char stage[OBJ_PATH_MAX] = {0};
     const char *slash = strrchr(path, '/');
     int slot = -1;
-    if (slash) for (unsigned attempt = 0; attempt < 128; ++attempt) {
+    if (slash && verify >= 0 && hint != LEN_UNKNOWN) for (unsigned attempt = 0; attempt < 128; ++attempt) {
         int n = snprintf(stage, sizeof(stage), "%.*s/.allnro-%08x-%03u.part",
                          (int)(slash-path), path, h, attempt);
         if (n < 0 || (size_t)n >= sizeof(stage)) break;
         slot = sf_open_stage(stage, hint == LEN_UNKNOWN ? 0 : hint);
         if (slot >= 0 || errno != EEXIST) break;
     }
-    mtp_sfsink_t f = { slot, 0, slot < 0 ? (errno ? errno : EIO) : 0, 0 };
+    int open_err = verify < 0 ? EINVAL : hint == LEN_UNKNOWN ? 0 : (errno ? errno : EIO);
+    mtp_sfsink_t f = { slot, 0, slot < 0 ? open_err : 0, 0, verify > 0 ? &hash : NULL };
     status_xfer_begin(DIR_TO_SWITCH, name, hint);
     uint64_t t_xfer = status_now_ms();
     rx_result_t res;
     int r = rx_stream(hint, (slot >= 0) ? mtp_sf_sink : NULL, &f, &res, true, rq->tid);
 
+    if (verify > 0) {
+        unsigned char digest[VERIFY_SHA_LEN];
+        if (!verify_hash_end(&hash, digest) || memcmp(digest, manifest.sha, sizeof(digest))) {
+            status_log("!! upload SHA-256 mismatch");
+            res.sink_failed = true;
+        }
+        verify_hash_close(&hash);
+    }
     if (slot >= 0 && r == TP_OK && !f.err && !res.sink_failed && res.complete) {
         if (mtp_sf_flush(&f) < 0) res.sink_failed = true;
     }
@@ -1405,7 +1447,10 @@ static int op_send_object(const req_t *rq, resp_t *rs)
         /* Never leave a truncated file that looks complete. */
         if (slot >= 0) unlink(stage);
         objdb_remove(h);
-        if (slot < 0 || f.err) {
+        if (hint == LEN_UNKNOWN) {
+            status_log("!! missing size: send .ns2verify first");
+            rs->code = RC_IncompleteTransfer;
+        } else if (slot < 0 || f.err) {
             status_log("!! SD   %s: write failed (%s)", name,
                        f.err == EFBIG ? "file > 4 GiB on FAT32?" : f.err == ENOSPC ? "SD full" : "I/O error");
             rs->code = (f.err == ENOSPC) ? RC_StoreFull : (f.err == EFBIG ? RC_ObjectTooLarge : RC_GeneralError);
@@ -2187,7 +2232,7 @@ bool mtp_init(const mtp_config_t *cfg)
 {
     g_cfg = *cfg;
     sf_init();
-    static const uint32_t k_sizes[] = { 4u << 20, 2u << 20, 1u << 20 };
+    static const uint32_t k_sizes[] = { 8u << 20, 4u << 20, 2u << 20, 1u << 20 };
     g_buf[0] = g_buf[1] = NULL;
     g_buf_sz = 0;
     for (size_t i = 0; i < sizeof(k_sizes) / sizeof(k_sizes[0]); i++) {
@@ -2198,7 +2243,8 @@ bool mtp_init(const mtp_config_t *cfg)
         if (a && b) {
             g_buf[0] = a;
             g_buf[1] = b;
-            g_buf_sz = sz;
+            g_rx_sz = sz;
+            g_buf_sz = sz < (NS2USB_BUFFER_MIB << 20) ? sz : (NS2USB_BUFFER_MIB << 20);
             break;
         }
         free(a);
@@ -2241,7 +2287,7 @@ void mtp_run(void)
             connected = true;
             status_set_speed(tp_max_packet());
             status_set_state(ST_CONNECTED);
-            status_log("rx buffer=%u packet=%u", g_buf_sz, tp_max_packet());
+            status_log("rx buffer=%u packet=%u", tp_max_packet() >= 1024 ? g_rx_sz : g_buf_sz, tp_max_packet());
             status_log("PC connected (%s)", tp_max_packet() >= 1024 ? "USB 3 SuperSpeed" : "USB 2 High-Speed");
         }
 
