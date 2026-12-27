@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "archive.h"
+#include "cache_cleanup.h"
 #include "favorites.h"
 #include "file_browser.h"
 #include "safe_update.h"
@@ -1024,29 +1025,12 @@ static void clear_logs(void) {
     set_status("Logs cleared.");
 }
 
-/* Downloads are written to the SD card cache. A crash or a cancelled batch can
- * leave hundreds of megabytes behind, so sweep the fixed temp names at launch. */
+/* Run before network/transfer workers can access the cache. */
 static void clean_stale_cache(void) {
-    static const char* const fixed[] = {
-        CACHE_DIR "/release-asset",
-        CACHE_DIR "/package.zip",
-        CACHE_DIR "/allnrostore-update.nro",
-    };
-    for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
-        remove(fixed[i]);
-    DIR* dir = opendir(CACHE_DIR);
-    if (!dir)
-        return;
-    struct dirent* entry;
-    while ((entry = readdir(dir)) != NULL) {
-        if (strncmp(entry->d_name, "batch-", 6) != 0)
-            continue;
-        char path[512];
-        const int written = snprintf(path, sizeof(path), CACHE_DIR "/%s", entry->d_name);
-        if (written > 0 && (size_t)written < sizeof(path))
-            remove(path);
-    }
-    closedir(dir);
+    uint64_t freed=0;
+    int rc=cache_cleanup(BREWSTORE_ROOT,APP_VERSION,&freed);
+    if(rc || freed) log_event("Cache cleanup: %llu bytes removed, result=%d",
+                                  (unsigned long long)freed,rc);
 }
 
 static int state_path(const HbPackage* package, char* out, size_t out_size) {

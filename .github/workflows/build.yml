@@ -34,6 +34,8 @@ jobs:
           ./test_settings521
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_transfer_limits.c -o test_transfer_limits
           ./test_transfer_limits
+          cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_cache_cleanup.c source/cache_cleanup.c -o test_cache_cleanup
+          ./test_cache_cleanup
           cc -std=gnu11 -Itests/wifi_host -Isource tests/test_wifi.c source/web_guard.c source/transfer_page.c -pthread -o test_wifi
           timeout 10 ./test_wifi
       - name: Large MTP boundary tests (host only)
