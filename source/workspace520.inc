@@ -31,13 +31,23 @@ static void ds_home(Ui* u){
     u32 colors[]={RGBA8(196,133,255,255),DS_BLUE,DS_GREEN,DS_GOLD,RGBA8(74,222,210,255),RGBA8(245,125,190,255)};
     ui_clear(u,DS_BG);ds_icon(u,42,23,17,DS_BLUE);ui_text(u,88,16,"Workspace",34,DS_WHITE);
     ds_icon(u,1198,22,6,DS_WHITE);touch_add(1160,5,96,60,TCH_WORKSPACE_ACTION,20);
-    ds_icon(u,46,74,7,DS_GREEN);
-    ui_text(u,94,81,!mtp_server_running()?"USB off":g_mtp_status.configured?"USB connected":"USB ready",18,DS_DIM);
-    ds_icon(u,1204,74,2,DS_GREEN);
-    ds_right(u,1185,81,g_transfer_server?"Wi-Fi  :7777":g_wifi_paused_for_usb?"Wi-Fi paused":"Wi-Fi off",18,DS_DIM);
+    bool usb=mtp_server_running(), wifi=g_transfer_server!=NULL;
+    u32 usb_color=usb?(g_mtp_status.configured?DS_GREEN:DS_GOLD):DS_DIM;
+    u32 wifi_color=wifi?DS_GREEN:g_wifi_paused_for_usb?DS_GOLD:DS_DIM;
+    ui_rect_rounded(u,36,68,335,43,12,DS_TILE);
+    ds_icon(u,48,74,7,usb_color);
+    ui_text(u,94,80,!usb?"USB disconnected":g_mtp_status.configured?"USB connected":"USB waiting for PC",17,usb_color);
+    ui_rect_rounded(u,383,68,335,43,12,DS_TILE);
+    ds_icon(u,395,74,2,wifi_color);
+    ui_text(u,440,80,wifi?"Wi-Fi  /  Port 7777":g_wifi_paused_for_usb?"Wi-Fi paused for USB":"Wi-Fi disabled",17,wifi_color);
+    if(usb && g_mtp_status.link_mps) {
+        char link[96];snprintf(link,sizeof link,"%s",mtp_server_link_label(g_mtp_status.link_mps));
+        ui_text_truncated(u,742,80,link,17,DS_DIM,430);
+    }
     for(int i=0;i<6;i++){
         int x=36+(i%2)*610,y=122+i/2*163;
         ui_rect_rounded(u,x,y,598,151,18,i==g_workspace_selected?DS_HI:DS_TILE);
+        if(i==g_workspace_selected)ui_rect_rounded_outline(u,x,y,598,151,18,2,colors[i]);
         ui_rect_rounded(u,x+22,y+25,64,64,15,DS_BG);
         ds_icon(u,x+38,y+41,i,colors[i]);
         ui_text(u,x+106,y+37,names[i],27,DS_WHITE);
@@ -64,12 +74,16 @@ static void ds_files(Ui* u){
     snprintf(text,sizeof text,"SD Card   /   %s",g_files.relative[0]?g_files.relative:"Root");
     ui_text(u,54,78,"<   Parent",17,DS_BLUE);ui_text_truncated(u,227,78,text,17,DS_WHITE,985);
     touch_add(32,63,1216,54,TCH_WORKSPACE_ACTION,4);
-    const char* labels[]={fm_reverse?"Sort Z-A":"Sort A-Z","Paste","Move","Copy","New folder"};
-    int icons[]={13,12,11,10,14},actions[]={21,22,23,27,3};
+    const char* labels[]={"New folder","Copy","Move","Paste",fm_reverse?"Sort Z-A":"Sort A-Z"};
+    int icons[]={14,10,11,12,13},actions[]={3,27,23,22,21};
     for(int j=0;j<5;j++){
-        int x=38+j*243;ds_icon(u,x+95,126,icons[j],j==1&&fm_clip_count?DS_GREEN:DS_BLUE);
-        ui_text(u,x+111-ui_text_width(u,labels[j],16)/2,161,labels[j],16,DS_DIM);
-        touch_add(x,118,232,69,TCH_WORKSPACE_ACTION,actions[j]);
+        int x=32+j*244;
+        u32 tint=j==3?(fm_clip_count?DS_GREEN:DS_DIM):DS_BLUE;
+        ui_rect_rounded(u,x,125,236,55,12,DS_TILE);
+        if(j==3&&fm_clip_count)ui_rect_rounded_outline(u,x,125,236,55,12,2,DS_GREEN);
+        ds_icon(u,x+16,137,icons[j],tint);
+        ui_text(u,x+60,144,labels[j],17,tint);
+        touch_add(x,118,236,69,TCH_WORKSPACE_ACTION,actions[j]);
     }
     int cols=fm_grid?2:1,w=1224/cols-8;
     ui_clip_set(u,32,190,1216,432);
@@ -79,7 +93,11 @@ static void ds_files(Ui* u){
         FbEntry* e=&g_files.entries[i];
         ui_rect_rounded(u,x,y,w,66,11,fm_mark[i]||i==g_workspace_selected?DS_HI:DS_TILE);
         ds_icon(u,x+18,y+17,e->dir?1:16,e->dir?DS_GOLD:DS_BLUE);
-        ui_text_truncated(u,x+68,y+20,e->name,19,DS_WHITE,w-215);
+        ui_text_truncated(u,x+68,y+8,e->name,19,DS_WHITE,w-215);
+        char detail[64];
+        if(e->dir)snprintf(detail,sizeof detail,"Folder");
+        else format_byte_size((unsigned long long)e->size,detail,sizeof detail);
+        ui_text_truncated(u,x+68,y+35,detail,15,DS_DIM,w-215);
         for(int j=0;j<3;j++)ui_circle(u,x+w-32,y+24+j*9,2,DS_WHITE);
         ui_rect_rounded_outline(u,x+w-102,y+20,26,26,6,2,fm_mark[i]?DS_GREEN:DS_DIM);
         if(fm_mark[i])ui_circle(u,x+w-89,y+33,7,DS_GREEN);
@@ -104,9 +122,12 @@ static void ds_files(Ui* u){
         ui_rect_rounded(u,930,115,320,570,16,DS_BG);
         ui_rect_rounded_outline(u,930,115,320,570,16,2,DS_BLUE);
         const char* opts[]={"Open / Info","Select","Rename","Copy","Move","Paste","New folder","Duplicate as...","Move to trash","Close"};
+        const int menu_icons[]={1,17,16,10,11,12,14,10,8,6};
         for(int j=0;j<10;j++){
             if(j==fm_choice)ui_rect_rounded(u,938,121+j*56,304,54,10,DS_HI);
-            ui_text(u,958,136+56*j,opts[j],19,j==8?RGBA8(255,144,135,255):DS_WHITE);
+            u32 tint=j==8?RGBA8(255,144,135,255):DS_BLUE;
+            ds_icon(u,952,132+56*j,menu_icons[j],tint);
+            ui_text(u,1000,136+56*j,opts[j],19,j==8?tint:DS_WHITE);
             touch_add(934,120+j*56,310,55,TCH_WORKSPACE_ACTION,fm_command(j));
         }
     }
