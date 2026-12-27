@@ -375,7 +375,7 @@ static uint64_t g_remote_buttons_down = 0;
 static bool g_remote_touch_pending = false;
 static int g_remote_touch_x;
 static int g_remote_touch_y;
-static float g_auto_sync_elapsed_ms = 0.0f;
+static u64 g_auto_sync_next_tick;
 static char g_status[256];
 static char g_manifest_error[256];
 static bool g_cache_corrupt;
@@ -2655,15 +2655,14 @@ static void draw_card(Ui* ui, const HbPackage* package, int x, int y, bool selec
     /* Soft depth: a dark drop rect for every card, an accent halo for the
      * focused one. Both are span-filled, so six cards stay cheap. */
     if (selected) {
-        ui_rect_rounded(ui, x - 3, y - 3, width + 6, height + 6, radius + 3,
+        ui_rect_rounded(ui, x - 2, y - 2, width + 4, height + 4, radius + 2,
                         COLOR_ACCENT);
         ui_fill_gradient(ui, x, y, width, height, radius, COLOR_CARD_HOVER,
-                         RGBA8(24, 30, 52, 255));
+                         COLOR_CARD);
     } else {
         ui_rect_rounded(ui, x + 2, y + 5, width, height, radius,
                         RGBA8(0, 0, 0, 80));
-        ui_fill_gradient(ui, x, y, width, height, radius, COLOR_CARD,
-                         RGBA8(18, 22, 36, 255));
+        ui_rect_rounded(ui, x, y, width, height, radius, COLOR_CARD);
         ui_rect_rounded_outline(ui, x, y, width, height, radius, 1,
                                 COLOR_OUTLINE);
     }
@@ -2820,10 +2819,9 @@ static void draw_list_row(Ui* ui, const HbPackage* package, int x, int y, int wi
         ui_rect_rounded(ui, x - 2, y - 2, width + 4, height + 4, radius + 2,
                         COLOR_ACCENT);
         ui_fill_gradient(ui, x, y, width, height, radius, COLOR_CARD_HOVER,
-                         RGBA8(24, 30, 52, 255));
+                         COLOR_CARD);
     } else {
-        ui_fill_gradient(ui, x, y, width, height, radius, COLOR_CARD,
-                         RGBA8(18, 22, 36, 255));
+        ui_rect_rounded(ui, x, y, width, height, radius, COLOR_CARD);
         ui_rect_rounded_outline(ui, x, y, width, height, radius, 1,
                                 COLOR_OUTLINE);
     }
@@ -3754,7 +3752,7 @@ static void draw_shop_content(Ui* ui) {
             /* URL + status pill, right-aligned on the tab row. */
             snprintf(line, sizeof(line), "http://%s:%u%s%s", ipbuf,
                      g_transfer_server ? (unsigned)st.port : 7777u,
-                     g_transfer_server ? (ds_guest?"  Open LAN / No password":"  Code: ") : "", st.pair_code);
+                     g_transfer_server ? (ds_guest?"  Open LAN / No password":"  Code: ") : "", g_transfer_server && !ds_guest ? st.pair_code : "");
             int urlw = ui_text_width(ui, line, 13) + 24;
             if (urlw < 220) urlw = 220;
             const int stw = 62;
@@ -7358,7 +7356,7 @@ static void catalog_sync_worker(void* user) {
         if (fill_cache(sync->urls[i], sync->caches[i], true,
                        sync->error, sizeof(sync->error), &corrupt) != 0) {
             result = -1;
-            break;
+            continue; /* one failed repository must not block other sources */
         }
     }
     sync->result = result;
@@ -7402,7 +7400,7 @@ static bool catalog_sync_start(void) {
         g_catalog_sync.done = true;
         return false;
     }
-    g_auto_sync_elapsed_ms = 0.0f;
+    g_auto_sync_next_tick = armGetSystemTick() + armNsToTicks((u64)AUTO_SYNC_INTERVAL_MS*1000000ULL);
     return true;
 }
 
@@ -8056,7 +8054,13 @@ static void draw_workspace(Ui* ui) {
         for(int i=0;i<7;i++){int y=146+i*57;ui_rect_rounded(ui,32,y,1216,48,9,COLOR_PANEL);ui_text(ui,48,y+14,names[i],15,COLOR_MUTED);ui_text_truncated(ui,300,y+14,vals[i],15,COLOR_TEXT,930);}
         workspace_button(ui,32,580,220,"A  Refresh",1);
         workspace_button(ui,270,580,220,"X  App log",2);
-        ui_text(ui,32,638,"USB counters are observed; sustained throughput requires real hardware testing.",13,COLOR_MUTED);
+        workspace_button(ui,508,580,352,"Y  Windows USB Diagnostics",3);
+        uint32_t ip=0;
+        if(R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))&&ip)
+            snprintf(line,sizeof line,"http://%u.%u.%u.%u:7777/diagnostics/windows.cmd",ip&255,(ip>>8)&255,(ip>>16)&255,(ip>>24)&255);
+        else snprintf(line,sizeof line,"Enable Wi-Fi to download the Windows ETW capture utility.");
+        ui_text_truncated(ui,32,633,line,15,COLOR_TEXT,1200);
+        ui_text(ui,32,656,"Download before starting USB. Run on Windows as administrator only when diagnosing a stall.",13,COLOR_MUTED);
     }
     ui_text_truncated(ui,32,680,g_status,13,COLOR_TEXT,1200);
     ui_end(ui);
@@ -8095,21 +8099,25 @@ static void workspace_action(int action) {
                 else if(action==5&&prompt_text("Copy file","New name in same folder, max 64 MiB","",name,sizeof name)){attempted=true;rc=fb_copy(&g_files,"sdmc:/",(size_t)selected,name);}
                 else if(action==6) {
                     char answer[16]="";
-                    if(prompt_text("Trash safely (rename)","Type TRASH. Rename back to restore.","",answer,sizeof answer)&&!strcmp(answer,"TRASH")) {
-                        int n=snprintf(name,sizeof name,"%s.trash-%llu",e->name,(unsigned long long)time(NULL));attempted=true;
-                        if(n>0&&n<(int)sizeof name)rc=fb_rename(&g_files,"sdmc:/",(size_t)selected,name);
+                    if(prompt_text("Permanent delete","Type DELETE. Files and empty folders only.","",answer,sizeof answer)&&!strcmp(answer,"DELETE")) {
+                        attempted=true;
+                        rc=fb_delete(&g_files,"sdmc:/",(size_t)selected);
                     }
                 }
             }
             if(attempted) {set_status(rc==0?"File operation succeeded.":"Operation refused or failed (protected path, existing target, or SD error).");if(rc==0){fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();}}
         }
     } else if(action==2) {g_workspace_view=0;g_log_screen=true;g_log_scroll=100000;draw_log_screen(g_ui);return;}
+    else if(action==3 && g_workspace_view==3) {
+        if(mtp_server_running()) set_status("Stop USB temporarily, download Windows diagnostics on your PC, then restart USB.");
+        else { if(!g_transfer_server) toggle_transfer_server(); if(g_transfer_server) set_status("Open the diagnostics URL on Windows; download only. No driver changes."); }
+    }
     draw_shop(g_ui);
 }
 static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_up,bool key_down,bool key_accept,bool key_exit,float dt) {
     int dy=touch_take_drag_dy();
     if(g_workspace_view==2&&!fm_menu){
-        bool list=g_touch_start_y>=190&&g_touch_start_y<622;
+        bool list=g_touch_start_x>=280&&g_touch_start_y>=190&&g_touch_start_y<622;
         if(g_touch_down)fm_velocity=0;
         if(list && g_touch_moved && (dy||g_scroll_settling)){
             fm_top-=dy;fm_limit();touch_mark_handled();
@@ -8270,16 +8278,20 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             g_setting_row = 0;
             draw_settings(g_ui);
             return true;
-        case TCH_ITEM:
+        case TCH_ITEM: {
+            bool already_selected = !g_sidebar_focus && g_selected == region->index;
             g_sidebar_focus = false;
             g_selected = region->index;
             if (g_selected < 0)
                 g_selected = 0;
             g_scroll_page = g_selected / page_size;
-            g_context_menu = true;
-            g_context_selected = 0;
-            draw_context(g_ui);
+            if (already_selected) {
+                g_context_menu = true;
+                g_context_selected = 0;
+                draw_context(g_ui);
+            } else draw_shop(g_ui);
             return true;
+        }
         case TCH_ITEM_ACTION: {
             HbPackage* package = visible ? visible_package(region->index) : NULL;
             if (package) {
@@ -8830,6 +8842,7 @@ int main(int argc, char** argv) {
     /* Package-state cache belongs to the UI thread. */
 
     /* Defer self-update check: run after the UI is already interactive. */
+    if (!g_auto_sync_next_tick) g_auto_sync_next_tick=armGetSystemTick()+armNsToTicks(15000000000ULL);
     bool self_update_checked = false;
     u64 self_update_check_at = armGetSystemTick() + armNsToTicks(1500000000ULL);
 
@@ -8865,7 +8878,7 @@ int main(int argc, char** argv) {
          * runs, even with the transfer panel closed, so enumeration
          * problems remain traceable from the PC. */
         static u64 last_mtp_poll_tick;
-        if (mtp_server_running() &&
+        if ((mtp_server_running() || g_wifi_paused_for_usb) &&
             (now_tick - last_mtp_poll_tick) > armNsToTicks(500000000ULL)) {
             last_mtp_poll_tick = now_tick;
             mtp_server_get_status(&g_mtp_status);
@@ -9008,8 +9021,10 @@ int main(int argc, char** argv) {
                         }
                     }
                 } else {
+                    refresh_catalogs_preserving_nav();
                     log_status_failure("catalog sync", sync_error);
-                    set_status("Background sync failed: %s", sync_error);
+                    set_status("Some sources unavailable; retained cached entries. %s", sync_error);
+                    g_auto_sync_next_tick = armGetSystemTick() + armNsToTicks(300000000000ULL);
                 }
                 if (g_confirm_action) draw_confirm(&ui); else draw_shop(&ui);
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
@@ -9048,13 +9063,13 @@ int main(int argc, char** argv) {
             }
         }
 
-        g_auto_sync_elapsed_ms += frame_dt_ms;
-        if (g_auto_sync_elapsed_ms >= (float)AUTO_SYNC_INTERVAL_MS && !mtp_server_running() && !g_workspace_view &&
+        if (now_tick >= g_auto_sync_next_tick && !mtp_server_running() && !g_workspace_view &&
             g_network_ready && !g_catalog_sync.running && !g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
             if (catalog_sync_start())
                 set_status("Auto-syncing catalog...");
+            else g_auto_sync_next_tick=now_tick+armNsToTicks(30000000000ULL);
         }
 
         {
@@ -9241,7 +9256,8 @@ int main(int argc, char** argv) {
                 TouchRegion back={.kind=TCH_SETTING_BACK};handle_settings_touch(&back);
             }else if((down&HidNpadButton_ZR)||key_manager){
                 TouchRegion repos={.kind=TCH_SETTING_REPOS};handle_settings_touch(&repos);
-            }else if((nav&HidNpadButton_Up)||key_up){g_setting_row=(g_setting_row+7)%8;draw_settings(&ui);}
+            }else if((nav&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right){g_setting_row=(g_setting_row+4)%8;draw_settings(&ui);}
+            else if((nav&HidNpadButton_Up)||key_up){g_setting_row=(g_setting_row+7)%8;draw_settings(&ui);}
             else if((nav&HidNpadButton_Down)||key_down){g_setting_row=(g_setting_row+1)%8;draw_settings(&ui);}
             else if((down&HidNpadButton_A)||key_accept)ds_setting(g_setting_row);
             else if(ds_advanced&&g_setting_row==2&&((down&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right))

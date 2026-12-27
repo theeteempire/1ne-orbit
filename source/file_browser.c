@@ -129,3 +129,14 @@ int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name) {
     if(i>=f->count||!relative_child(f,f->entries[i].name,rel,sizeof rel))return -1;
     return transfer_entry(f,root,rel,name,false);
 }
+
+/* Explicit, permanent deletion of one file or empty folder only.
+ * Never recursively descend through the file manager; protected paths remain
+ * blocked and lstat refuses symlinks. Installed app deletion is separate. */
+int fb_delete(const FileBrowser* f,const char* root,size_t i) {
+    char p[FB_PATH*2];struct stat st;
+    if(i>=f->count||!writable_child(f,root,f->entries[i].name,p,sizeof p)||lstat(p,&st)!=0)return -1;
+    if(S_ISREG(st.st_mode))return unlink(p);
+    if(S_ISDIR(st.st_mode))return rmdir(p);
+    return -1;
+}

@@ -19,6 +19,15 @@ static bool fm_action(int action){
     }else if(action>=2000){
         int i=action-2000;
         if(i<(int)g_files.count){fm_mark[i]=!fm_mark[i];fm_count+=fm_mark[i]?1:-1;g_workspace_selected=i;}
+    }else if(action>=30&&action<=33){
+        if(action==33) { if(!fb_parent(&g_files,"sdmc:/"))fm_reset(); }
+        else {
+            const char* path=action==30?"":action==31?"switch":"allnrostore/files";
+            char old[FB_PATH];snprintf(old,sizeof old,"%s",g_files.relative);
+            snprintf(g_files.relative,sizeof g_files.relative,"%s",path);
+            if(fb_scan(&g_files,"sdmc:/")==0)fm_reset();
+            else {snprintf(g_files.relative,sizeof g_files.relative,"%s",old);fb_scan(&g_files,"sdmc:/");set_status("Folder is unavailable.");}
+        }
     }else if(action==21){
         for(int i=0,j=(int)g_files.count-1;i<j;i++,j--){
             FbEntry e=g_files.entries[i];g_files.entries[i]=g_files.entries[j];g_files.entries[j]=e;

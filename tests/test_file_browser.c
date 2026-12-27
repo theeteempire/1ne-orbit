@@ -22,9 +22,9 @@ int main(void) {
     assert(fb_paste(f,dir,"../escape","more",true)!=0);
     assert(!fb_paste(f,dir,"switch/second.txt","moved.txt",true));
     assert(!unlink("switch/moved.txt"));
-    assert(!fb_rename(f,dir,2,"data.txt.trash"));assert(!fb_mkdir(f,dir,"new"));assert(fb_mkdir(f,dir,"../escape")!=0);
+    assert(!fb_delete(f,dir,2));assert(access("switch/data.txt",F_OK)!=0);assert(fb_delete(f,dir,0)!=0);assert(!fb_mkdir(f,dir,"new"));assert(fb_mkdir(f,dir,"../escape")!=0);
     assert(!fb_scan(f,dir));assert(!fb_parent(f,dir));assert(!strcmp(f->relative,""));
     fp=fopen("switch/copy.txt","rb");assert(fp);char b[8]={0};assert(fread(b,1,4,fp)==4&&!strcmp(b,"data"));fclose(fp);
-    unlink("switch/copy.txt");unlink("switch/data.txt.trash");rmdir("switch/new");rmdir("switch/example");rmdir("switch/allnrostore");rmdir("switch");free(f);assert(!chdir("/"));assert(!rmdir(dir));
+    unlink("switch/copy.txt");rmdir("switch/new");rmdir("switch/example");rmdir("switch/allnrostore");rmdir("switch");free(f);assert(!chdir("/"));assert(!rmdir(dir));
     puts("File browser path, scan, protected mutation, no-overwrite and copy checks passed");
 }

@@ -24,6 +24,7 @@ int main(void){
     mutexInit(&server.ul_lock);
     ts_lock_init();
     request("GET /","",200,NULL);
+    request("GET /diagnostics/windows.cmd","",200,"endlocal\r\n");
     request("GET /api/list?path=/","",401,NULL);
     assert(trusted_lan_peer(inet_addr("192.168.178.2"),inet_addr("192.168.178.216"),inet_addr("255.255.255.0")));
     assert(!trusted_lan_peer(inet_addr("192.168.179.2"),inet_addr("192.168.178.216"),inet_addr("255.255.255.0")));

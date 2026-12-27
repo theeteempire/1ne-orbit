@@ -2,6 +2,7 @@
 #include "transfer_server.h"
 #include "web_guard.h"
 #include "transfer_limits.h"
+#include "diagnostics_cmd.h"
 
 #include <switch.h>
 
@@ -1123,9 +1124,33 @@ static void handle_remote(TransferServer* s, int fd) { s->remote_wanted_until = 
 
 
 static void handle_index(int fd) {
-    size_t len = transfer_page_html_size;
-    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", len);
-    send_all(fd, transfer_page_html, len);
+    /* Insert a small first-party diagnostic link into the existing web manager,
+     * without modifying its upload / download implementation. */
+    static const char link[] = "<a href='/diagnostics/windows.cmd' download style='display:inline-flex;align-items:center;color:#8dc4ff;padding:9px 14px;text-decoration:none;font-weight:700'>USB Diagnostics (Windows)</a>";
+    static const char old_version[] = "v4.0.2";
+    static const char new_version[] = "v5.2.5";
+    const unsigned char* data = transfer_page_html;
+    size_t len = transfer_page_html_size, offset = 0, version = len;
+    const char* marker = "<span class=\"meta\" id=\"free\">";
+    size_t marker_len = strlen(marker);
+    for (size_t i = 0; i + marker_len <= len; ++i)
+        if (!memcmp(data+i, marker, marker_len)) { offset=i; break; }
+    for (size_t i = 0; i + sizeof(old_version)-1 <= len; ++i)
+        if (!memcmp(data+i,old_version,sizeof(old_version)-1)) {version=i;break;}
+    if (!offset) offset=len;
+    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", len+sizeof(link)-1);
+    if(version<offset) {
+        send_all(fd,data,version);
+        send_all(fd,new_version,sizeof(new_version)-1);
+        send_all(fd,data+version+sizeof(old_version)-1,offset-version-(sizeof(old_version)-1));
+    } else send_all(fd,data,offset);
+    send_all(fd,link,sizeof(link)-1);
+    send_all(fd,data+offset,len-offset);
+}
+
+static void handle_windows_diagnostics(int fd) {
+    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=AllNROStore-USB-ETW.cmd\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", sizeof(diagnostics_cmd)-1);
+    send_all(fd,diagnostics_cmd,sizeof(diagnostics_cmd)-1);
 }
 
 
@@ -1276,6 +1301,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     }
 
     if (strcmp(method, "GET") == 0 && strcmp(path, "/") == 0) { handle_index(fd); return; }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/diagnostics/windows.cmd") == 0) { handle_windows_diagnostics(fd); return; }
     if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
         handle_pairing(s, fd, buf); return;
     }

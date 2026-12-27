@@ -1,10 +1,10 @@
 /* Native 1280x720 touch surfaces. Icons use a shared 32 px coordinate system. */
-#define DS_BG RGBA8(13,21,34,255)
-#define DS_TILE RGBA8(25,38,56,255)
-#define DS_HI RGBA8(35,62,93,255)
+#define DS_BG RGBA8(9,17,29,255)
+#define DS_TILE RGBA8(20,36,55,255)
+#define DS_HI RGBA8(26,60,96,255)
 #define DS_WHITE RGBA8(241,246,254,255)
 #define DS_DIM RGBA8(166,181,201,255)
-#define DS_BLUE RGBA8(111,179,255,255)
+#define DS_BLUE RGBA8(108,186,255,255)
 #define DS_GOLD RGBA8(255,199,61,255)
 #define DS_GREEN RGBA8(74,219,147,255)
 static void ds_right(Ui* u,int x,int y,const char* s,int sz,u32 c){
@@ -82,22 +82,23 @@ static void draw_settings(Ui* u){
     ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
     ds_icon(u,42,20,6,DS_BLUE);ui_text(u,88,17,ds_advanced?"Advanced settings":"Settings",32,DS_WHITE);
     ds_right(u,1230,24,"v" APP_VERSION,18,DS_DIM);
-    ui_text(u,42,65,ds_advanced?"APPLICATION":"CONNECTIONS",14,DS_DIM);
+    ui_text(u,42,78,ds_advanced?"APPLICATION":"CONNECTIONS",15,DS_DIM);
+    ui_text(u,657,78,ds_advanced?"MAINTENANCE":"PERSONALIZATION & SYSTEM",15,DS_DIM);
     for(int i=0;i<8;i++){
-        int y=88+i*64+(i>=4?30:0);
-        if(i==4)ui_text(u,42,y-23,ds_advanced?"MAINTENANCE":"PERSONALIZATION & SYSTEM",14,DS_DIM);
-        if(g_setting_row==i)ui_rect_rounded(u,32,y,1216,62,12,DS_HI);
-        ui_rect(u,48,y+62,1184,1,DS_TILE);
-        ds_icon(u,50,y+15,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
-        ui_text(u,100,y+6,ds_advanced?advanced[i]:names[i],20,DS_WHITE);
+        int x=i<4?32:647,y=106+(i%4)*129;
+        ui_rect_rounded(u,x,y,601,116,17,g_setting_row==i?DS_HI:DS_TILE);
+        if(g_setting_row==i)ui_rect_rounded_outline(u,x,y,601,116,17,2,DS_BLUE);
+        ui_rect_rounded(u,x+16,y+18,50,50,13,DS_BG);
+        ds_icon(u,x+25,y+27,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
+        ui_text_truncated(u,x+83,y+22,ds_advanced?advanced[i]:names[i],22,DS_WHITE,420);
         const char* note=ds_advanced?info[i]:subs[i];
-        if(!ds_advanced && i==1 && ds_guest)note="Off   /   Local devices may read, modify and control";
-        ui_text_truncated(u,100,y+34,note,15,DS_DIM,1020);
+        if(!ds_advanced && i==1 && ds_guest)note="Off / Trusted local network";
+        ui_text_truncated(u,x+83,y+59,note,16,DS_DIM,480);
         if(ds_advanced?(i==3||i==4||i==7):i<3){
-            ui_rect_rounded(u,1170,y+16,58,30,15,states[i]?RGBA8(36,188,111,255):RGBA8(77,94,115,255));
-            ui_circle(u,states[i]?1213:1185,y+31,12,DS_WHITE);
-        }else ui_text(u,1202,y+14,">",24,DS_DIM);
-        touch_add(32,y,1216,62,TCH_SETTING,i);
+            ui_rect_rounded(u,x+521,y+20,58,30,15,states[i]?RGBA8(36,188,111,255):RGBA8(77,94,115,255));
+            ui_circle(u,states[i]?x+564:x+536,y+35,12,DS_WHITE);
+        }else ui_text(u,x+552,y+20,">",25,DS_BLUE);
+        touch_add(x,y,601,116,TCH_SETTING,i);
     }
     ui_text_truncated(u,42,642,g_status,15,DS_DIM,1170);
     const char* footer[]={"B   Back","ZR   Repositories",ds_advanced?"Connections":"Advanced settings","Wi-Fi controls"};
