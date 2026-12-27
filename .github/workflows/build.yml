@@ -67,10 +67,10 @@ jobs:
           test -f /opt/devkitpro/libounce/lib/libounce_core.a
           {
             echo "variant=${{ matrix.variant }}"
-            echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_sha=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
             echo "libounce_sha=$LIBOUNCE_SHA"
             sha256sum /opt/devkitpro/libounce/lib/libounce_core.a
-            aarch64-none-elf-gcc --version
+            "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" --version
           } > build-provenance.txt
       - name: Build
         run: |
@@ -116,3 +116,34 @@ jobs:
             usbmtp-test.nacp
             usbmtp-test.elf
 
+
+  publish-521:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development/v5.2.1'
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: allnrostore-nro-candidate
+          path: release
+      - name: Verify and publish test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          test -s allnrostore.nro
+          grep -Fx "source_sha=$BUILD_SHA" build-provenance.txt
+          if gh release view v5.2.1 >/dev/null 2>&1; then
+            echo "v5.2.1 already exists; refusing to overwrite the published assets."
+            exit 1
+          fi
+          gh release create v5.2.1 allnrostore.nro SHA256SUMS.txt build-provenance.txt \
+            --target "$BUILD_SHA" --prerelease --latest=false \
+            --title "AllNROStore v5.2.1 - hardware test candidate" \
+            --notes "English LTR Workspace, File Manager and Settings; USB recovery; pinned SDK A/B builds; improved LAN transfer settings. Host tests and native compilation passed. Physical Switch 2 USB/Wi-Fi throughput and UI verification remain pending. Back up the existing NRO before testing. v5.2.0 remains the stable release."
