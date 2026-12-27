@@ -1,0 +1,27 @@
+name: Promote verified v5.2.1 to official release
+
+on:
+  push:
+    branches: [release/v5.2.1-official]
+    paths: ['.github/workflows/promote-521.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify published binary and promote without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.1 --jq '.id')" = 499113798
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.1 --jq '.assets[] | select(.name=="allnrostore.nro") | .digest')" = 'sha256:411098a4fad72260df08c42f5c557a27fa30e56863c931fade1aa0b39ae0dc47'
+          gh release edit v5.2.1 --prerelease=false --latest --title 'AllNROStore v5.2.1' --notes 'English LTR Workspace, File Manager and Settings; USB recovery; pinned SDK A/B builds; improved LAN transfer settings. Host tests, large-file boundary tests and native compilation passed. Physical Switch 2 USB/Wi-Fi throughput and UI verification remain pending. Back up the existing NRO before updating. Previous releases remain available.'
+          gh api repos/$GH_REPO/releases/latest --jq '{tag_name,prerelease,draft,html_url}'
+          test "$(gh api repos/$GH_REPO/releases/latest --jq '.tag_name')" = v5.2.1
+          test "$(gh api repos/$GH_REPO/releases/latest --jq '.prerelease')" = false
