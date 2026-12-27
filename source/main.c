@@ -298,7 +298,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "5.2.0"
+#define APP_VERSION "5.2.1"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -2023,7 +2023,7 @@ static void icon_publish_targets(int first, int page_size, int visible) {
 typedef struct {
     Thread thread;
     bool running;
-    volatile bool stop;
+    _Atomic bool stop;
     volatile bool redraw_requested;
     volatile bool complete;
     volatile bool full;
@@ -2195,7 +2195,7 @@ static void icon_prefetch_shutdown(void) {
 }
 
 static void icon_prefetch_start(bool full) {
-    if (!g_network_ready || !g_manifest.count)
+    if (!g_network_ready || !g_manifest.count || mtp_server_running())
         return;
     g_icon_prefetch.full = full;
     g_icon_prefetch.complete = false;
@@ -3225,6 +3225,7 @@ static void toggle_usb_mode(void) {
     if (mtp_server_running()) {
         usb_meter_reset();
         mtp_server_stop();
+        icon_prefetch_ensure();
         if (g_wifi_paused_for_usb) {
             g_wifi_paused_for_usb = false;
             ensure_transfer_server();
@@ -3242,12 +3243,14 @@ static void toggle_usb_mode(void) {
             g_transfer_server = NULL;
             g_wifi_paused_for_usb = true;
         }
+        icon_prefetch_shutdown();
         char usb_error[160] = "";
         if (mtp_server_start("sdmc:/", usb_error, sizeof(usb_error)) != 0) {
             if (g_wifi_paused_for_usb) {
                 g_wifi_paused_for_usb = false;
                 ensure_transfer_server();
             }
+            icon_prefetch_ensure();
             set_status("%s", usb_error[0] ? usb_error : "USB could not start.");
         } else {
             usb_meter_reset();
@@ -8475,7 +8478,13 @@ static void ds_setting(int i){
             }else set_status("Saved for next launch. USB and Wi-Fi have exclusive SD access.");
         }else if(i==1){
             if(g_transfer_server)set_status("Stop Wi-Fi before changing protection.");
-            else {ds_guest=!ds_guest;set_status(ds_guest?"Private LAN devices may read and upload files until exit.":"Pairing required for file transfers.");}
+            else {
+                AppSettings old=g_settings;char err[128]={0};
+                g_settings.wifi_password=!g_settings.wifi_password;
+                if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){
+                    g_settings=old;set_status("Protection setting not saved: %s",err);
+                }else{ds_guest=!g_settings.wifi_password;set_status(ds_guest?"Trusted LAN file transfers without pairing.":"Pairing required for file transfers.");}
+            }
         }else if(i==4){ds_advanced=true;g_setting_row=2;}
         else if(i==5||i==7){g_settings_screen=false;workspace_open(i==5?2:3);return;}
         else if(i==6){manual_self_update_check();return;}
@@ -8704,6 +8713,7 @@ int main(int argc, char** argv) {
 
     if (settings_load(SETTINGS_PATH, &g_settings, error, sizeof(error)) != 0)
         snprintf(g_status, sizeof(g_status), "settings.json: %s", error);
+    ds_guest = !g_settings.wifi_password;
     g_list_view = g_settings.list_view != 0;
     apply_ui_theme(g_settings.button_theme % UI_THEME_COUNT);
     kCategoryColors[0] = COLOR_ACCENT;
@@ -8787,9 +8797,12 @@ int main(int argc, char** argv) {
             (now_tick - last_mtp_poll_tick) > armNsToTicks(500000000ULL)) {
             last_mtp_poll_tick = now_tick;
             mtp_server_get_status(&g_mtp_status);
-            if (!mtp_server_running() && g_wifi_paused_for_usb) {
-                g_wifi_paused_for_usb = false;
-                ensure_transfer_server();
+            if (!mtp_server_running()) {
+                icon_prefetch_ensure();
+                if (g_wifi_paused_for_usb) {
+                    g_wifi_paused_for_usb = false;
+                    ensure_transfer_server();
+                }
             }
         }
         static u64 nav_held;
@@ -8935,11 +8948,10 @@ int main(int argc, char** argv) {
         static bool ds_started;
         if(!ds_started && !catalog_sync_active() && !g_confirm_action && !g_settings_screen &&
            !g_workspace_view && !g_batch_active && !g_show_transfer_panel && !g_icon_load_all_screen){
-            ds_started=true;
-            if(!mtp_server_running()&&!g_transfer_server){
-                if(g_settings.usb_auto)toggle_usb_mode();
-                else if(g_settings.wifi_auto && g_network_ready)toggle_transfer_server();
-            }
+            if(mtp_server_running() || g_transfer_server) ds_started=true;
+            else if(g_settings.usb_auto){ds_started=true;toggle_usb_mode();}
+            else if(g_settings.wifi_auto && g_network_ready){ds_started=true;toggle_transfer_server();}
+            else if(!g_settings.wifi_auto)ds_started=true;
         }
         if (!self_update_checked && g_network_ready && now_tick >= self_update_check_at &&
             !g_catalog_sync.running && !g_transfer_server && !mtp_server_running() && !g_workspace_view && !g_show_transfer_panel &&

@@ -567,6 +567,9 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                            r, (unsigned long long)(res->got >> 20),
                            (unsigned)res->posts, (unsigned)res->last_n, (unsigned)post);
             }
+            if (track) status_log("rx totals elapsed=%llu ms SD=%llu ms",
+                                  (unsigned long long)(status_now_ms()-t0),
+                                  (unsigned long long)t_sink);
             return r;
         }
         res->last_n = n;
@@ -2298,7 +2301,7 @@ void mtp_run(void)
         r = tp_read(g_cmd, cmd_max, &n, TP_NO_TIMEOUT);
         if (r == TP_STOPPED) break;
         if (r == TP_DISCONNECTED) { connected = false; on_disconnect(); continue; }
-        if (r != TP_OK) { tp_abort(); continue; }
+        if (r != TP_OK) { tp_abort(); if (!tp_is_configured()) { connected=false; on_disconnect(); } continue; }
         if (n < 12) continue;                         /* ZLP or junk */
 
         const uint32_t clen = rd32(g_cmd);
@@ -2349,7 +2352,14 @@ void mtp_run(void)
                        tp_last_step()[0] ? tp_last_step() : "-",
                        (unsigned)tp_last_result());
 #endif
-            if (g_session_open) status_set_state(ST_SESSION);
+            if (r == TP_TIMEOUT || !tp_is_configured()) {
+                /* Do not interpret stale trailing file bytes as commands.
+                 * Reset the device and require a new OpenSession. */
+                tp_reset_link();
+                connected = false;
+                on_disconnect();
+                status_log("USB link reset; reconnect and retry the file");
+            } else if (g_session_open) status_set_state(ST_SESSION);
         }
     }
     if (g_session_open) close_session();

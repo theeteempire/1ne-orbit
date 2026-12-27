@@ -46,23 +46,23 @@ static void draw_settings(Ui* u){
     const char* info[]={g_settings.default_install_path,g_settings.download_proxy[0]?g_settings.download_proxy:"Direct",button_theme_name(g_settings.button_theme),"Dangerous if enabled","Interface motion","Refresh downloaded manifests",APP_VERSION,"Start or stop port 7777"};
     bool states[]={g_settings.wifi_auto,!ds_guest,g_settings.usb_auto,g_settings.ignore_sha,g_settings.animations,false,false,g_transfer_server!=NULL};
     ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
-    ds_icon(u,1206,20,6,DS_BLUE);ds_right(u,1186,17,ds_advanced?"Advanced settings":"Settings",32,DS_WHITE);
-    ui_text(u,42,24,"v" APP_VERSION,18,DS_DIM);
-    ds_right(u,1230,65,ds_advanced?"APPLICATION":"CONNECTIONS",14,DS_DIM);
+    ds_icon(u,42,20,6,DS_BLUE);ui_text(u,88,17,ds_advanced?"Advanced settings":"Settings",32,DS_WHITE);
+    ds_right(u,1230,24,"v" APP_VERSION,18,DS_DIM);
+    ui_text(u,42,65,ds_advanced?"APPLICATION":"CONNECTIONS",14,DS_DIM);
     for(int i=0;i<8;i++){
         int y=88+i*64+(i>=4?30:0);
-        if(i==4)ds_right(u,1230,y-23,ds_advanced?"MAINTENANCE":"PERSONALIZATION & SYSTEM",14,DS_DIM);
+        if(i==4)ui_text(u,42,y-23,ds_advanced?"MAINTENANCE":"PERSONALIZATION & SYSTEM",14,DS_DIM);
         if(g_setting_row==i)ui_rect_rounded(u,32,y,1216,62,12,DS_HI);
         ui_rect(u,48,y+62,1184,1,DS_TILE);
-        ds_icon(u,1195,y+15,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
-        ds_right(u,1170,y+6,ds_advanced?advanced[i]:names[i],20,DS_WHITE);
+        ds_icon(u,50,y+15,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
+        ui_text(u,100,y+6,ds_advanced?advanced[i]:names[i],20,DS_WHITE);
         const char* note=ds_advanced?info[i]:subs[i];
-        if(!ds_advanced && i==1 && ds_guest)note="Off this session   /   Trusted private LAN only";
-        ui_text_truncated(u,1168-(ui_text_width(u,note,15)>930?930:ui_text_width(u,note,15)),y+34,note,15,DS_DIM,930);
+        if(!ds_advanced && i==1 && ds_guest)note="Off   /   Trusted private LAN only";
+        ui_text_truncated(u,100,y+34,note,15,DS_DIM,1020);
         if(ds_advanced?(i==3||i==4||i==7):i<3){
-            ui_rect_rounded(u,55,y+16,58,30,15,states[i]?RGBA8(36,188,111,255):RGBA8(77,94,115,255));
-            ui_circle(u,states[i]?98:70,y+31,12,DS_WHITE);
-        }else ui_text(u,70,y+14,">",24,DS_DIM);
+            ui_rect_rounded(u,1170,y+16,58,30,15,states[i]?RGBA8(36,188,111,255):RGBA8(77,94,115,255));
+            ui_circle(u,states[i]?1213:1185,y+31,12,DS_WHITE);
+        }else ui_text(u,1202,y+14,">",24,DS_DIM);
         touch_add(32,y,1216,62,TCH_SETTING,i);
     }
     ui_text_truncated(u,42,642,g_status,15,DS_DIM,1170);

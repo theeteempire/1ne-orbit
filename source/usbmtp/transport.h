@@ -50,6 +50,8 @@ int      tp_write_end(uint32_t *transferred, uint32_t timeout_ms);
 
 /* Cancel anything in flight (used after errors to resynchronise). */
 void     tp_abort(void);
+/* Tear down the physical link after an ambiguous stalled data phase. */
+void     tp_reset_link(void);
 
 #ifdef __SWITCH__
 /* Console-only extras (usb_transport.c). */

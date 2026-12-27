@@ -84,7 +84,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     write_json_string(file, settings->default_install_path);
     fprintf(file, ",\n  \"downloadProxy\": ");
     write_json_string(file, settings->download_proxy);
-    fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d", settings->wifi_auto, settings->usb_auto);
+    fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d,\n  \"wifiPassword\": %d", settings->wifi_auto, settings->usb_auto, settings->wifi_password);
     fprintf(file,
             ",\n  \"buttonTheme\": %d,\n  \"listView\": %d,\n"
             "  \"ignoreShaMismatch\": %d,\n  \"animations\": %d,\n"
@@ -183,7 +183,9 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->list_view = 0;
     settings->ignore_sha = false;
     settings->animations = true;
-    settings->wifi_auto = settings->usb_auto = false;
+    settings->wifi_auto = true;
+    settings->usb_auto = false;
+    settings->wifi_password = false;
     settings->last_package[0] = '\0';
     settings->last_category = 0;
     settings->last_filter = 0;
@@ -270,6 +272,8 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 settings->wifi_auto = number != 0;
             } else if (key_length == 7 && !memcmp(key_text,"usbAuto",7)) {
                 settings->usb_auto = number != 0;
+            } else if (key_length == 12 && !memcmp(key_text,"wifiPassword",12)) {
+                settings->wifi_password = number != 0;
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
             } else if (key_length == 12 && memcmp(key_text, "lastCategory", 12) == 0) {
