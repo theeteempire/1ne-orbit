@@ -14,9 +14,9 @@ BUILD		:=	build
 SOURCES		:=	source source/usbmtp
 DATA		:=	assets
 INCLUDES	:=	include
-APP_TITLE	:=	All NRO Store 5.2.3
+APP_TITLE	:=	All NRO Store 5.2.4
 APP_AUTHOR	:=	theeteempire
-APP_VERSION	:=	5.2.3
+APP_VERSION	:=	5.2.4
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -26,7 +26,7 @@ LD	:=	$(PREFIX)gcc
 
 CFLAGS	:=	-Wall -Wextra -O2 -std=gnu11 \
 			$(ARCH) $(DEFINES) -D_GNU_SOURCE
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -D__SWITCH2__ -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=4 -DAPP_VERSION=\"$(APP_VERSION)\"
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -D__SWITCH2__ -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -DAPP_VERSION=\"$(APP_VERSION)\"
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libounce/switch.specs $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
@@ -112,7 +112,7 @@ EGL_CFLAGS := -DALLNRO_HAVE_EGL=1
 endif
 
 $(OUTPUT).elf	:	$(wildcard $(TOPDIR)/source/*.c) $(wildcard $(TOPDIR)/source/usbmtp/*.c) $(OFILES_BIN)
-	$(PREFIX)gcc $(ARCH) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=4 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" $(EGL_CFLAGS) -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib $(EGL_LIBS) -lminizip -lz -llzma -lounce_core -lm -o $@
+	$(PREFIX)gcc $(ARCH) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" $(EGL_CFLAGS) -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib $(EGL_LIBS) -lminizip -lz -llzma -lounce_core -lm -o $@
 
 #---------------------------------------------------------------------------------
 %.o: %.png

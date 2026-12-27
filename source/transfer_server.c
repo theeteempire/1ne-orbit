@@ -72,7 +72,8 @@ typedef struct {
 } UlFile;
 
 struct TransferServer {
-    bool guest;
+    bool guest; /* open mode, restricted to the console local subnet */
+    uint32_t lan_addr, lan_mask;
     _Atomic bool running;
     _Atomic bool listening;
     uint16_t port;
@@ -1224,6 +1225,7 @@ static bool paired_request(TransferServer* s, const char* headers) {
 }
 
 static void handle_pairing(TransferServer* s, int fd, const char* headers) {
+    if (s->guest) { send_simple(fd, 200, "OK", "application/json", "{\"ok\":true}"); return; }
     char code[64], token[33];
     if (web_header_value(headers, "X-SW2-Password", code, sizeof(code)) != 1 ||
         !web_secret_equal(code, s->pair_code)) {
@@ -1277,14 +1279,11 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
         handle_pairing(s, fd, buf); return;
     }
-    /* Guest mode is configurable on a trusted private LAN.
-     * Keep remote control, logs and destructive management paired. */
-    bool file_route = !strcmp(path,"/api/list") || !strcmp(path,"/api/stat") ||
-        !strcmp(path,"/api/info") || !strcmp(path,"/api/status") || !strcmp(path,"/api/jobs") ||
-        !strncmp(path,"/ul/",4) || !strncmp(path,"/dl/",4) || !strcmp(path,"/api/create");
-    bool paired = paired_request(s, buf);
-    bool guest_request = s->guest && file_route && !paired;
-    if (!guest_request && !paired) {
+    /* Open mode has no pairing prompts for any same-origin LAN operation.
+     * The listener restricts it to the private IPv4 subnet of the console. */
+    bool guest_request = false;
+    bool paired = s->guest || paired_request(s, buf);
+    if (!paired) {
         if (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)
             send_simple(fd, 401, "Unauthorized", "text/html", "<p>Pair with the console first. <a href='/'>Open All NRO Store</a></p>");
         else send_json_error(fd, 401, "password required");
@@ -1357,8 +1356,8 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
 #define APP_VERSION "dev"
 #endif
         snprintf(b, sizeof(b),
-                 "{\"ok\":true,\"running\":true,\"auth\":true,\"port\":%u,\"bytes_total\":%llu,\"bps\":%llu,\"active\":%d,\"free\":%llu,\"name\":\"All NRO Store\",\"version\":\"" APP_VERSION "\"}",
-                 (unsigned)s->port,
+                 "{\"ok\":true,\"running\":true,\"auth\":%s,\"port\":%u,\"bytes_total\":%llu,\"bps\":%llu,\"active\":%d,\"free\":%llu,\"name\":\"All NRO Store\",\"version\":\"" APP_VERSION "\"}",
+                 s->guest ? "false" : "true", (unsigned)s->port,
                  (unsigned long long)g_ts_bytes_total,
                  (unsigned long long)g_ts_bps,
                  s->active_transfers,
@@ -1418,6 +1417,17 @@ static void conn_worker(void* arg) {
     mutexUnlock(&s->lock);
 }
 
+static bool private_ipv4(uint32_t net_addr) {
+    uint32_t ip = ntohl(net_addr);
+    return (ip>>24)==10 || (ip>>20)==0xac1 || (ip>>16)==0xc0a8;
+}
+
+static bool trusted_lan_peer(uint32_t peer, uint32_t local, uint32_t mask) {
+    uint32_t inverse = ~ntohl(mask);
+    return mask && (inverse & (inverse+1u))==0 &&
+           private_ipv4(local) && private_ipv4(peer) && !((peer ^ local) & mask);
+}
+
 static void server_thread(void* arg) {
     TransferServer* s = (TransferServer*)arg;
     while (s->running) {
@@ -1436,8 +1446,8 @@ static void server_thread(void* arg) {
             continue;
         }
         {
-            uint32_t ip = ntohl(addr.sin_addr.s_addr);
-            if ((ip>>24)!=10 && (ip>>20)!=0xac1 && (ip>>16)!=0xc0a8) {
+            uint32_t ip = addr.sin_addr.s_addr;
+            if (!private_ipv4(ip) || (s->guest && !trusted_lan_peer(ip, s->lan_addr, s->lan_mask))) {
                 close(cfd); continue;
             }
         }
@@ -1510,8 +1520,16 @@ int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char*
     for (int i = 0; i < TS_MAX_CONN; i++) { s->conn_fd[i] = -1; s->conn_busy[i] = 0; s->conn_started[i] = 0; }
     s->guest = guest;
     s->port = port ? port : 8181;
-    random_hex(s->pair_code, 8);
+    if (!guest) random_hex(s->pair_code, 8);
     random_hex(s->session_token, 16);
+    if (guest) {
+        uint32_t gateway=0, dns1=0, dns2=0;
+        if (R_FAILED(nifmGetCurrentIpConfigInfo(&s->lan_addr, &s->lan_mask, &gateway, &dns1, &dns2)) ||
+            !trusted_lan_peer(s->lan_addr, s->lan_addr, s->lan_mask)) {
+            set_err(err, err_size, "Open LAN requires a private IPv4 address and subnet");
+            free(s); return -1;
+        }
+    }
 
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) { set_err(err, err_size, "socket failed (errno %d)", errno); free(s); return -1; }
@@ -1520,7 +1538,7 @@ int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char*
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_addr.s_addr = guest ? s->lan_addr : htonl(INADDR_ANY);
     addr.sin_port = htons(s->port);
     if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
         set_err(err, err_size, "bind :%u failed (errno %d)", (unsigned)s->port, errno);
@@ -1533,7 +1551,8 @@ int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char*
     s->listening = true;
     /* best-effort IP display */
     /* nifmGetCurrentIpAddress gives IP on some setups; leave as 0.0.0.0 if unavailable */
-    snprintf(s->bind_ip, sizeof(s->bind_ip), "0.0.0.0");
+    if (!inet_ntop(AF_INET, &addr.sin_addr, s->bind_ip, sizeof(s->bind_ip)))
+        snprintf(s->bind_ip, sizeof(s->bind_ip), "0.0.0.0");
 
     Result rc = threadCreate(&s->thread, server_thread, s, NULL, 0x10000, 0x2B, -2);
     if (R_FAILED(rc)) {

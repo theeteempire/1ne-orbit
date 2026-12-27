@@ -84,7 +84,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     write_json_string(file, settings->default_install_path);
     fprintf(file, ",\n  \"downloadProxy\": ");
     write_json_string(file, settings->download_proxy);
-    fprintf(file, ",\n  \"themePickerVersion\": 1");
+    fprintf(file, ",\n  \"themePickerVersion\": 1,\n  \"lanPasswordVersion\": 1");
     fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d,\n  \"wifiPassword\": %d", settings->wifi_auto, settings->usb_auto, settings->wifi_password);
     fprintf(file,
             ",\n  \"buttonTheme\": %d,\n  \"listView\": %d,\n"
@@ -195,7 +195,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->last_selection = 0;
     settings->last_scroll_page = 0;
 
-    bool theme_picker_saved=false;
+    bool theme_picker_saved=false, lan_password_saved=false;
     FILE* file = fopen(path, "rb");
     if (!file) {
         if (errno == ENOENT)
@@ -265,6 +265,8 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 return fail(err, err_size, "settings value is invalid");
             if (key_length == 18 && !memcmp(key_text,"themePickerVersion",18)) {
                 theme_picker_saved=number>=1;
+            } else if (key_length == 18 && !memcmp(key_text,"lanPasswordVersion",18)) {
+                lan_password_saved=number>=1;
             } else if (key_length == 11 && memcmp(key_text, "buttonTheme", 11) == 0) {
                 if (number >= 0 && number < BUTTON_THEME_COUNT)
                     settings->button_theme = number;
@@ -303,8 +305,9 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
         }
         position = value + 1;
     }
-    if (!theme_picker_saved) {
-        settings->button_theme=DEFAULT_BUTTON_THEME;
+    if (!theme_picker_saved) settings->button_theme=DEFAULT_BUTTON_THEME;
+    if (!lan_password_saved) settings->wifi_password=false;
+    if (!theme_picker_saved || !lan_password_saved) {
         if(settings_save(path,settings,err,err_size)!=0)return -1;
     }
     if (strcmp(settings->default_install_path, LEGACY_INSTALL_PATH) == 0 ||

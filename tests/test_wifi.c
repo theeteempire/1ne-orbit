@@ -25,13 +25,22 @@ int main(void){
     ts_lock_init();
     request("GET /","",200,NULL);
     request("GET /api/list?path=/","",401,NULL);
+    assert(trusted_lan_peer(inet_addr("192.168.178.2"),inet_addr("192.168.178.216"),inet_addr("255.255.255.0")));
+    assert(!trusted_lan_peer(inet_addr("192.168.179.2"),inet_addr("192.168.178.216"),inet_addr("255.255.255.0")));
+    assert(!trusted_lan_peer(inet_addr("8.8.8.8"),inet_addr("192.168.178.216"),0));
+    assert(!trusted_lan_peer(inet_addr("192.168.178.2"),inet_addr("192.168.178.216"),inet_addr("255.0.255.0")));
+    request("POST /api/mkdir?path=/folder","",401,NULL);
+    request("POST /api/login","",401,NULL);
     server.guest=true;
+    request("POST /api/login","",200,NULL);
+    request("POST /api/mkdir?path=/folder","",200,NULL);
+    request("GET /api/info","",200,NULL);
     request("GET /api/list?path=/","",200,NULL);
     request("POST /api/create?path=/a.bin&size=6&x=test","",200,NULL);
     request("PUT /ul/a.bin?offset=3&total=6&x=test","def",200,NULL);
     request("PUT /ul/a.bin?offset=0&total=6&x=test","abc",200,NULL);
     request("GET /dl/a.bin","",200,"abcdef");
-    request("POST /api/create?path=/a.bin&size=6&x=other","",409,NULL);
+    request("POST /api/create?path=/a.bin&size=6&x=other","",200,NULL);
     server.active_transfers=1;
     assert(!transfer_server_pause_for_store(&server));
     server.active_transfers=0;
@@ -40,5 +49,5 @@ int main(void){
     transfer_server_resume(&server);
     request("GET /api/list?path=/","",200,NULL);
     ul_close_all(&server);
-    assert(!unlink("sdmc:/a.bin") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
+    assert(!unlink("sdmc:/a.bin") && !rmdir("sdmc:/folder") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
 }

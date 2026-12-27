@@ -74,7 +74,7 @@ static void draw_settings(Ui* u){
     if(!u)return;
     if(ds_theme_picker){ds_draw_themes(u);return;}
     const char* names[]={"Wi-Fi Transfer","Password protection","USB Auto Connect","Turbo Transfer","Appearance","Storage","Updates","Performance"};
-    const char* subs[]={"Port 7777   /   Auto start","Pairing for file transfer","Start USB on launch","Large files   /   USB controls","Choose a theme / visual previews","SD card, cache and downloads","Catalog and application updates","Diagnostics and transfer counters"};
+    const char* subs[]={"Port 7777   /   Auto start","Optional pairing for LAN access","Start USB on launch","Large files   /   USB controls","Choose a theme / visual previews","SD card, cache and downloads","Catalog and application updates","Diagnostics and transfer counters"};
     int icons[]={2,8,7,3,6,1,13,4};
     const char* advanced[]={"Default install path","Download proxy","Button theme","Ignore SHA-256 mismatch","Animations","Clear catalog cache","Check for updates","Wi-Fi service"};
     const char* info[]={g_settings.default_install_path,g_settings.download_proxy[0]?g_settings.download_proxy:"Direct",button_theme_name(g_settings.button_theme),"Dangerous if enabled","Interface motion","Refresh downloaded manifests",APP_VERSION,"Start or stop port 7777"};
@@ -91,7 +91,7 @@ static void draw_settings(Ui* u){
         ds_icon(u,50,y+15,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
         ui_text(u,100,y+6,ds_advanced?advanced[i]:names[i],20,DS_WHITE);
         const char* note=ds_advanced?info[i]:subs[i];
-        if(!ds_advanced && i==1 && ds_guest)note="Off   /   Trusted private LAN only";
+        if(!ds_advanced && i==1 && ds_guest)note="Off   /   Local devices may read, modify and control";
         ui_text_truncated(u,100,y+34,note,15,DS_DIM,1020);
         if(ds_advanced?(i==3||i==4||i==7):i<3){
             ui_rect_rounded(u,1170,y+16,58,30,15,states[i]?RGBA8(36,188,111,255):RGBA8(77,94,115,255));

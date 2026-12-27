@@ -24,3 +24,6 @@ static inline u64 armGetSystemTick(void){
 #define svcSleepThread(...) ((void)0)
 #define randomGet(p,n) memset(p,1,n)
 enum { HidNpadButton_A,HidNpadButton_B,HidNpadButton_Down,HidNpadButton_L,HidNpadButton_Left,HidNpadButton_Minus,HidNpadButton_Plus,HidNpadButton_R,HidNpadButton_Right,HidNpadButton_Up,HidNpadButton_X,HidNpadButton_Y,HidNpadButton_ZL,HidNpadButton_ZR };
+static inline Result nifmGetCurrentIpConfigInfo(u32 *a,u32 *m,u32 *g,u32 *d1,u32 *d2) {
+    (void)a; (void)m; (void)g; (void)d1; (void)d2; return -1;
+}

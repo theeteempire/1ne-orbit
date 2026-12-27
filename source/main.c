@@ -304,7 +304,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "5.2.3"
+#define APP_VERSION "5.2.4"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -3770,7 +3770,7 @@ static void draw_shop_content(Ui* ui) {
             /* URL + status pill, right-aligned on the tab row. */
             snprintf(line, sizeof(line), "http://%s:%u%s%s", ipbuf,
                      g_transfer_server ? (unsigned)st.port : 7777u,
-                     g_transfer_server ? (ds_guest?"  Guest files / Remote code: ":"  Code: ") : "", st.pair_code);
+                     g_transfer_server ? (ds_guest?"  Open LAN / No password":"  Code: ") : "", st.pair_code);
             int urlw = ui_text_width(ui, line, 13) + 24;
             if (urlw < 220) urlw = 220;
             const int stw = 62;
@@ -8065,7 +8065,7 @@ static void draw_workspace(Ui* ui) {
         snprintf(vals[0],sizeof vals[0],"%s (packet %lu bytes; not a measured link rate)",mtp_server_link_label(m.link_mps),(unsigned long)m.link_mps);
         snprintf(vals[1],sizeof vals[1],"%s / %s%s%s",m.running?"Running":"Stopped",m.configured?"Configured":"Not configured",m.error[0]?" / ":"",m.error);
         snprintf(vals[2],sizeof vals[2],"PC %llu bytes / SD %llu bytes  |  %llu B/s",m.bytes_to_pc,m.bytes_to_switch,m.speed_bps);
-        snprintf(vals[3],sizeof vals[3],"%s / %d active connections",g_transfer_server?(ds_guest?"Guest file access":"Paired LAN service"):"Stopped",net.active_transfers);
+        snprintf(vals[3],sizeof vals[3],"%s / %d active connections",g_transfer_server?(ds_guest?"Open LAN service":"Paired LAN service"):"Stopped",net.active_transfers);
         snprintf(vals[4],sizeof vals[4],"Sent %llu / received %llu bytes",(unsigned long long)net.bytes_sent,(unsigned long long)net.bytes_recv);
         snprintf(vals[5],sizeof vals[5],"%s",free_text);
         snprintf(vals[6],sizeof vals[6],"%d entries / v%s / %s",g_manifest.count,APP_VERSION,catalog_sync_active()?"syncing":"idle");
@@ -8555,13 +8555,21 @@ static void ds_setting(int i){
                 g_settings=old;set_status("Startup settings not saved: %s",err);
             }else set_status("Saved for next launch. USB and Wi-Fi have exclusive SD access.");
         }else if(i==1){
-            if(g_transfer_server)set_status("Stop Wi-Fi before changing protection.");
+            if(g_transfer_server && !transfer_server_pause_for_store(g_transfer_server))
+                set_status("Finish active transfers before changing protection.");
             else {
                 AppSettings old=g_settings;char err[128]={0};
                 g_settings.wifi_password=!g_settings.wifi_password;
                 if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){
-                    g_settings=old;set_status("Protection setting not saved: %s",err);
-                }else{ds_guest=!g_settings.wifi_password;set_status(ds_guest?"Trusted LAN file transfers without pairing.":"Pairing required for file transfers.");}
+                    g_settings=old;transfer_server_resume(g_transfer_server);
+                    set_status("Protection setting not saved: %s",err);
+                }else{
+                    bool restart=g_transfer_server!=NULL;
+                    if(restart){transfer_server_stop(g_transfer_server);g_transfer_server=NULL;}
+                    ds_guest=!g_settings.wifi_password;
+                    set_status(ds_guest?"Open LAN: local devices can read, modify and control.":"Pairing required for LAN access.");
+                    if(restart)ensure_transfer_server();
+                }
             }
         }else if(i==4){ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;}
         else if(i==5||i==7){g_settings_screen=false;workspace_open(i==5?2:3);return;}

@@ -961,29 +961,36 @@ static int complete(UsbDsEndpoint *ep, u32 urb, bool *posted, uint32_t *transfer
             UsbDsReportData rep = {0};
             u32 got = 0;
             Result rc = usbDsEndpoint_GetReportData(ep, &rep);
+            /* Match the v5.1.1 completion path: the SDK parser decides whether
+             * the event belongs to this URB. Stale reports are not link errors. */
             if (R_SUCCEEDED(rc)) {
-                int match = -1;
-                for (u32 i=0;i<rep.report_count && i<8;++i)
-                    if (rep.report[i].id == urb) { match = (int)i; break; }
-                if (match >= 0) {
-                    rc = usbDsParseReportData(&rep, urb, NULL, &got);
-                    *posted = false;
-                    if (R_FAILED(rc)) {
-                        g_last_rc = rc; g_fail_step = g_io_step;
-                        status_log("URB %u status=%u req=%u got=%u rc=%08x", urb,
-                            (unsigned)rep.report[match].urb_status,
-                            (unsigned)rep.report[match].requestedSize,
-                            (unsigned)rep.report[match].transferredSize, (unsigned)rc);
-                        tp_reset_link();
-                        return TP_DISCONNECTED;
+                rc = usbDsParseReportData(&rep, urb, NULL, &got);
+                if (rc != MAKERESULT(Module_Libnx, LibnxError_NotFound)) {
+                    if (R_SUCCEEDED(rc)) {
+                        *posted = false;
+                        *transferred = got;
+                        return TP_OK;
                     }
-                    *transferred = got;
-                    return TP_OK;
+                    g_last_rc = rc; g_fail_step = g_io_step;
+                    for (u32 i=0; i<rep.report_count && i<8; ++i) {
+                        if (rep.report[i].id != urb) continue;
+                        status_log("URB %u status=%u req=%u got=%u rc=%08x", urb,
+                            (unsigned)rep.report[i].urb_status,
+                            (unsigned)rep.report[i].requestedSize,
+                            (unsigned)rep.report[i].transferredSize, (unsigned)rc);
+                        if (rep.report[i].urb_status == 3 || rep.report[i].urb_status == 4 ||
+                            rep.report[i].urb_status == 5) *posted = false;
+                        break;
+                    }
+                    /* Preserve controller ownership until cancellation is confirmed. */
+                    if (*posted && !cancel_ep(ep, urb, posted)) close_link();
+                    return tp_is_configured() ? TP_ERROR : TP_DISCONNECTED;
                 }
             } else {
-                g_last_rc = rc; g_fail_step = g_io_step;
-                tp_reset_link();
-                return TP_DISCONNECTED;
+                /* A failed report query does not prove that the DMA completed.
+                 * Give subsequent events the normal stall window. */
+                g_last_rc = rc;
+                g_fail_step = g_io_step;
             }
         }
         int why = stopping() ? TP_STOPPED
