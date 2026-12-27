@@ -1,0 +1,52 @@
+name: Publish verified AllNROStore v5.2.2
+on:
+  push:
+    branches: [release/v5.2.2]
+    paths: ['.github/workflows/publish-522.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'theeteempire/allnrostore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: theeteempire/allnrostore
+      BUILD_SHA: 579f8b4407de62a4cc7118ee034b2b226ba437fc
+      RUN_ID: 52158288139
+    steps:
+      - name: Require successful pinned build and publish exact verified artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.head_sha')" = "$BUILD_SHA"
+          timeout 900 gh run watch "$RUN_ID" --exit-status --interval 10
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.conclusion')" = success
+          gh run download "$RUN_ID" -n allnrostore-nro-candidate -D verified
+          cd verified
+          grep -Fx "source_sha=$BUILD_SHA" build-provenance.txt
+          echo "f04665bd3d6d313e3ea149a000f32bd50577b1689062ae568234cc3fd9356779  allnrostore.nro" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'END'
+          ## AllNROStore v5.2.2 — Stability Hotfix
+
+          This official hotfix addresses regressions reported in v5.2.0 and v5.2.1.
+
+          - Restore install, uninstall and self-update paths when the Wi-Fi server is idle. Avoid a full blocking catalog refresh on launch when a cached catalog already exists.
+          - Fix X to toggle Wi-Fi from either transfer tab; queue startup after synchronization; distinguish local sockets from HTTPS readiness.
+          - Correct the theme mapping and use Ocean Blue for new settings while retaining saved choices.
+          - Improve the English LTR File Manager with a distinct details column and clearer selection/actions.
+          - Reduce USB RX post size to 4 MiB, record failing native URB status and reset the link before reusing the buffers on failed completion.
+          - Preserve existing data, ratings, catalog entries, and earlier releases.
+
+          ## Verification and upgrade
+          The exact native NRO was built by GitHub Actions and its SHA-256 verified. Automated host tests cover MTP, large-file boundaries, catalog, file operations, settings, update transactions, HTTP upload/download and safety controls. Physical Switch 2 / Windows transfer speed, the reported USB disconnection and end-to-end install/uninstall/update on hardware have not yet been verified. This is an official hotfix at the maintainer's request; the hardware limitations remain explicit.
+
+          Back up the current NRO and keep existing settings/data folders. Install allnrostore.nro and verify SHA256SUMS.txt. Do not delete the source copy of important files until their contents have been verified.
+          END
+          gh release create v5.2.2 --target "$BUILD_SHA" --latest --title 'AllNROStore v5.2.2 — Stability Hotfix' --notes-file notes.md allnrostore.nro SHA256SUMS.txt
+          test "$(gh api repos/$GH_REPO/releases/latest --jq '.tag_name')" = v5.2.2
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.2 --jq '.prerelease')" = false
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.2 --jq '.assets[] | select(.name=="allnrostore.nro") | .digest')" = 'sha256:f04665bd3d6d313e3ea149a000f32bd50577b1689062ae568234cc3fd9356779'
