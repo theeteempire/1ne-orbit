@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "transfer_server.h"
 #include "web_guard.h"
+#include "transfer_limits.h"
 
 #include <switch.h>
 
@@ -50,6 +51,7 @@ typedef struct {
     int done;
     int failed;
     int inflight; /* concurrent HTTP requests currently serving this job */
+    bool guest_owned; /* guest may only write a new file created in this session */
     u64 completed_tick;
 } Job;
 
@@ -221,6 +223,7 @@ static void job_reset(Job* j) {
     j->done = 0;
     j->failed = 0;
     j->inflight = 0;
+    j->guest_owned = false;
     j->completed_tick = 0;
 }
 
@@ -354,10 +357,11 @@ static uint64_t ul_file_size(FILE* f) {
     return 0;
 }
 
-static void ul_close(UlFile* e) {
-    if (!e->used) return;
+static int ul_close(UlFile* e) {
+    if (!e->used) return 0;
+    int rc = 0;
     mutexLock(&e->lock);
-    if (e->f) fclose(e->f);
+    if (e->f) rc = fclose(e->f);
     e->f = NULL;
     e->pos = 0;
     e->total = 0;
@@ -365,6 +369,7 @@ static void ul_close(UlFile* e) {
     e->used = 0;
     e->refs = 0;
     mutexUnlock(&e->lock);
+    return rc;
 }
 
 /* Size the file to the final length. Returns 0 when the size is right. */
@@ -374,8 +379,7 @@ static int ul_size_to(UlFile* e, uint64_t total) {
     mutexLock(&e->lock);
     if (!e->used || !e->f) rc = -1;
     else if (ul_file_size(e->f) != total) {
-        fflush(e->f);
-        if (ftruncate(fileno(e->f), (off_t)total) != 0) rc = -1;
+        if (total > INT64_MAX || fflush(e->f) != 0 || ftruncate(fileno(e->f), (off_t)total) != 0) rc = -1;
         else e->pos = (uint64_t)-1; /* stream position is undefined after truncate */
     }
     if (rc == 0) e->total = total;
@@ -415,10 +419,12 @@ static UlFile* ul_acquire(TransferServer* s, const char* fs, uint64_t total) {
         e->total = total;
         if (total > 0) {
             /* a chunk request that arrives without /api/create still size it */
-            ul_size_to(e, total);
+            if (ul_size_to(e, total) != 0) {
+                ul_close(e); mutexUnlock(&s->ul_lock); return NULL;
+            }
         }
     } else if (total > e->total) {
-        ul_size_to(e, total);
+        if (ul_size_to(e, total) != 0) { mutexUnlock(&s->ul_lock); return NULL; }
     }
     e->refs++;
     mutexUnlock(&s->ul_lock);
@@ -434,8 +440,8 @@ static int ul_write(UlFile* e, uint64_t off, const void* buf, size_t len) {
     if (!e->used || !e->f) rc = -1;
     else if (e->total > 0 && off + len > e->total) rc = -1;
     if (rc == 0 && e->pos != off) {
-        if (fseek(e->f, (long)off, SEEK_SET) != 0) rc = -1;
-        else if ((uint64_t)ftell(e->f) != off) rc = -1;
+        if (off > INT64_MAX || fseeko(e->f, (off_t)off, SEEK_SET) != 0) rc = -1;
+        else if ((uint64_t)ftello(e->f) != off) rc = -1;
         e->pos = rc == 0 ? off : (uint64_t)-1;
     }
     if (rc == 0) {
@@ -447,16 +453,23 @@ static int ul_write(UlFile* e, uint64_t off, const void* buf, size_t len) {
     return rc;
 }
 
-static void ul_release(TransferServer* s, UlFile* e) {
-    if (!e) return;
+static int ul_release(TransferServer* s, UlFile* e) {
+    if (!e) return -1;
+    int rc = 0;
     mutexLock(&s->ul_lock);
     if (e->used && e->refs > 0) {
         e->refs--;
         /* keep it open while other chunks are in flight, then let go so a
          * finished upload does not keep a file handle on the SD card */
-        if (e->refs == 0) ul_close(e);
+        if (e->refs == 0) rc = ul_close(e);
+        else {
+            mutexLock(&e->lock);
+            if (e->f && ferror(e->f)) rc = -1;
+            mutexUnlock(&e->lock);
+        }
     }
     mutexUnlock(&s->ul_lock);
+    return rc;
 }
 
 /* Drops a cached handle (used before truncating the file). In-flight chunk
@@ -712,7 +725,19 @@ static void handle_api_rename(int fd, const char* query) {
 
 static void handle_api_move(int fd, const char* query) { handle_api_rename(fd, query); }
 
-static void handle_api_create(TransferServer* s, int fd, const char* query) {
+static bool guest_upload_ok(TransferServer* s, const char* fs, const char* session, uint64_t total) {
+    bool ok=false;
+    if (!session[0]) return false;
+    mutexLock(&s->jobs_lock);
+    for (int i=0;i<s->job_count;++i) {
+        Job* j=&s->jobs[i];
+        if (j->direction==1 && j->guest_owned && !j->done &&
+            !strcmp(j->path,fs) && !strcmp(j->session,session) && j->bytes_total==total) { ok=true; break; }
+    }
+    mutexUnlock(&s->jobs_lock);
+    return ok;
+}
+static void handle_api_create(TransferServer* s, int fd, const char* query, bool guest) {
     char req[TS_MAX_PATH] = {0}, fs[TS_MAX_PATH] = {0};
     char sz[32] = {0};
     query_get(query, "path", req, sizeof(req));
@@ -721,22 +746,47 @@ static void handle_api_create(TransferServer* s, int fd, const char* query) {
     /* ensure parent */
     char tmp[TS_MAX_PATH]; snprintf(tmp, sizeof(tmp), "%s", fs);
     char* slash = strrchr(tmp, '/'); if (slash && slash > tmp + 5) { *slash = 0; for (char* p = tmp + 6; *p; p++) { if (*p=='/') { *p=0; mkdir(tmp,0777); *p='/'; } } mkdir(tmp,0777); }
-    uint64_t want = sz[0] ? (uint64_t)strtoull(sz, NULL, 10) : 0;
-    ul_forget(s, fs);
-    FILE* f = fopen(fs, "wb");
+    uint64_t want = 0;
+    if (sz[0] && !transfer_u63(sz,&want)) { send_json_error(fd,400,"invalid file size"); return; }
+    char xsess[48] = {0};
+    query_get(query, "x", xsess, sizeof(xsess));
+    FILE* f = NULL;
+    if (guest) {
+        if (!xsess[0]) { send_json_error(fd,400,"upload session required"); return; }
+        if (guest_upload_ok(s,fs,xsess,want)) { send_simple(fd,200,"OK","application/json","{\"ok\":true}"); return; }
+        int filefd = open(fs,O_WRONLY|O_CREAT|O_EXCL,0666);
+        if (filefd < 0) { send_json_error(fd,409,"cannot create new guest file; existing files require pairing"); return; }
+        f = fdopen(filefd,"wb");
+        if (!f) { close(filefd); unlink(fs); }
+    } else {
+        ul_forget(s, fs);
+        f = fopen(fs,"wb");
+    }
     if (!f) { send_json_error(fd, 500, "create failed"); return; }
     /* Give the file its final size now: chunks are written at arbitrary
      * offsets and this filesystem cannot extend a file by seeking past EOF. */
     int sized = 1;
     if (want > 0) sized = (ftruncate(fileno(f), (off_t)want) == 0);
-    fclose(f);
-    if (!sized) { send_json_error(fd, 507, "cannot size file"); return; }
+    if (fclose(f) != 0) sized=0;
+    if (!sized) { if(guest)unlink(fs); send_json_error(fd, 507, "cannot size file"); return; }
+    if (guest) {
+        job_begin(s,fs,1,xsess);
+        mutexLock(&s->jobs_lock);
+        for(int i=0;i<s->job_count;++i) {
+            Job* j=&s->jobs[i];
+            if(j->direction==1 && !strcmp(j->path,fs) && !strcmp(j->session,xsess)){
+                j->guest_owned=true; j->inflight=0; j->bytes_total=want; j->done=want==0; break;
+            }
+        }
+        mutexUnlock(&s->jobs_lock);
+        send_simple(fd,200,"OK","application/json","{\"ok\":true}");
+        return;
+    }
     /* reset job so progress starts clean for a new upload session */
-    char xsess[48] = {0};
-    query_get(query, "x", xsess, sizeof(xsess));
     mutexLock(&s->jobs_lock);
     for (int i = 0; i < s->job_count; i++) {
         if (strcmp(s->jobs[i].path, fs) == 0 && s->jobs[i].direction == 1) {
+            s->jobs[i].guest_owned = false;
             s->jobs[i].bytes_done = 0;
             s->jobs[i].bytes_total = sz[0] ? (uint64_t)strtoull(sz,NULL,10) : s->jobs[i].bytes_total;
             s->jobs[i].done = 0; s->jobs[i].failed = 0; s->jobs[i].active = 1;
@@ -774,15 +824,13 @@ static const char* ci_find(const char* hay, const char* needle) {
     return NULL;
 }
 
-static long header_content_length(const char* headers) {
-    const char* p = ci_find(headers, "\r\nContent-Length:");
-    if (!p) p = ci_find(headers, "Content-Length:");
-    if (!p) return -1;
-    p = strchr(p, ':'); if (!p) return -1;
-    return strtol(p + 1, NULL, 10);
+static int64_t header_content_length(const char* headers) {
+    char value[32]; uint64_t n;
+    return web_header_value(headers,"Content-Length",value,sizeof value)==1 &&
+        transfer_u63(value,&n) ? (int64_t)n : -1;
 }
 
-static void handle_ul(TransferServer* s, int fd, const char* url_path, char* headers, size_t hdr_len, char* body_start) {
+static void handle_ul(TransferServer* s, int fd, const char* url_path, char* headers, size_t hdr_len, char* body_start, bool guest) {
     /* /ul/<path>?offset=N */
     const char* p = url_path + 3; /* skip /ul */
     char path_enc[TS_MAX_PATH] = {0};
@@ -796,19 +844,20 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     /* path_dec comes as /switch/... (no sdmc:) */
     if (!safe_path(path_dec, fs, sizeof(fs))) { send_json_error(fd, 400, "bad path"); return; }
 
-    long offset = 0;
-    long total_size = 0;
+    uint64_t offset=0, known_total=0;
     if (q) {
-        char off[32] = {0}; query_get(q + 1, "offset", off, sizeof(off)); if (off[0]) offset = strtol(off, NULL, 10);
-        char sz[32] = {0}; query_get(q + 1, "size", sz, sizeof(sz));
-        if (!sz[0]) query_get(q + 1, "total", sz, sizeof(sz));
-        if (sz[0]) total_size = strtol(sz, NULL, 10);
+        char off[32]={0}, sz[32]={0};
+        query_get(q+1,"offset",off,sizeof off); query_get(q+1,"size",sz,sizeof sz);
+        if(!sz[0])query_get(q+1,"total",sz,sizeof sz);
+        if((off[0]&&!transfer_u63(off,&offset)) || (sz[0]&&!transfer_u63(sz,&known_total))){
+            send_json_error(fd,400,"invalid offset or total"); return;
+        }
     }
-    long clen = header_content_length(headers);
-    if (clen < 0) { send_json_error(fd, 400, "length required"); return; }
-    if (offset < 0) offset = 0;
-    uint64_t known_total = total_size > 0 ? (uint64_t)total_size : 0;
-    uint64_t chunk_end = (uint64_t)offset + (uint64_t)clen;
+    int64_t clen=header_content_length(headers);
+    if(clen<0 || (uint64_t)clen>INT64_MAX-offset){
+        send_json_error(fd,400,"invalid length"); return;
+    }
+    uint64_t chunk_end=offset+(uint64_t)clen;
     /* Writing past a file's end does not extend it on this filesystem, so a
      * chunked upload needs the final size up front (sent as total=). */
     if (known_total == 0) known_total = chunk_end;
@@ -817,13 +866,14 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     char xsess[48] = {0};
     if (q) query_get(q + 1, "x", xsess, sizeof(xsess));
 
+    if (guest && !guest_upload_ok(s,fs,xsess,known_total)) { send_json_error(fd,403,"create a new upload session first"); return; }
     UlFile* uf = ul_acquire(s, fs, known_total);
     if (!uf) { send_json_error(fd, 503, "upload busy"); return; }
     job_begin(s, fs, 1, xsess);
     job_set_total(s, fs, 1, known_total);
 
     size_t already = hdr_len - (size_t)(body_start - headers);
-    long remaining = clen;
+    int64_t remaining = clen;
     uint64_t woff = (uint64_t)offset;
     size_t pending = 0;
     int failed = 0;
@@ -831,7 +881,7 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     if (!buf) { ul_release(s, uf); job_finish(s, fs, 1, 1); send_json_error(fd, 500, "oom"); return; }
     if (already > 0) {
         size_t take = already > (size_t)remaining ? (size_t)remaining : already;
-        remaining -= (long)take;
+        remaining -= (int64_t)take;
         if (ul_write(uf, woff, body_start, take) != 0) failed = 1;
         else { woff += take; pending += take; }
     }
@@ -839,10 +889,11 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
      * client is still sending makes the browser report "Failed to fetch"
      * instead of showing the real error. */
     while (remaining > 0) {
-        size_t want = remaining > (long)TS_RECV_BUF ? (size_t)TS_RECV_BUF : (size_t)remaining;
+        size_t want = remaining > (int64_t)TS_RECV_BUF ? (size_t)TS_RECV_BUF : (size_t)remaining;
         ssize_t n = recv(fd, buf, want, 0);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) { failed = 1; break; }
-        remaining -= (long)n;
+        remaining -= (int64_t)n;
         if (failed) continue;
         if (ul_write(uf, woff, buf, (size_t)n) != 0) { failed = 1; continue; }
         woff += (uint64_t)n;
@@ -855,7 +906,7 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     }
     if (pending > 0) { ts_account_up(pending); job_add_bytes(s, fs, pending, 1); pending = 0; }
     free(buf);
-    ul_release(s, uf);
+    if (ul_release(s, uf) != 0) failed=1;
     if (failed || remaining != 0) {
         job_finish(s, fs, 1, 1);
         send_json_error(fd, 500, failed ? "write failed" : "incomplete");
@@ -864,7 +915,7 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     /* Complete only when every byte of the file arrived (chunked uploads send many requests). */
     job_finish(s, fs, 1, 0);
     char resp[128];
-    snprintf(resp, sizeof(resp), "{\"ok\":true,\"written\":%ld}", clen);
+    snprintf(resp, sizeof(resp), "{\"ok\":true,\"written\":%lld}", (long long)clen);
     send_simple(fd, 200, "OK", "application/json", resp);
 }
 
@@ -1213,12 +1264,14 @@ static void handle_client(TransferServer* s, int fd) {
     if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
         handle_pairing(s, fd, buf); return;
     }
-    /* Guest mode is explicitly enabled on the console for this run.
+    /* Guest mode is configurable on a trusted private LAN.
      * Keep remote control, logs and destructive management paired. */
     bool file_route = !strcmp(path,"/api/list") || !strcmp(path,"/api/stat") ||
         !strcmp(path,"/api/info") || !strcmp(path,"/api/status") || !strcmp(path,"/api/jobs") ||
-        !strncmp(path,"/ul/",4) || !strncmp(path,"/dl/",4);
-    if (!(s->guest && file_route) && !paired_request(s, buf)) {
+        !strncmp(path,"/ul/",4) || !strncmp(path,"/dl/",4) || !strcmp(path,"/api/create");
+    bool paired = paired_request(s, buf);
+    bool guest_request = s->guest && file_route && !paired;
+    if (!guest_request && !paired) {
         if (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)
             send_simple(fd, 401, "Unauthorized", "text/html", "<p>Pair with the console first. <a href='/'>Open All NRO Store</a></p>");
         else send_json_error(fd, 401, "password required");
@@ -1254,7 +1307,7 @@ static void handle_client(TransferServer* s, int fd) {
     if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/delete") == 0) { handle_api_delete(fd, query); return; }
     if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/rename") == 0) { handle_api_rename(fd, query); return; }
     if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/move") == 0) { handle_api_move(fd, query); return; }
-    if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/create") == 0) { handle_api_create(s, fd, query); return; }
+    if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/create") == 0) { handle_api_create(s, fd, query, guest_request); return; }
     if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/input") == 0) { handle_input(s, fd, query); return; }
     if ((strcmp(method, "POST") == 0) && strcmp(path, "/api/touch") == 0) {
         char xs[16]={0}, ys[16]={0}; query_get(query, "x", xs, sizeof(xs)); query_get(query, "y", ys, sizeof(ys));
@@ -1277,7 +1330,7 @@ static void handle_client(TransferServer* s, int fd) {
     if (strncmp(path, "/ul/", 4) == 0 && strcmp(method, "PUT") == 0) {
         char with_q[2048];
         snprintf(with_q, sizeof(with_q), "%s%s%s", path, query[0] ? "?" : "", query);
-        handle_ul(s, fd, with_q, buf, hdr_len, body);
+        handle_ul(s, fd, with_q, buf, hdr_len, body, guest_request);
         return;
     }
     if (strcmp(path, "/api/status") == 0 || strcmp(path, "/api/info") == 0) {
@@ -1351,7 +1404,7 @@ static void server_thread(void* arg) {
             svcSleepThread(10000000ULL);
             continue;
         }
-        if (s->guest) {
+        {
             uint32_t ip = ntohl(addr.sin_addr.s_addr);
             if ((ip>>24)!=10 && (ip>>20)!=0xac1 && (ip>>16)!=0xc0a8) {
                 close(cfd); continue;

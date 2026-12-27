@@ -144,3 +144,6 @@ int tp_write_end(uint32_t *transferred, uint32_t timeout_ms)
 }
 
 void tp_abort(void) { g_rd_posted = 0; g_wr_posted = 0; }
+
+/* Simulated link reset: the initiator must open a new MTP session. */
+void tp_reset_link(void) { tp_abort(); }

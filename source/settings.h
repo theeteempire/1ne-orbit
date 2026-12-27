@@ -27,7 +27,7 @@ typedef struct {
     int list_view;
     bool ignore_sha;
     bool animations;
-    bool wifi_auto, usb_auto;
+    bool wifi_auto, usb_auto, wifi_password;
     /* Last-read navigation state, restored on every launch. */
     char last_package[64];
     int last_category;

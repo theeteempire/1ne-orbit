@@ -4,11 +4,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      large_mtp:
-        description: Run real 4 GiB boundary streaming (host only)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -34,54 +29,49 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_file_browser.c source/file_browser.c source/path_safe.c -o test_file_browser
           ./test_file_browser
           make -C tests mtp
+          python3 tests/mtp_stall_test.py tests/mtp_host 1024
+          cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_settings521.c source/settings.c -o test_settings521
+          ./test_settings521
+          cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_transfer_limits.c -o test_transfer_limits
+          ./test_transfer_limits
       - name: Large MTP boundary tests (host only)
-        if: github.event_name == 'workflow_dispatch' && inputs.large_mtp
         run: make -C tests mtp-large
 
   build:
     runs-on: ubuntu-latest
-    container: devkitpro/devkita64:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [candidate, baseline-520]
+    container: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
+    env:
+      LIBOUNCE_SHA: ce810490341568f10c9ee895c5d576b8ae6e5beb
+      BASELINE_SHA: 70f993aeb0b7f48962a14fcca0fe8459d44736f7
     steps:
       - uses: actions/checkout@v4
-      - name: Install ounce-devkit and dependencies
+        with:
+          ref: ${{ matrix.variant == 'baseline-520' && '70f993aeb0b7f48962a14fcca0fe8459d44736f7' || github.sha }}
+      - name: Build pinned libounce from source (no mirror fallback)
         run: |
-          # Use container's preinstalled toolchain when available to avoid pulling a
-          # broken/latest ounce-devkit that can produce USB-enumeration-bad binaries.
-          if [ -f /opt/devkitpro/libounce/switch.specs ]; then
-            echo "libounce already present in container; skipping mirror install"
-            exit 0
-          fi
-          # devkitPro's package mirror occasionally answers 403/503 to CI IPs.
-          # Retry the sync with backoff instead of failing the whole build.
-          synced=0
-          for attempt in 1 2; do
-            if dkp-pacman -Syu --noconfirm; then
-              synced=1
-              break
-            fi
-            echo "dkp-pacman sync failed (attempt $attempt); continuing with container toolchain"
-            sleep 10
-          done
-          if [ "$synced" -ne 1 ]; then
-            echo "warning: dkp-pacman sync failed; continuing with the container toolchain"
-          fi
-          dkp-pacman -S --noconfirm git || true
-          if [ ! -f /opt/devkitpro/libounce/switch2_rules ]; then
-            echo "libounce missing; trying pacman install from ounce mirror"
-            git clone --depth 1 https://github.com/ouncebrew/ounce-devkit.git /tmp/ounce-devkit || true
-            if [ -f /tmp/ounce-devkit/install.sh ]; then
-              (cd /tmp/ounce-devkit && sh install.sh) || true
-            fi
-          fi
-          if [ ! -f /opt/devkitpro/libounce/switch2_rules ]; then
-            echo "libounce still missing; building libounce from GitHub source"
-            rm -rf /tmp/libounce
-            git clone --depth 1 https://github.com/ouncebrew/libounce.git /tmp/libounce
-            export DEVKITPRO=/opt/devkitpro
-            make -j4 -C /tmp/libounce install
-          fi
+          set -eu
+          export DEVKITPRO=/opt/devkitpro
+          git init /tmp/allnro-libounce
+          git -C /tmp/allnro-libounce remote add origin https://github.com/ouncebrew/libounce.git
+          git -C /tmp/allnro-libounce fetch --depth 1 origin "$LIBOUNCE_SHA"
+          git -C /tmp/allnro-libounce checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/allnro-libounce rev-parse HEAD)" = "$LIBOUNCE_SHA"
+          # Do not silently fall back to a package or update the pinned container.
+          rm -rf /opt/devkitpro/libounce
+          make -j4 -C /tmp/allnro-libounce install
           test -f /opt/devkitpro/libounce/switch2_rules
-          dkp-pacman -S --noconfirm switch-zlib switch-minizip switch-liblzma || true
+          test -f /opt/devkitpro/libounce/lib/libounce_core.a
+          {
+            echo "variant=${{ matrix.variant }}"
+            echo "source_sha=$(git rev-parse HEAD)"
+            echo "libounce_sha=$LIBOUNCE_SHA"
+            sha256sum /opt/devkitpro/libounce/lib/libounce_core.a
+            aarch64-none-elf-gcc --version
+          } > build-provenance.txt
       - name: Build
         run: |
           export DEVKITPRO=/opt/devkitpro
@@ -96,25 +86,31 @@ jobs:
           make -f Makefile.usbtest -j4 >> build.log 2>&1 || ec=$?
           tail -n 60 build.log || true
           exit $ec
+      - name: Hash test binary
+        run: sha256sum allnrostore.nro > SHA256SUMS.txt
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
-          path: build.log
+          name: build-log-${{ matrix.variant }}
+          path: |
+            build.log
+            build-provenance.txt
           retention-days: 7
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: allnrostore-nro
+          name: allnrostore-nro-${{ matrix.variant }}
           path: |
             allnrostore.nro
             allnrostore.nacp
             allnrostore.elf
+            SHA256SUMS.txt
+            build-provenance.txt
       - name: Upload USB test artifact
         uses: actions/upload-artifact@v4
         with:
-          name: usbmtp-test-nro
+          name: usbmtp-test-nro-${{ matrix.variant }}
           path: |
             usbmtp-test.nro
             usbmtp-test.nacp

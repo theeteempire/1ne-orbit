@@ -46,6 +46,7 @@ static u8 *g_zlp_buf;
 static bool g_up;
 static bool g_rd_posted, g_wr_posted;
 static u32 g_rd_urb, g_wr_urb;
+static uint64_t g_rd_started, g_wr_started, g_reopen_at_ms;
 static u32 g_mps = 512;
 static u32 g_logged_speed = 0xFFFFFFFFu;
 static Result g_last_rc;
@@ -718,6 +719,7 @@ static bool __attribute__((unused)) probe(usb_plan_t *out)
 int tp_init(void)
 {
     g_fail_step = "";
+    g_last_rc = 0;
     g_logged_speed = 0xFFFFFFFFu;
     g_was_configured = false;
     g_detached_since_ms = 0;
@@ -772,11 +774,7 @@ int tp_init(void)
 
 void tp_exit(void)
 {
-    if (g_up) {
-        tp_abort();
-        release_objects();
-        usbDsExit(); /* disables the device, detaches from the host */
-    }
+    if (g_up) tp_reset_link();
     free(g_zlp_buf); g_zlp_buf = NULL;
     g_up = false;
     g_logged_speed = 0xFFFFFFFFu;
@@ -787,6 +785,7 @@ void tp_exit(void)
 
 int tp_is_configured(void)
 {
+    if (!g_up) return false;
     UsbState s;
     return R_SUCCEEDED(usbDsGetState(&s)) && s == UsbState_Configured;
 }
@@ -806,6 +805,9 @@ static void refresh_speed(void)
 
 int tp_wait_configured(uint32_t timeout_ms)
 {
+    if (stopping()) return TP_STOPPED;
+    if (!g_up && status_now_ms() < g_reopen_at_ms) { svcSleepThread(WAIT_SLICE_NS); return TP_TIMEOUT; }
+    if (!g_up && tp_init() != TP_OK) return TP_ERROR;
     u64 waited = 0, limit = (u64)timeout_ms * 1000000ull;
     for (;;) {
         if (stopping()) return TP_STOPPED;
@@ -868,27 +870,67 @@ int tp_wait_configured(uint32_t timeout_ms)
 
 uint32_t tp_max_packet(void) { return g_mps; }
 
-/* Cancels the URB on `ep` and waits (bounded) for its completion so the
- * buffer is no longer owned by the controller when we return. */
-static void cancel_ep(UsbDsEndpoint *ep, bool *posted)
+/* A completion belongs to this buffer only if its exact URB ID matches.
+ * Never re-post DMA memory after an unconfirmed cancel. */
+static bool cancel_ep(UsbDsEndpoint *ep, u32 urb, bool *posted)
 {
-    if (!*posted || !ep) return;
-    usbDsEndpoint_Cancel(ep);
-    if (R_SUCCEEDED(eventWait(&ep->CompletionEvent, 500000000ull)))
-        eventClear(&ep->CompletionEvent);
-    UsbDsReportData rep;
-    usbDsEndpoint_GetReportData(ep, &rep);
-    *posted = false;
+    if (!*posted) return true;
+    if (!ep) return false;
+    Result cancel_rc = usbDsEndpoint_Cancel(ep);
+    uint64_t start = status_now_ms();
+    do {
+        if (R_SUCCEEDED(eventWait(&ep->CompletionEvent, WAIT_SLICE_NS)))
+            eventClear(&ep->CompletionEvent);
+        UsbDsReportData rep = {0};
+        Result rc = usbDsEndpoint_GetReportData(ep, &rep);
+        if (R_SUCCEEDED(rc)) {
+            for (u32 i=0; i<rep.report_count && i<8; ++i) {
+                if (rep.report[i].id == urb &&
+                    (rep.report[i].urb_status == 3 || rep.report[i].urb_status == 4 ||
+                     rep.report[i].urb_status == 5)) {
+                    *posted = false;
+                    return true;
+                }
+            }
+        }
+    } while (status_now_ms() - start < 1000);
+    status_log("USB cancel unconfirmed urb=%u rc=%08x; resetting link", urb, (unsigned)cancel_rc);
+    return false;
+}
+
+static void close_link(void)
+{
+    if (g_up) {
+        release_objects();
+        usbDsExit();
+    }
+    g_up = false;
+    g_reopen_at_ms = status_now_ms() + 500;
+    g_rd_posted = g_wr_posted = false;
+    g_logged_speed = 0xFFFFFFFFu;
+    g_was_configured = false;
+    g_detached_since_ms = 0;
+    g_any_configured = false;
+}
+
+void tp_reset_link(void)
+{
+    if (!g_up) return;
+    (void)cancel_ep(g_ep_out, g_rd_urb, &g_rd_posted);
+    (void)cancel_ep(g_ep_in, g_wr_urb, &g_wr_posted);
+    close_link(); /* tear down controller ownership before any buffer reuse */
 }
 
 void tp_abort(void)
 {
-    cancel_ep(g_ep_out, &g_rd_posted);
-    cancel_ep(g_ep_in, &g_wr_posted);
+    bool rd = cancel_ep(g_ep_out, g_rd_urb, &g_rd_posted);
+    bool wr = cancel_ep(g_ep_in, g_wr_urb, &g_wr_posted);
+    if (!rd || !wr) close_link();
 }
 
 static int post(UsbDsEndpoint *ep, const void *buf, uint32_t size, u32 *urb, bool *posted)
 {
+    if (*posted) { g_fail_step = g_io_step; return TP_ERROR; }
     if (!g_up || !ep || !tp_is_configured()) { g_fail_step = g_io_step; return TP_DISCONNECTED; }
     /* usb:ds DMA needs page-aligned buffers. A zero-length status stage still
      * needs a valid pointer, so use the scratch page (same as Kai-MTP). */
@@ -900,37 +942,59 @@ static int post(UsbDsEndpoint *ep, const void *buf, uint32_t size, u32 *urb, boo
         return tp_is_configured() ? TP_ERROR : TP_DISCONNECTED;
     }
     *posted = true;
+    if (ep == g_ep_out) g_rd_started = status_now_ms();
+    else g_wr_started = status_now_ms();
     return TP_OK;
 }
 
 static int complete(UsbDsEndpoint *ep, u32 urb, bool *posted, uint32_t *transferred, uint32_t timeout_ms)
 {
-    u64 waited = 0, limit = (u64)timeout_ms * 1000000ull;
+    uint64_t start = status_now_ms(), next_probe = start + 1000;
+    uint64_t posted_at = ep == g_ep_out ? g_rd_started : g_wr_started;
     *transferred = 0;
+    if (!g_up || !ep || !*posted) return TP_DISCONNECTED;
     for (;;) {
-        if (R_SUCCEEDED(eventWait(&ep->CompletionEvent, WAIT_SLICE_NS))) {
-            eventClear(&ep->CompletionEvent);
-            UsbDsReportData rep;
+        bool signaled = R_SUCCEEDED(eventWait(&ep->CompletionEvent, WAIT_SLICE_NS));
+        uint64_t now = status_now_ms();
+        /* Probe once per second during a stall: the report can be available
+         * even if its event was lost/coalesced. Normal hot path is unchanged. */
+        if (signaled || (timeout_ms && now >= next_probe)) {
+            if (signaled) eventClear(&ep->CompletionEvent);
+            next_probe = now + 1000;
+            UsbDsReportData rep = {0};
             u32 got = 0;
             Result rc = usbDsEndpoint_GetReportData(ep, &rep);
-            if (R_SUCCEEDED(rc)) rc = usbDsParseReportData(&rep, urb, NULL, &got);
-            if (rc == MAKERESULT(Module_Libnx, LibnxError_NotFound)) continue; /* stale URB */
-            *posted = false;
-            if (R_FAILED(rc)) {
-                g_last_rc = rc;
-                g_fail_step = g_io_step;
-                return tp_is_configured() ? TP_ERROR : TP_DISCONNECTED;
+            if (R_SUCCEEDED(rc)) {
+                bool found = false;
+                for (u32 i=0;i<rep.report_count && i<8;++i)
+                    if (rep.report[i].id == urb) { found = true; break; }
+                if (found) {
+                    rc = usbDsParseReportData(&rep, urb, NULL, &got);
+                    *posted = false;
+                    if (R_FAILED(rc)) {
+                        g_last_rc = rc; g_fail_step = g_io_step;
+                        return tp_is_configured() ? TP_ERROR : TP_DISCONNECTED;
+                    }
+                    if (!signaled) status_log("USB recovered polled URB=%u age=%llu ms", urb,
+                                               (unsigned long long)(now-posted_at));
+                    *transferred = got;
+                    return TP_OK;
+                }
+            } else {
+                g_last_rc = rc; g_fail_step = g_io_step;
+                /* On a failed service query, buffer ownership is uncertain. */
+                tp_reset_link();
+                return TP_DISCONNECTED;
             }
-            *transferred = got;
-            return TP_OK;
         }
-        waited += WAIT_SLICE_NS;
         int why = stopping() ? TP_STOPPED
                 : !tp_is_configured() ? TP_DISCONNECTED
-                : (timeout_ms && waited >= limit) ? TP_TIMEOUT : TP_OK;
+                : (timeout_ms && now - start >= timeout_ms) ? TP_TIMEOUT : TP_OK;
         if (why != TP_OK) {
             g_fail_step = g_io_step;
-            cancel_ep(ep, posted);
+            status_log("USB wait r=%d urb=%u age=%llu wait=%llu ms", why, urb,
+                       (unsigned long long)(now-posted_at), (unsigned long long)(now-start));
+            if (!cancel_ep(ep, urb, posted)) close_link();
             return why;
         }
     }
