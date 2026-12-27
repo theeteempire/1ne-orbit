@@ -19,7 +19,7 @@ clean:
 MTP_SOURCES := ../source/usbmtp/mtp.c ../source/usbmtp/objdb.c ../source/usbmtp/dataset.c ../source/usbmtp/status.c ../source/usbmtp/shared_file.c ../source/usbmtp/verify_sidecar.c mtp_host_transport.c mtp_host_main.c
 .PHONY: mtp mtp-large
 mtp_host: $(MTP_SOURCES) $(wildcard ../source/usbmtp/*.h)
-	$(CC) -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D_FILE_OFFSET_BITS=64 -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -o $@ $(MTP_SOURCES) -lpthread -lcrypto
+	$(CC) -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=4 -D_FILE_OFFSET_BITS=64 -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -o $@ $(MTP_SOURCES) -lpthread -lcrypto
 mtp: mtp_host
 	python3 mtp_test.py ./mtp_host 512
 	python3 mtp_test.py ./mtp_host 1024

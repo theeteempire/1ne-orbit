@@ -37,3 +37,5 @@ int http_github_archive_url(const char* url, const char* branch,
 
 /// Short result text for user-facing errors.
 const char* http_result_text(int result);
+
+bool http_sockets_ready(void);

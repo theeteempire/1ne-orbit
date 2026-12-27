@@ -47,7 +47,7 @@ static bool fm_action(int action){
         set_status("%d ready to %s. Choose a destination and Paste. Copy supports files up to 64 MiB.",fm_clip_count,fm_move?"move":"copy");
     }else if(action==22){
         if(!fm_clip_count)set_status("Copy or move an item first.");
-        else if(g_transfer_server||mtp_server_running()||catalog_sync_active())set_status("Stop transfers and sync before pasting.");
+        else if(store_busy())set_status("Stop transfers and sync before pasting.");
         else{
             int ok=0,total=fm_clip_count;
             for(int i=0;i<total;i++){

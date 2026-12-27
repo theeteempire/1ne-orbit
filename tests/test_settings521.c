@@ -11,10 +11,12 @@ int main(void) {
     snprintf(path,sizeof path,"%s/settings.json",dir);
     assert(settings_load(path,&s,err,sizeof err)==0);
     assert(s.wifi_auto && !s.usb_auto && !s.wifi_password);
-    s.wifi_auto=false; s.usb_auto=true; s.wifi_password=true;
+    assert(s.button_theme == BUTTON_THEME_LIGHT_BLUE);
+    s.button_theme=BUTTON_THEME_AURORA; s.wifi_auto=false; s.usb_auto=true; s.wifi_password=true;
     assert(settings_save(path,&s,err,sizeof err)==0);
     assert(settings_load(path,&s,err,sizeof err)==0);
     assert(!s.wifi_auto && s.usb_auto && s.wifi_password);
+    assert(s.button_theme == BUTTON_THEME_AURORA);
     unlink(path); rmdir(dir);
     puts("settings defaults and explicit preferences: PASS");
     return 0;

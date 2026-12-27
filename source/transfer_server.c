@@ -90,6 +90,7 @@ struct TransferServer {
     volatile uint64_t bytes_recv;
     volatile uint64_t speed_bps;
     _Atomic int active_transfers;
+    bool store_paused; /* protected by lock */
     uint64_t speed_window_bytes;
     u64 speed_window_tick;
 
@@ -1237,11 +1238,23 @@ static void handle_pairing(TransferServer* s, int fd, const char* headers) {
     send_all(fd, body, strlen(body));
 }
 
-static void handle_client(TransferServer* s, int fd) {
-    char buf[TS_MAX_HDR];
-    size_t hdr_len = 0;
-    char* body = NULL;
-    if (recv_headers(fd, buf, sizeof(buf), &hdr_len, &body) != 0) return;
+bool transfer_server_pause_for_store(TransferServer* s) {
+    if (!s) return true;
+    mutexLock(&s->lock);
+    bool idle = s->active_transfers == 0;
+    if (idle) s->store_paused = true;
+    mutexUnlock(&s->lock);
+    return idle;
+}
+
+void transfer_server_resume(TransferServer* s) {
+    if (!s) return;
+    mutexLock(&s->lock);
+    s->store_paused = false;
+    mutexUnlock(&s->lock);
+}
+
+static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_len, char* body) {
     /* parse request line */
     char method[16] = {0}, url[1024] = {0};
     sscanf(buf, "%15s %1023s", method, url);
@@ -1371,18 +1384,36 @@ typedef struct {
     int slot;
 } ConnArg;
 
+static void handle_client(TransferServer* s, int fd) {
+    char buf[TS_MAX_HDR];
+    size_t hdr_len = 0;
+    char* body = NULL;
+    if (recv_headers(fd, buf, sizeof(buf), &hdr_len, &body) != 0) return;
+    /* Browser preconnects without headers do not own the SD card. */
+    mutexLock(&s->lock);
+    bool paused = s->store_paused;
+    if (!paused) s->active_transfers++;
+    mutexUnlock(&s->lock);
+    if (paused) {
+        send_json_error(fd, 503, "Store busy, retry shortly");
+        return;
+    }
+    dispatch_request(s, fd, buf, hdr_len, body);
+    mutexLock(&s->lock);
+    s->active_transfers--;
+    mutexUnlock(&s->lock);
+}
+
 static void conn_worker(void* arg) {
     ConnArg* a = (ConnArg*)arg;
     TransferServer* s = a->s;
     int fd = a->fd;
     int slot = a->slot;
     free(a);
-    s->active_transfers++;
     handle_client(s, fd);
     mutexLock(&s->lock);
     s->conn_fd[slot] = -1;
     close(fd);
-    s->active_transfers--;
     s->conn_busy[slot] = 0;
     mutexUnlock(&s->lock);
 }
@@ -1483,7 +1514,7 @@ int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char*
     random_hex(s->session_token, 16);
 
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) { set_err(err, err_size, "socket failed"); free(s); return -1; }
+    if (fd < 0) { set_err(err, err_size, "socket failed (errno %d)", errno); free(s); return -1; }
     int yes = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     struct sockaddr_in addr;
@@ -1492,10 +1523,10 @@ int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char*
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(s->port);
     if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        set_err(err, err_size, "bind failed (port %u)", (unsigned)s->port);
+        set_err(err, err_size, "bind :%u failed (errno %d)", (unsigned)s->port, errno);
         close(fd); free(s); return -1;
     }
-    if (listen(fd, 32) != 0) { set_err(err, err_size, "listen failed"); close(fd); free(s); return -1; }
+    if (listen(fd, 32) != 0) { set_err(err, err_size, "listen failed (errno %d)", errno); close(fd); free(s); return -1; }
 
     s->listen_fd = fd;
     s->running = true;
