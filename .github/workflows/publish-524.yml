@@ -1,0 +1,57 @@
+name: Publish AllNROStore v5.2.4
+on:
+  push:
+    branches: [release/v5.2.4]
+    paths: ['.github/workflows/publish-524.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'theeteempire/allnrostore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: theeteempire/allnrostore
+      BUILD_SHA: 62073e989f2c857c852be4014f33f086018526d5
+      RUN_ID: 52163304945
+    steps:
+      - name: Publish verified native build after all CI checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.head_sha')" = "$BUILD_SHA"
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.conclusion')" = success
+          for i in $(seq 1 72); do
+            result=$(gh api repos/$GH_REPO/actions/runs/$RUN_ID/jobs --jq '.jobs[] | select(.name=="build (candidate)") | .conclusion // "pending"')
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ] && [ "$result" != pending ]; then echo "Build ended: $result"; exit 1; fi
+            sleep 10
+          done
+          test "$result" = success
+          gh run download "$RUN_ID" -n allnrostore-nro-candidate -D verified
+          cd verified
+          grep -Fx "source_sha=$BUILD_SHA" build-provenance.txt
+          sha256sum -c SHA256SUMS.txt
+          digest=$(sha256sum allnrostore.nro | cut -d' ' -f1)
+          test "$digest" = 21e3cf1259366c983d6fc4348c71330bdb3d6daff79c3c658251351a73f0cca1
+          cat > notes.md <<'END'
+          ## AllNROStore v5.2.4 — Trusted LAN & transfer diagnostics
+
+          - Password protection on Wi-Fi port 7777 is optional; the default is open access for devices on the console's private local subnet. No pairing code is generated or displayed in open mode. Folder creation and normal file management work without a password.
+          - Open mode allows local devices to read and modify files and remotely control the console. Use only a trusted LAN; do not forward port 7777. Enable password protection in Settings for shared networks.
+          - USB restores the 8 MiB SuperSpeed receive path and SDK completion handling while retaining bounded cancellation, cleanup, and diagnostics.
+          - Preserves v5.2.3 install, uninstall, appearance, and store features.
+          - CI native builds and host tests passed; the NRO checksum is verified.
+
+          ## Known issue
+          Large-file USB stalls remain reproducible on the maintainer's hardware, including with the previously successful v5.1.1 and NS2xUSBDirect. The shared USB/MTP environment is under investigation. This release does not claim that large-file USB stalls are fixed. Physical Wi-Fi validation remains pending.
+
+          ## Upgrade
+          Back up the current NRO and important app data. Verify SHA256SUMS.txt before replacing the NRO. Existing settings remain except the one-time password preference migration to off, as documented. Re-enable password protection if desired.
+          END
+          gh release create v5.2.4 --target "$BUILD_SHA" --latest --title 'AllNROStore v5.2.4 — Trusted LAN & USB Diagnostics' --notes-file notes.md allnrostore.nro SHA256SUMS.txt
+          test "$(gh api repos/$GH_REPO/releases/latest --jq '.tag_name')" = v5.2.4
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.4 --jq '.prerelease')" = false
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.4 --jq '.assets[] | select(.name=="allnrostore.nro") | .digest')" = "sha256:$digest"
