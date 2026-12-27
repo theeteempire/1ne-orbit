@@ -980,11 +980,17 @@ static int complete(UsbDsEndpoint *ep, u32 urb, bool *posted, uint32_t *transfer
                     *transferred = got;
                     return TP_OK;
                 }
-            } else {
+            } else if (signaled) {
                 g_last_rc = rc; g_fail_step = g_io_step;
-                /* On a failed service query, buffer ownership is uncertain. */
+                /* A failed query after an actual completion notification
+                 * leaves ownership uncertain. Rebuild before buffer reuse. */
                 tp_reset_link();
                 return TP_DISCONNECTED;
+            } else {
+                /* An opportunistic probe is not a completion notification.
+                 * A service that reports "not ready" must still get the full
+                 * normal stall window, not cause an early disconnect. */
+                g_last_rc = rc;
             }
         }
         int why = stopping() ? TP_STOPPED
