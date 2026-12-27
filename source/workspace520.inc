@@ -65,7 +65,9 @@ static void ds_home(Ui* u){
 static void ds_files(Ui* u){
     fm_limit();ui_clear(u,DS_BG);
     char text[1024];
-    ui_text(u,38,12,"<   SD File Manager",29,DS_WHITE);
+    ui_rect(u,0,0,1280,60,RGBA8(15,35,57,255));
+    ui_text(u,38,12,"<   Files",29,DS_WHITE);
+    ui_text(u,220,19,"SD storage",17,DS_DIM);
     touch_add(24,0,360,61,TCH_WORKSPACE_ACTION,0);
     ds_icon(u,1020,16,15,DS_BLUE);touch_add(1000,0,72,60,TCH_WORKSPACE_ACTION,24);
     ds_icon(u,1090,16,17,DS_BLUE);touch_add(1071,0,72,60,TCH_WORKSPACE_ACTION,25);
@@ -79,7 +81,7 @@ static void ds_files(Ui* u){
     for(int j=0;j<5;j++){
         int x=32+j*244;
         u32 tint=j==3?(fm_clip_count?DS_GREEN:DS_DIM):DS_BLUE;
-        ui_rect_rounded(u,x,125,236,55,12,DS_TILE);
+        ui_rect_rounded(u,x,125,236,55,8,RGBA8(24,49,76,255));
         if(j==3&&fm_clip_count)ui_rect_rounded_outline(u,x,125,236,55,12,2,DS_GREEN);
         ds_icon(u,x+16,137,icons[j],tint);
         ui_text(u,x+60,144,labels[j],17,tint);
@@ -91,13 +93,16 @@ static void ds_files(Ui* u){
         int y=190+(i/cols)*72-(int)fm_top,x=32+i%cols*(w+8);
         if(y>=622)break;
         FbEntry* e=&g_files.entries[i];
-        ui_rect_rounded(u,x,y,w,66,11,fm_mark[i]||i==g_workspace_selected?DS_HI:DS_TILE);
+        bool selected=fm_mark[i]||i==g_workspace_selected;
+        ui_rect_rounded(u,x,y,w,66,5,selected?RGBA8(25,65,112,255):((i%2)?RGBA8(20,32,49,255):RGBA8(16,26,41,255)));
+        if(selected)ui_rect(u,x,y+5,4,56,DS_BLUE);
         ds_icon(u,x+18,y+17,e->dir?1:16,e->dir?DS_GOLD:DS_BLUE);
-        ui_text_truncated(u,x+68,y+8,e->name,19,DS_WHITE,w-215);
+        ui_text_truncated(u,x+68,y+(fm_grid?8:20),e->name,19,DS_WHITE,fm_grid?w-215:w-402);
         char detail[64];
         if(e->dir)snprintf(detail,sizeof detail,"Folder");
         else format_byte_size((unsigned long long)e->size,detail,sizeof detail);
-        ui_text_truncated(u,x+68,y+35,detail,15,DS_DIM,w-215);
+        ui_text_truncated(u,fm_grid?x+68:x+w-320,y+(fm_grid?35:23),detail,15,DS_DIM,fm_grid?w-215:170);
+        ui_rect_rounded(u,x+w-55,y+12,44,42,8,RGBA8(30,53,79,255));
         for(int j=0;j<3;j++)ui_circle(u,x+w-32,y+24+j*9,2,DS_WHITE);
         ui_rect_rounded_outline(u,x+w-102,y+20,26,26,6,2,fm_mark[i]?DS_GREEN:DS_DIM);
         if(fm_mark[i])ui_circle(u,x+w-89,y+33,7,DS_GREEN);

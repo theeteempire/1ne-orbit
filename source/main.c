@@ -169,7 +169,10 @@ static const UiThemePreset kUiThemes[] = {
 };
 #define UI_THEME_COUNT ((int)(sizeof(kUiThemes) / sizeof(kUiThemes[0])))
 
+/* Theme identifiers are persisted. Map them explicitly to palette indices. */
 static void apply_ui_theme(int index) {
+    static const unsigned char palette[] = {1,2,1,0,4,3,5,2,1,0};
+    index = index >= 0 && index < (int)sizeof palette ? palette[index] : 1;
     if (index < 0) index = 0;
     if (index >= UI_THEME_COUNT) index = index % UI_THEME_COUNT;
     const UiThemePreset* t = &kUiThemes[index];
@@ -298,7 +301,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "5.2.1"
+#define APP_VERSION "5.2.2"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -3170,6 +3173,13 @@ static void usb_meter_sample(const MtpServerStatus* s) {
     g_usb_meter.last_bytes = bytes;
 }
 
+static bool wifi_pending;
+static bool startup_handled;
+static bool store_busy(void) {
+    return catalog_sync_active() || mtp_server_running() ||
+           !transfer_server_pause_for_store(g_transfer_server);
+}
+
 static void ensure_transfer_server(void) {
     if (!g_transfer_enabled || g_transfer_server || mtp_server_running() || catalog_sync_active())
         return;
@@ -3185,7 +3195,12 @@ static void toggle_transfer_server(void) {
         set_status("Stop TurboLink USB before starting Wi-Fi 7777.");
         return;
     }
-    if (!g_network_ready) { set_status("Network unavailable. USB is independent."); return; }
+    startup_handled = true;
+    if (!g_transfer_server && !http_sockets_ready()) {
+        char err[128] = {0};
+        g_network_ready = http_global_init(err, sizeof err) == 0;
+        if (!http_sockets_ready()) { set_status("Wi-Fi: %s",err); return; }
+    }
     if (g_transfer_server) {
         transfer_server_stop(g_transfer_server);
         g_transfer_server = NULL;
@@ -3193,7 +3208,12 @@ static void toggle_transfer_server(void) {
         set_status("Transfer server stopped.");
         log_event("Wi-Fi transfer server stopped by user");
     } else {
-        if (catalog_sync_active()) {set_status("Wait for catalog sync before starting Wi-Fi.");return;}
+        if (catalog_sync_active()) {
+            wifi_pending = !wifi_pending;
+            set_status(wifi_pending ? "Wi-Fi queued after sync. X cancels." : "Wi-Fi start cancelled.");
+            return;
+        }
+        wifi_pending = false;
         char terr[128] = {0};
         g_transfer_enabled = true;
         if (transfer_server_start(&g_transfer_server, 7777, ds_guest, terr, sizeof(terr)) == 0) {
@@ -3201,6 +3221,7 @@ static void toggle_transfer_server(void) {
             log_event("Wi-Fi transfer server started on port 7777");
         } else {
             g_transfer_enabled = false;
+            log_event("Wi-Fi :7777 failed: %s", terr);
             set_status("Transfer server failed: %s", terr);
         }
     }
@@ -3229,7 +3250,7 @@ static void toggle_usb_mode(void) {
         if (g_wifi_paused_for_usb) {
             g_wifi_paused_for_usb = false;
             ensure_transfer_server();
-            set_status("USB stopped. Wi-Fi 7777 is available again.");
+            if (g_transfer_server) set_status("USB stopped. Wi-Fi 7777 is available again.");
         } else {
             set_status("USB transfer stopped.");
         }
@@ -3238,6 +3259,11 @@ static void toggle_usb_mode(void) {
         /* The reference USB app runs with no HTTP server at all. Pausing :7777
          * hands the whole CPU and the SD queue to the MTP worker, then it is
          * restored as soon as USB mode stops. */
+        if (!transfer_server_pause_for_store(g_transfer_server)) {
+            set_status("Finish the Wi-Fi request before starting USB."); return;
+        }
+        startup_handled = true;
+        wifi_pending = false;
         if (g_transfer_server && g_transfer_enabled) {
             transfer_server_stop(g_transfer_server);
             g_transfer_server = NULL;
@@ -3754,7 +3780,7 @@ static void draw_shop_content(Ui* ui) {
             ui_rect_rounded(ui, urlx + urlw + 8, urly + 1, stw, 28, 14,
                             RGBA8(34, 50, 44, 230));
             ui_text(ui, urlx + urlw + 22, urly + 7,
-                    g_transfer_server ? "OPEN" : "OFF", 12,
+                    g_transfer_server ? "OPEN" : wifi_pending ? "WAIT" : "OFF", 12,
                     g_transfer_server ? COLOR_GREEN : COLOR_RED);
         } else {
             /* Link badge mirrors the MTP snapshot; no invented capabilities. */
@@ -4405,7 +4431,9 @@ static void draw_confirm(Ui* ui) {
 static void redraw_after_prompt(void);
 static void update_all_apps(PadState* pad);
 
+static bool update_check_failed;
 static void check_self_update(void) {
+    update_check_failed = false;
     if (!g_network_ready || g_self_update_available)
         return;
     /* The catalog carries an "allnrostore"/"sw2store" entry that GitHub Actions refreshes
@@ -4424,7 +4452,7 @@ static void check_self_update(void) {
         snprintf(g_self_update_version, sizeof(g_self_update_version), "%s", package->version);
         snprintf(g_self_update_sha, sizeof(g_self_update_sha), "%s", package->sha256);
         g_self_update_available = true;
-        return;
+        break;
     }
     ReleaseChoice choices[RELEASE_CHOICES_MAX];
     char err[128] = "";
@@ -4433,6 +4461,7 @@ static void check_self_update(void) {
                                           choices, RELEASE_CHOICES_MAX,
                                           err, sizeof(err));
     if (count <= 0) {
+        update_check_failed = true;
         log_event("SELF-UPDATE check: %s", err[0] ? err : "no release list");
         return;
     }
@@ -4441,8 +4470,11 @@ static void check_self_update(void) {
     for (int i = 0; i < count; i++) {
         if (!choices[i].prerelease && update_sha_valid(choices[i].sha256) && update_url_allowed(choices[i].url)) { best = &choices[i]; break; }
     }
-    if (!best || !best->tag[0] || !best->url[0])
+    if (!best || !best->tag[0] || !best->url[0]) {
+        update_check_failed = true;
         return;
+    }
+    if (g_self_update_available && !version_is_newer(best->tag, g_self_update_version)) return;
     if (!version_is_newer(best->tag, APP_VERSION))
         return;
     snprintf(g_self_update_url, sizeof(g_self_update_url), "%s", best->url);
@@ -4469,10 +4501,16 @@ static void manual_self_update_check(void) {
     if (g_self_update_available) {
         set_status("New version available: %s (installed %s). Press A to install.",
                    g_self_update_version, APP_VERSION);
-        draw_settings(g_ui);
+        g_settings_screen = false;
+        draw_shop(g_ui);
         g_confirm_action = CONFIRM_SELF_UPDATE;
         g_confirm_yes = true;
         draw_confirm(g_ui);
+        return;
+    }
+    if (update_check_failed) {
+        set_status("Could not verify the latest release. Check network and retry.");
+        draw_settings(g_ui);
         return;
     }
     /* Show the catalog's known version when available. */
@@ -4567,7 +4605,7 @@ static bool verify_update_file(const char* path, const char* expected) {
 }
 
 static void perform_self_update(void) {
-    if(g_transfer_server||mtp_server_running()||catalog_sync_active()) {set_status("Wait for catalog sync; stop USB/Wi-Fi before updating the store.");draw_shop(g_ui);return;}
+    if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
     if (!g_self_update_available || !update_url_allowed(g_self_update_url) || !update_sha_valid(g_self_update_sha)) {
         set_status("No app update available.");
         draw_shop(g_ui);
@@ -4898,12 +4936,12 @@ static void cycle_button_theme(int delta) {
     const int next = (previous + (delta < 0 ? BUTTON_THEME_COUNT - 1 : 1)) %
                      BUTTON_THEME_COUNT;
     g_settings.button_theme = next;
-    apply_ui_theme(next % UI_THEME_COUNT);
+    apply_ui_theme(next);
     kCategoryColors[0] = COLOR_ACCENT;
     char error[128] = {0};
     if (settings_save(SETTINGS_PATH, &g_settings, error, sizeof(error)) != 0) {
         g_settings.button_theme = previous;
-        apply_ui_theme(previous % UI_THEME_COUNT);
+        apply_ui_theme(previous);
         set_status("Could not save settings: %s", error);
     } else {
         set_status("Theme: %s", button_theme_name(next));
@@ -4912,7 +4950,7 @@ static void cycle_button_theme(int delta) {
 }
 
 static void clear_catalog_cache(void) {
-    if (catalog_sync_active() || g_transfer_server || mtp_server_running()) {set_status("Wait for sync and stop transfers before clearing caches.");draw_settings(g_ui);return;}
+    if (store_busy()) {set_status("Wait for sync and stop transfers before clearing caches.");draw_settings(g_ui);return;}
     path_remove_tree(REPO_CACHE_DIR);
     path_mkdirs(REPO_CACHE_DIR);
     refresh_catalogs(false);
@@ -5766,7 +5804,7 @@ done:
 }
 
 static void install_curated_plugin(const HbPackage* package, PadState* pad) {
-    if(g_transfer_server||mtp_server_running()||catalog_sync_active()) {set_status("Wait for catalog sync; stop Wi-Fi and USB before installing plugins.");install_redraw();return;}
+    if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");install_redraw();return;}
     char cache[512];snprintf(cache,sizeof cache,CACHE_DIR "/plugin-%s.zip",package->name);
     DownloadJob job;memset(&job,0,sizeof job);
     snprintf(job.url,sizeof job.url,"%s",package->download_url);
@@ -5780,7 +5818,7 @@ static void install_curated_plugin(const HbPackage* package, PadState* pad) {
 
 static void install_package(const HbPackage* package, PadState* pad,
                             const ReleaseChoice* choice) {
-    if (g_transfer_server || mtp_server_running() || catalog_sync_active()) {set_status("Wait for catalog sync; stop USB/Wi-Fi transfers before installing.");install_redraw();return;}
+    if (store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");install_redraw();return;}
     if (package->local_only || package->protected_entry) {
         set_status("%s is shown from the SD card and cannot be installed here.",
                    package->title);
@@ -6223,7 +6261,7 @@ static int remove_file_list(const HbPackage* package) {
 }
 
 static void remove_package(const HbPackage* package) {
-    if(g_transfer_server||mtp_server_running()||catalog_sync_active()) {set_status("Wait for catalog sync; stop USB/Wi-Fi before removing applications.");draw_shop(g_ui);return;}
+    if(mtp_server_running() || !transfer_server_pause_for_store(g_transfer_server)) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
     if (package->local_only || package->protected_entry) {
         set_status("%s is protected and was kept.", package->title);
         draw_shop(g_ui);
@@ -6238,7 +6276,7 @@ static void remove_package(const HbPackage* package) {
                                       NULL, NULL);
     const char* plugin = catalog_plugin_path(package);
     if (plugin) {
-        if (g_transfer_server || mtp_server_running() || catalog_sync_active()) {set_status("Wait for catalog sync; stop transfer services before removing plugins.");draw_shop(g_ui);return;}
+        if (store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
         if (remove(plugin)!=0 && errno!=ENOENT) {set_status("Could not remove plugin.");draw_shop(g_ui);return;}
         char state[512];if(state_path(package,state,sizeof state)==0) remove(state);
         invalidate_visible();set_status("Plugin NSO removed; settings retained. Restart kaiHEN to unload.");draw_shop(g_ui);return;
@@ -6630,7 +6668,7 @@ static HbPackage* queue_package(const char* name) {
 }
 static void install_selected_or_current(HbPackage* current, PadState* pad) {
     (void)pad;
-    if(g_transfer_server||mtp_server_running()||catalog_sync_active()) {set_status("Wait for catalog sync; stop USB/Wi-Fi transfers before installing.");draw_shop(g_ui);return;}
+    if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
     if (!g_marked_count) {
         if(current) install_package(current,g_pad,NULL);
         return;
@@ -6686,7 +6724,7 @@ static void update_all_apps(PadState* pad) {
 static void plugin_toggle_boot(const HbPackage* package) {
     const char* target=catalog_plugin_path(package);
     if(!target||access(target,F_OK)!=0) {set_status("Install a curated plugin first.");return;}
-    if(g_transfer_server||mtp_server_running()||catalog_sync_active()) {set_status("Wait for catalog sync; stop transfer services first.");return;}
+    if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");return;}
     char dir[384],flag[512];const char* slash=strrchr(target,'/');
     snprintf(dir,sizeof dir,"%.*s/flags",(int)(slash-target),target);
     snprintf(flag,sizeof flag,"%s/manual.flag",dir);
@@ -7288,7 +7326,7 @@ typedef struct {
 
 static CatalogSync g_catalog_sync;
 
-static bool catalog_sync_active(void) { return g_catalog_sync.running; }
+static bool catalog_sync_active(void) { return g_catalog_sync.running && !atomic_load(&g_catalog_sync.done); }
 
 static void catalog_sync_worker(void* user) {
     CatalogSync* sync = user;
@@ -7308,7 +7346,7 @@ static void catalog_sync_worker(void* user) {
 }
 
 static bool catalog_sync_start(void) {
-    if (g_catalog_sync.running || g_transfer_server || mtp_server_running())
+    if (g_catalog_sync.running || mtp_server_running() || !transfer_server_pause_for_store(g_transfer_server))
         return false;
     memset(&g_catalog_sync, 0, sizeof(g_catalog_sync));
     atomic_init(&g_catalog_sync.done, false);
@@ -8026,7 +8064,7 @@ static void workspace_action(int action) {
             }
         } else if(action==4) {
             if(fb_parent(&g_files,"sdmc:/")==0)fm_reset();
-        } else if(g_transfer_server||mtp_server_running()||catalog_sync_active())set_status("Stop transfer services and catalog sync before writing SD.");
+        } else if(store_busy())set_status("Stop transfer services and catalog sync before writing SD.");
         else {
             char name[256]="";int rc=-1;bool attempted=false;
             if(action==3) {
@@ -8715,7 +8753,7 @@ int main(int argc, char** argv) {
         snprintf(g_status, sizeof(g_status), "settings.json: %s", error);
     ds_guest = !g_settings.wifi_password;
     g_list_view = g_settings.list_view != 0;
-    apply_ui_theme(g_settings.button_theme % UI_THEME_COUNT);
+    apply_ui_theme(g_settings.button_theme);
     kCategoryColors[0] = COLOR_ACCENT;
     path_mkdirs(g_settings.default_install_path);
 
@@ -8733,10 +8771,10 @@ int main(int argc, char** argv) {
     g_network_ready = http_global_init(error, sizeof(error)) == 0;
     if (!g_network_ready)
         snprintf(g_status, sizeof(g_status), "Network init failed: %s", error);
-    nifmInitialize(NifmServiceType_User);
+    bool nifm_ready = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
     http_set_proxy_prefix(g_settings.download_proxy);
 
-    /* USB and Wi-Fi are opt-in and mutually exclusive. */
+    /* Startup preference selects Wi-Fi or exclusive USB. */
 
     hidInitializeKeyboard();
     draw_loading(&ui, "Starting...", 40);
@@ -8749,7 +8787,7 @@ int main(int argc, char** argv) {
     if (g_network_ready && g_manifest.count > 0)
         icon_prefetch_start(false);
     /* Safe startup: transfer services are started explicitly from the panel. */
-    if (catalog_sync_start())
+    if (!g_manifest.count && catalog_sync_start())
         set_status("Syncing catalog in background...");
     else if (g_network_ready)
         set_status("Ready.");
@@ -8763,6 +8801,7 @@ int main(int argc, char** argv) {
     u64 self_update_check_at = armGetSystemTick() + armNsToTicks(1500000000ULL);
 
     while (!g_quit && appletMainLoop()) {
+        if (!catalog_sync_active()) transfer_server_resume(g_transfer_server);
         /* Remote View is on-demand only (saves CPU/transfer speed). */
         static u64 last_frame_pub;
         if (g_transfer_server) {
@@ -8945,16 +8984,23 @@ int main(int argc, char** argv) {
             }
         }
 
-        static bool ds_started;
-        if(!ds_started && !catalog_sync_active() && !g_confirm_action && !g_settings_screen &&
-           !g_workspace_view && !g_batch_active && !g_show_transfer_panel && !g_icon_load_all_screen){
-            if(mtp_server_running() || g_transfer_server) ds_started=true;
-            else if(g_settings.usb_auto){ds_started=true;toggle_usb_mode();}
-            else if(g_settings.wifi_auto && g_network_ready){ds_started=true;toggle_transfer_server();}
-            else if(!g_settings.wifi_auto)ds_started=true;
+        if (wifi_pending && !catalog_sync_active()) {
+            wifi_pending = false;
+            toggle_transfer_server();
+            if (g_show_transfer_panel) draw_shop(&ui);
+        }
+        if (!startup_handled && !catalog_sync_active() && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
+            if (mtp_server_running() || g_transfer_server) startup_handled = true;
+            else if (g_settings.usb_auto) {
+                startup_handled = true;
+                toggle_usb_mode();
+            } else if (g_settings.wifi_auto) {
+                toggle_transfer_server();
+                if (g_show_transfer_panel) draw_shop(&ui);
+            } else startup_handled = true;
         }
         if (!self_update_checked && g_network_ready && now_tick >= self_update_check_at &&
-            !g_catalog_sync.running && !g_transfer_server && !mtp_server_running() && !g_workspace_view && !g_show_transfer_panel &&
+            !g_catalog_sync.running && !mtp_server_running() && !g_workspace_view && !g_show_transfer_panel &&
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
             !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
             self_update_checked = true;
@@ -8970,7 +9016,7 @@ int main(int argc, char** argv) {
         }
 
         g_auto_sync_elapsed_ms += frame_dt_ms;
-        if (g_auto_sync_elapsed_ms >= (float)AUTO_SYNC_INTERVAL_MS && !mtp_server_running() && !g_transfer_server && !g_workspace_view &&
+        if (g_auto_sync_elapsed_ms >= (float)AUTO_SYNC_INTERVAL_MS && !mtp_server_running() && !g_workspace_view &&
             g_network_ready && !g_catalog_sync.running && !g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
@@ -9324,16 +9370,14 @@ int main(int argc, char** argv) {
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
                 continue;
             }
-            /* A starts/stops USB on the USB tab, refreshes elsewhere. X always
-             * just redraws. B is the only "back" key. */
+            /* A starts/stops USB on the USB tab, refreshes elsewhere. X toggles Wi-Fi on both tabs. B is the only "back" key. */
             if ((down & HidNpadButton_A) || key_accept) {
                 if (g_transfer_tab == 1)
                     toggle_usb_mode();
                 tchanged = true;
             }
             if ((down & HidNpadButton_X) || key_refresh) {
-                if (g_transfer_tab == 1)
-                    toggle_transfer_server();
+                if (down & HidNpadButton_X) toggle_transfer_server();
                 tchanged = true;
             }
             /* Minus turns the picture off (transfers keep running); any button
@@ -9658,7 +9702,7 @@ int main(int argc, char** argv) {
         appletSetMediaPlaybackState(false);
     if (g_transfer_server) { transfer_server_stop(g_transfer_server); g_transfer_server = NULL; }
     mtp_server_stop();
-    if (g_network_ready)
+    if (nifm_ready)
         nifmExit();
     http_global_exit();
     log_event("STOP SW2 Store %s", APP_VERSION);

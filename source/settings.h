@@ -18,7 +18,7 @@ enum {
     BUTTON_THEME_COUNT
 };
 
-#define DEFAULT_BUTTON_THEME BUTTON_THEME_AURORA
+#define DEFAULT_BUTTON_THEME BUTTON_THEME_LIGHT_BLUE
 
 typedef struct {
     char default_install_path[256];

@@ -949,48 +949,41 @@ static int post(UsbDsEndpoint *ep, const void *buf, uint32_t size, u32 *urb, boo
 
 static int complete(UsbDsEndpoint *ep, u32 urb, bool *posted, uint32_t *transferred, uint32_t timeout_ms)
 {
-    uint64_t start = status_now_ms(), next_probe = start + 1000;
+    uint64_t start = status_now_ms();
     uint64_t posted_at = ep == g_ep_out ? g_rd_started : g_wr_started;
     *transferred = 0;
     if (!g_up || !ep || !*posted) return TP_DISCONNECTED;
     for (;;) {
         bool signaled = R_SUCCEEDED(eventWait(&ep->CompletionEvent, WAIT_SLICE_NS));
         uint64_t now = status_now_ms();
-        /* Probe once per second during a stall: the report can be available
-         * even if its event was lost/coalesced. Normal hot path is unchanged. */
-        if (signaled || (timeout_ms && now >= next_probe)) {
-            if (signaled) eventClear(&ep->CompletionEvent);
-            next_probe = now + 1000;
+        if (signaled) {
+            eventClear(&ep->CompletionEvent);
             UsbDsReportData rep = {0};
             u32 got = 0;
             Result rc = usbDsEndpoint_GetReportData(ep, &rep);
             if (R_SUCCEEDED(rc)) {
-                bool found = false;
+                int match = -1;
                 for (u32 i=0;i<rep.report_count && i<8;++i)
-                    if (rep.report[i].id == urb) { found = true; break; }
-                if (found) {
+                    if (rep.report[i].id == urb) { match = (int)i; break; }
+                if (match >= 0) {
                     rc = usbDsParseReportData(&rep, urb, NULL, &got);
                     *posted = false;
                     if (R_FAILED(rc)) {
                         g_last_rc = rc; g_fail_step = g_io_step;
-                        return tp_is_configured() ? TP_ERROR : TP_DISCONNECTED;
+                        status_log("URB %u status=%u req=%u got=%u rc=%08x", urb,
+                            (unsigned)rep.report[match].urb_status,
+                            (unsigned)rep.report[match].requestedSize,
+                            (unsigned)rep.report[match].transferredSize, (unsigned)rc);
+                        tp_reset_link();
+                        return TP_DISCONNECTED;
                     }
-                    if (!signaled) status_log("USB recovered polled URB=%u age=%llu ms", urb,
-                                               (unsigned long long)(now-posted_at));
                     *transferred = got;
                     return TP_OK;
                 }
-            } else if (signaled) {
+            } else {
                 g_last_rc = rc; g_fail_step = g_io_step;
-                /* A failed query after an actual completion notification
-                 * leaves ownership uncertain. Rebuild before buffer reuse. */
                 tp_reset_link();
                 return TP_DISCONNECTED;
-            } else {
-                /* An opportunistic probe is not a completion notification.
-                 * A service that reports "not ready" must still get the full
-                 * normal stall window, not cause an early disconnect. */
-                g_last_rc = rc;
             }
         }
         int why = stopping() ? TP_STOPPED

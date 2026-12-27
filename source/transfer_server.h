@@ -62,3 +62,6 @@ bool transfer_server_poll_input(TransferServer* server, uint64_t* buttons_down,
                                 int* touch_x, int* touch_y, bool* touch_tap);
 void transfer_server_push_button(TransferServer* server, uint64_t buttons);
 void transfer_server_push_touch_tap(TransferServer* server, int x, int y);
+
+bool transfer_server_pause_for_store(TransferServer* s);
+void transfer_server_resume(TransferServer* s);

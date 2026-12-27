@@ -730,3 +730,5 @@ int http_download(const char* url, const char* dest, char sha256_hex[65],
 const char* http_result_text(int result) {
     return result == 0 ? "ok" : "failed";
 }
+
+bool http_sockets_ready(void) { return g_network_ready; }
