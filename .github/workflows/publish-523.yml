@@ -1,0 +1,51 @@
+name: Publish AllNROStore v5.2.3
+on:
+  push:
+    branches: [release/v5.2.3]
+    paths: ['.github/workflows/publish-523.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'theeteempire/allnrostore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: theeteempire/allnrostore
+      BUILD_SHA: a0c9c44baa6ac574d91b167c7eb25aead340134c
+      RUN_ID: 52160242008
+    steps:
+      - name: Publish successful native build without waiting for extended tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN_ID --jq '.head_sha')" = "$BUILD_SHA"
+          for i in $(seq 1 72); do
+            result=$(gh api repos/$GH_REPO/actions/runs/$RUN_ID/jobs --jq '.jobs[] | select(.name=="build (candidate)") | .conclusion // "pending"')
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ] && [ "$result" != pending ]; then echo "Build ended: $result"; exit 1; fi
+            sleep 10
+          done
+          test "$result" = success
+          gh run download "$RUN_ID" -n allnrostore-nro-candidate -D verified
+          cd verified
+          grep -Fx "source_sha=$BUILD_SHA" build-provenance.txt
+          sha256sum -c SHA256SUMS.txt
+          digest=$(sha256sum allnrostore.nro | cut -d' ' -f1)
+          cat > notes.md <<'END'
+          ## AllNROStore v5.2.3 — Store selection & Appearance
+
+          - Individual Install buttons, controller A and context-menu Install now use the highlighted application even when a different application is in the saved queue. Use Workspace > Install Queue to execute the queue.
+          - Uninstall removes an identified dedicated app directory and its data, including untracked files, after removing recorded installed files. Shared or protected folders are retained; removal errors are reported.
+          - Appearance opens ten visual theme cards with miniature interface previews and swatches. Touch or controller A applies the chosen palette. Legacy saved themes migrate to Ocean Blue once; further selections are saved.
+          - Retains v5.2.2 transfer, catalog, and self-update changes. Previous releases remain available.
+
+          ## Upgrade
+          Back up the current NRO and important app data. Verify SHA256SUMS.txt and replace the NRO. Existing settings and queues remain, except the one-time theme migration. This release publishes the successful native build immediately at the maintainer's request. Extended CI and physical Switch 2 install, uninstall, themes and USB/Wi-Fi validation may still be pending. Review dedicated app data before confirming Uninstall.
+          END
+          gh release create v5.2.3 --target "$BUILD_SHA" --latest --title 'AllNROStore v5.2.3 — Store & Appearance Hotfix' --notes-file notes.md allnrostore.nro SHA256SUMS.txt
+          test "$(gh api repos/$GH_REPO/releases/latest --jq '.tag_name')" = v5.2.3
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.3 --jq '.prerelease')" = false
+          test "$(gh api repos/$GH_REPO/releases/tags/v5.2.3 --jq '.assets[] | select(.name=="allnrostore.nro") | .digest')" = "sha256:$digest"
