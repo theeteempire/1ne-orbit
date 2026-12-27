@@ -441,6 +441,49 @@ def run_interrupted_upload(root, unknown=False):
             proc.communicate()
 
 
+def run_permanent_delete():
+    # Give the responder a real sdmc: alias so the former hardcoded trash
+    # implementation would actually move the file in the host regression.
+    with tempfile.TemporaryDirectory() as work:
+        root = os.path.join(work, "card")
+        os.mkdir(root)
+        os.symlink(root, os.path.join(work, "sdmc:"))
+        os.mkdir(os.path.join(root, "allnrostore"))
+        env = dict(os.environ, MTP_MPS=str(MPS))
+        proc = subprocess.Popen([os.path.abspath(BIN), root], cwd=work, env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        h = Host(PipePair(proc))
+        try:
+            check(h.op(0x1002, (1,))[0] == OK, "open permanent delete test")
+            trash = os.path.join(root, "allnrostore", "trash")
+            for legacy in (False, True):
+                if legacy:
+                    os.mkdir(trash)
+                    with open(os.path.join(trash, "old-file.bin"), "wb") as f:
+                        f.write(b"preserve legacy trash")
+                rc, rp, _ = h.op(0x100C, (STORAGE, 0), data_out=object_info("delete-me.bin", 4))
+                check(rc == OK and len(rp) == 3, "reserve delete target")
+                check(h.op(0x100D, (), data_out=b"data")[0] == OK, "upload delete target")
+                check(h.op(0x100B, (rp[2], 0))[0] == OK, "permanent file deletion")
+                check(not os.path.exists(os.path.join(root, "delete-me.bin")), "target removed")
+                check(h.op(0x1008, (rp[2],))[0] == 0x2009, "deleted handle invalid")
+                if legacy:
+                    check(os.listdir(trash) == ["old-file.bin"], "no new archive and legacy trash preserved")
+                    check(open(os.path.join(trash, "old-file.bin"), "rb").read() ==
+                          b"preserve legacy trash", "existing trash contents untouched")
+                else:
+                    check(not os.path.exists(trash), "trash directory never created")
+            proc.stdin.close()
+            proc.stdin = None
+            _, errors = proc.communicate(timeout=10)
+            check(proc.returncode == 0 and b"runtime error" not in errors and
+                  b"ERROR: AddressSanitizer" not in errors, "delete regression exits cleanly")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
 def make_fixture():
     root = tempfile.mkdtemp(prefix="sdmc")
     rnd = random.Random(42)
@@ -463,6 +506,7 @@ if __name__ == "__main__":
         run(root, f"mps={MPS}")
         run_interrupted_upload(root)
         run_interrupted_upload(root, unknown=True)
+        run_permanent_delete()
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(f"\n{CHECKS - len(FAILS)}/{CHECKS} checks passed in {time.time() - t:.1f}s")
