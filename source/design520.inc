@@ -36,11 +36,45 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
 #undef BOX
 #undef LN
 }
-static bool ds_advanced;
+static bool ds_advanced,ds_theme_picker;
+static int ds_theme_focus;
+static void ds_draw_themes(Ui* u){
+    ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
+    ui_text(u,40,25,"<  Appearance",32,DS_WHITE);
+    ui_text(u,42,73,"Select a theme to preview and apply it immediately.",18,DS_DIM);
+    touch_add(24,7,310,55,TCH_SETTING_BACK,0);
+    for(int i=0;i<BUTTON_THEME_COUNT;i++){
+        int x=36+(i%5)*244,y=118+(i/5)*236;
+        const UiThemePreset* p=&kUiThemes[theme_palette(i)];
+        const ButtonTheme* b=&kButtonThemes[i];
+        ui_rect_rounded(u,x,y,230,218,14,p->bg);
+        ui_rect_rounded_outline(u,x,y,230,218,14,i==ds_theme_focus?3:1,i==ds_theme_focus?DS_BLUE:p->outline);
+        ui_rect_rounded(u,x+12,y+12,206,132,9,p->panel);
+        ui_rect_rounded(u,x+20,y+20,46,116,7,p->bg_alt);
+        ui_rect_rounded(u,x+26,y+30,33,12,4,p->accent);
+        for(int j=0;j<3;j++)ui_rect_rounded(u,x+26,y+52+j*22,33,6,3,p->muted);
+        for(int j=0;j<4;j++){
+            int cx=x+74+(j%2)*68,cy=y+24+(j/2)*56;
+            ui_rect_rounded(u,cx,cy,62,50,6,p->card);
+            ui_rect_rounded(u,cx+7,cy+7,24,23,5,p->accent_dim);
+            ui_rect_rounded(u,cx+7,cy+35,48,8,4,b->colors[j%b->count]);
+        }
+        for(int j=0;j<b->count;j++)ui_rect_rounded(u,x+16+j*35,y+153,28,12,4,b->colors[j]);
+        ui_text_truncated(u,x+16,y+174,b->name,18,DS_WHITE,198);
+        if(i==g_settings.button_theme)ui_text(u,x+16,y+195,"Applied",13,DS_GREEN);
+        touch_add(x,y,230,218,TCH_SETTING,100+i);
+    }
+    ui_text_truncated(u,42,604,g_status,16,DS_DIM,1180);
+    ui_rect_rounded(u,36,659,1208,46,10,DS_TILE);
+    ui_text(u,54,672,"B  Back     D-pad  Browse     A  Apply     Touch  Apply",17,DS_WHITE);
+    touch_add(36,659,190,46,TCH_SETTING_BACK,0);
+    ui_end(u);
+}
 static void draw_settings(Ui* u){
     if(!u)return;
+    if(ds_theme_picker){ds_draw_themes(u);return;}
     const char* names[]={"Wi-Fi Transfer","Password protection","USB Auto Connect","Turbo Transfer","Appearance","Storage","Updates","Performance"};
-    const char* subs[]={"Port 7777   /   Auto start","Pairing for file transfer","Start USB on launch","Large files   /   USB controls","Theme, animations and advanced settings","SD card, cache and downloads","Catalog and application updates","Diagnostics and transfer counters"};
+    const char* subs[]={"Port 7777   /   Auto start","Pairing for file transfer","Start USB on launch","Large files   /   USB controls","Choose a theme / visual previews","SD card, cache and downloads","Catalog and application updates","Diagnostics and transfer counters"};
     int icons[]={2,8,7,3,6,1,13,4};
     const char* advanced[]={"Default install path","Download proxy","Button theme","Ignore SHA-256 mismatch","Animations","Clear catalog cache","Check for updates","Wi-Fi service"};
     const char* info[]={g_settings.default_install_path,g_settings.download_proxy[0]?g_settings.download_proxy:"Direct",button_theme_name(g_settings.button_theme),"Dangerous if enabled","Interface motion","Refresh downloaded manifests",APP_VERSION,"Start or stop port 7777"};

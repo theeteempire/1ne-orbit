@@ -170,9 +170,12 @@ static const UiThemePreset kUiThemes[] = {
 #define UI_THEME_COUNT ((int)(sizeof(kUiThemes) / sizeof(kUiThemes[0])))
 
 /* Theme identifiers are persisted. Map them explicitly to palette indices. */
-static void apply_ui_theme(int index) {
+static int theme_palette(int index) {
     static const unsigned char palette[] = {1,2,1,0,4,3,5,2,1,0};
-    index = index >= 0 && index < (int)sizeof palette ? palette[index] : 1;
+    return index >= 0 && index < (int)sizeof palette ? palette[index] : 1;
+}
+static void apply_ui_theme(int index) {
+    index = theme_palette(index);
     if (index < 0) index = 0;
     if (index >= UI_THEME_COUNT) index = index % UI_THEME_COUNT;
     const UiThemePreset* t = &kUiThemes[index];
@@ -301,7 +304,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "5.2.2"
+#define APP_VERSION "5.2.3"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -4392,7 +4395,7 @@ static void draw_confirm(Ui* ui) {
 
     if (g_confirm_action == CONFIRM_DELETE_APP) {
         ui_text_truncated(ui, card_x + 36, card_y + 126, g_delete_path, 14, COLOR_MUTED, card_w - 72);
-        ui_text(ui, card_x + 36, card_y + 156, "This removes installed files. This cannot be undone.", 14, COLOR_RED);
+        ui_text(ui, card_x + 36, card_y + 156, "Removes installed files and dedicated app folder, including its data.", 14, COLOR_RED);
     } else if (g_confirm_action == CONFIRM_DELETE_LOG) {
         ui_text(ui, card_x + 36, card_y + 126, CACHE_DIR "/catalog.log", 14, COLOR_MUTED);
     } else if (g_confirm_action == CONFIRM_SELF_UPDATE) {
@@ -4931,10 +4934,9 @@ static void draw_versions(Ui* ui) {
 
 #include "design520.inc"
 
-static void cycle_button_theme(int delta) {
+static void select_button_theme(int next) {
+    if(next<0||next>=BUTTON_THEME_COUNT)return;
     const int previous = g_settings.button_theme;
-    const int next = (previous + (delta < 0 ? BUTTON_THEME_COUNT - 1 : 1)) %
-                     BUTTON_THEME_COUNT;
     g_settings.button_theme = next;
     apply_ui_theme(next);
     kCategoryColors[0] = COLOR_ACCENT;
@@ -4942,6 +4944,7 @@ static void cycle_button_theme(int delta) {
     if (settings_save(SETTINGS_PATH, &g_settings, error, sizeof(error)) != 0) {
         g_settings.button_theme = previous;
         apply_ui_theme(previous);
+        kCategoryColors[0]=COLOR_ACCENT;
         set_status("Could not save settings: %s", error);
     } else {
         set_status("Theme: %s", button_theme_name(next));
@@ -6194,28 +6197,68 @@ static bool is_safe_app_dir(const char* path) {
 }
 
 static int remove_tree_recursive(const char* path) {
+    struct stat root;
+    if (lstat(path, &root) != 0) return errno == ENOENT ? 0 : -1;
+    if (is_protected_path(path)) return -1;
+    if (!S_ISDIR(root.st_mode)) return remove(path);
     DIR* dir = opendir(path);
-    if (!dir) {
-        return remove(path);
-    }
+    if (!dir) return -1;
+    int result = 0;
     struct dirent* entry;
     while ((entry = readdir(dir))) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-            continue;
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
         char child[1024];
-        const int written = snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
-        if (written <= 0 || (size_t)written >= sizeof(child))
-            continue;
-        struct stat st;
-        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
-            remove_tree_recursive(child);
-        } else {
-            if (!is_protected_path(child))
-                remove(child);
+        int n = snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        if (n <= 0 || (size_t)n >= sizeof(child) || remove_tree_recursive(child) != 0) {
+            result = -1; break;
         }
     }
     closedir(dir);
-    return rmdir(path);
+    return result == 0 ? rmdir(path) : -1;
+}
+
+/* A dedicated app directory must be under /switch, match its package identity
+   or primary NRO, and not be claimed by another catalog package. */
+static bool own_app_dir(const HbPackage* package, const char* primary, char* dir, size_t cap) {
+    if (!primary || !ends_with_ci(primary, ".nro") || is_protected_path(primary)) return false;
+    const char* slash = strrchr(primary, '/');
+    if (!slash || (size_t)(slash-primary) >= cap) return false;
+    snprintf(dir, cap, "%.*s", (int)(slash-primary), primary);
+    if (!is_safe_app_dir(dir)) return false;
+    struct stat ds;
+    if(lstat(dir,&ds)==0 && !S_ISDIR(ds.st_mode))return false;
+    const char* folder = strrchr(dir,'/')+1;
+    if(!strcmp(folder,".")||strchr(folder,'\\')||strchr(folder,':'))return false;
+    static const char* forbidden[] = {"allnrostore","sw2store","ounceshell","sw2transfer","config","Nintendo","atmosphere","kaihen","iz2s","brewstore"};
+    for (size_t i=0;i<sizeof forbidden/sizeof *forbidden;i++)
+        if (!strcasecmp(folder,forbidden[i])) return false;
+    char safe[96],stem[256];
+    sanitize_name_component(package->name,safe,sizeof safe);
+    if(strlen(slash+1)>=sizeof stem)return false;
+    snprintf(stem,sizeof stem,"%s",slash+1);
+    stem[strlen(stem)-4]=0;
+    if (strcasecmp(folder,safe) && strcasecmp(folder,stem)) return false;
+    size_t len=strlen(dir);
+    for (int i=0;i<g_manifest.count;i++) {
+        const HbPackage* other=&g_manifest.items[i];
+        if (other==package || !strcasecmp(other->name,package->name)) continue;
+        char canonical[MAX_NRO_PATH], installed[MAX_NRO_PATH]="", version[64], hash[65];
+        package_canonical_nro(other,canonical,sizeof canonical);
+        read_state(other,version,sizeof version,hash,sizeof hash,installed,sizeof installed,NULL,NULL);
+        const char* paths[]={canonical,installed,other->marker,other->alias,other->target};
+        for(size_t j=0;j<sizeof paths/sizeof *paths;j++)
+            if (!strncasecmp(paths[j],dir,len) && (paths[j][len]=='/' || paths[j][len]==0)) return false;
+    }
+    /* An unmanaged second NRO in the folder is also a reason to retain it. */
+    DIR* d=opendir(dir);
+    if(d){
+        struct dirent* e;
+        while((e=readdir(d))) if(ends_with_ci(e->d_name,".nro") && strcasecmp(e->d_name,slash+1)){
+            closedir(d);return false;
+        }
+        closedir(d);
+    }
+    return true;
 }
 
 static int remove_file_list(const HbPackage* package) {
@@ -6269,7 +6312,7 @@ static void remove_package(const HbPackage* package) {
     }
     char installed_version[64];
     char installed_hash[65];
-    char installed_file[512];
+    char installed_file[512] = "";
     const bool has_state = read_state(package, installed_version, sizeof(installed_version),
                                       installed_hash, sizeof(installed_hash),
                                       installed_file, sizeof(installed_file),
@@ -6281,6 +6324,11 @@ static void remove_package(const HbPackage* package) {
         char state[512];if(state_path(package,state,sizeof state)==0) remove(state);
         invalidate_visible();set_status("Plugin NSO removed; settings retained. Restart kaiHEN to unload.");draw_shop(g_ui);return;
     }
+    char primary[MAX_NRO_PATH]="", app_dir[512]="";
+    if (has_state && installed_file[0]) snprintf(primary,sizeof primary,"%s",installed_file);
+    else if (!package_delete_target(package,primary,sizeof primary))
+        package_canonical_nro(package,primary,sizeof primary);
+    bool owned_dir=own_app_dir(package,primary,app_dir,sizeof app_dir);
     const int list_result = remove_file_list(package);
     if (list_result < 0) {
         set_status("Could not remove %s; close it and retry.", package->title);
@@ -6322,25 +6370,15 @@ static void remove_package(const HbPackage* package) {
             removed_any = true;
             prune_empty_parents(target);
         }
-        /* Bounded fallback: remove the canonical per-app dir only when we have no
-           file list (legacy/broken installs). This avoids a slow full-tree walk
-           after a normal file-list uninstall. */
-        char canonical[MAX_NRO_PATH] = "";
-        package_canonical_nro(package, canonical, sizeof(canonical));
-        if (canonical[0]) {
-            char app_dir[512];
-            snprintf(app_dir, sizeof(app_dir), "%s", canonical);
-            char* slash = strrchr(app_dir, '/');
-            if (slash) {
-                *slash = '\0';
-                if (is_safe_app_dir(app_dir)) {
-                    draw_uninstall_progress(g_ui, package->title, 0, 1, app_dir);
-                    remove_tree_recursive(app_dir);
-                    removed_any = true;
-                }
-            }
-        }
         draw_uninstall_progress(g_ui, package->title, 1, 1, package->title);
+    }
+    if (owned_dir) {
+        draw_uninstall_progress(g_ui,package->title,0,1,app_dir);
+        if (remove_tree_recursive(app_dir)!=0) {
+            set_status("App files removed, but some files in %s remain.",app_dir);
+            draw_shop(g_ui);return;
+        }
+        removed_any=true;
     }
     /* Remove hbMenu mirror for iz2s/kaihen module installs. */
     {
@@ -6667,12 +6705,11 @@ static HbPackage* queue_package(const char* name) {
     return NULL;
 }
 static void install_selected_or_current(HbPackage* current, PadState* pad) {
-    (void)pad;
     if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
-    if (!g_marked_count) {
-        if(current) install_package(current,g_pad,NULL);
-        return;
-    }
+    /* A, context and individual Install always refer to the highlighted app.
+       Only explicit queue actions call this with NULL. */
+    if (current) { install_package(current,pad,NULL); return; }
+    if (!g_marked_count) return;
     const int total=g_marked_count;
     PreparedPackage* prepared=calloc((size_t)total,sizeof *prepared);
     if(!prepared){set_status("Out of memory preparing queue.");return;}
@@ -6717,8 +6754,7 @@ static void update_all_apps(PadState* pad) {
     log_event("UPDATE-ALL start packages=%d", count);
     set_status("Updating %d app%s...", count, count == 1 ? "" : "s");
     draw_shop(g_ui);
-    HbPackage* current = visible_package(g_selected);
-    install_selected_or_current(current ? current : &g_manifest.items[0], pad);
+    install_selected_or_current(NULL, pad);
 }
 
 static void plugin_toggle_boot(const HbPackage* package) {
@@ -8292,7 +8328,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             }
             return true;
         case TCH_DETAIL_INSTALL: {
-            HbPackage* package = visible ? visible_package(g_selected) : NULL;
+            HbPackage* package = visible ? visible_package(region->index) : NULL;
             if (package)
                 install_package(package, g_pad, NULL);
             return true;
@@ -8500,6 +8536,10 @@ static bool handle_versions_touch(const TouchRegion* region) {
 }
 
 static void ds_setting(int i){
+    if(ds_theme_picker){
+        if(i>=100&&i<100+BUTTON_THEME_COUNT){ds_theme_focus=i-100;select_button_theme(ds_theme_focus);}
+        return;
+    }
     if(i==8){ds_advanced=!ds_advanced;g_setting_row=0;draw_settings(g_ui);return;}
     if(i==9 || (!ds_advanced&&i==3)){
         g_settings_screen=false;open_transfer_panel(i==3);draw_shop(g_ui);return;
@@ -8523,7 +8563,7 @@ static void ds_setting(int i){
                     g_settings=old;set_status("Protection setting not saved: %s",err);
                 }else{ds_guest=!g_settings.wifi_password;set_status(ds_guest?"Trusted LAN file transfers without pairing.":"Pairing required for file transfers.");}
             }
-        }else if(i==4){ds_advanced=true;g_setting_row=2;}
+        }else if(i==4){ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;}
         else if(i==5||i==7){g_settings_screen=false;workspace_open(i==5?2:3);return;}
         else if(i==6){manual_self_update_check();return;}
         draw_settings(g_ui);return;
@@ -8531,7 +8571,7 @@ static void ds_setting(int i){
     switch(i){
         case 0: edit_default_path();break;
         case 1: edit_proxy();break;
-        case 2: cycle_button_theme(1);break;
+        case 2: ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;draw_settings(g_ui);break;
         case 3: toggle_ignore_sha();break;
         case 4: toggle_animations();break;
         case 5: clear_catalog_cache();break;
@@ -8541,6 +8581,7 @@ static void ds_setting(int i){
 }
 static bool handle_settings_touch(const TouchRegion* region){
     if(!region)return false;
+    if(ds_theme_picker && region->kind==TCH_SETTING_BACK){ds_theme_picker=false;draw_settings(g_ui);return true;}
     if(region->kind==TCH_SETTING)ds_setting(region->index);
     else if(region->kind==TCH_SETTING_REPOS){
         g_settings_screen=false;g_repo_manager=true;g_repo_selected=g_repo_scroll=0;draw_repo_manager(g_ui);
@@ -9194,6 +9235,15 @@ int main(int argc, char** argv) {
         }
 
         if (g_settings_screen) {
+            if(ds_theme_picker){
+                if(touch_region)handle_settings_touch(touch_region);
+                else if((down&(HidNpadButton_B|HidNpadButton_ZL))||key_exit){ds_theme_picker=false;draw_settings(&ui);}
+                else if((nav&HidNpadButton_Left)||key_left){ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT-1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
+                else if((nav&HidNpadButton_Right)||key_right){ds_theme_focus=(ds_theme_focus+1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
+                else if((nav&HidNpadButton_Up)||key_up||(nav&HidNpadButton_Down)||key_down){ds_theme_focus=(ds_theme_focus+5)%BUTTON_THEME_COUNT;draw_settings(&ui);}
+                else if((down&HidNpadButton_A)||key_accept)select_button_theme(ds_theme_focus);
+                memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
+            }
             if(touch_region)handle_settings_touch(touch_region);
             else if((down&(HidNpadButton_B|HidNpadButton_ZL))||key_exit){
                 TouchRegion back={.kind=TCH_SETTING_BACK};handle_settings_touch(&back);
@@ -9203,7 +9253,7 @@ int main(int argc, char** argv) {
             else if((nav&HidNpadButton_Down)||key_down){g_setting_row=(g_setting_row+1)%8;draw_settings(&ui);}
             else if((down&HidNpadButton_A)||key_accept)ds_setting(g_setting_row);
             else if(ds_advanced&&g_setting_row==2&&((down&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right))
-                cycle_button_theme(((down&HidNpadButton_Left)||key_left)?-1:1);
+                {ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;draw_settings(&ui);}
             else if(down&HidNpadButton_X)ds_setting(8);
             memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);
             continue;

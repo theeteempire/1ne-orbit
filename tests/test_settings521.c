@@ -17,6 +17,14 @@ int main(void) {
     assert(settings_load(path,&s,err,sizeof err)==0);
     assert(!s.wifi_auto && s.usb_auto && s.wifi_password);
     assert(s.button_theme == BUTTON_THEME_AURORA);
+    FILE* legacy=fopen(path,"wb"); assert(legacy);
+    fputs("{\"buttonTheme\":7,\"wifiAuto\":0,\"usbAuto\":1,\"wifiPassword\":1}",legacy);
+    assert(!fclose(legacy));
+    assert(!settings_load(path,&s,err,sizeof err));
+    assert(s.button_theme==BUTTON_THEME_LIGHT_BLUE && !s.wifi_auto && s.usb_auto && s.wifi_password);
+    s.button_theme=7;
+    assert(!settings_save(path,&s,err,sizeof err));
+    assert(!settings_load(path,&s,err,sizeof err) && s.button_theme==7);
     unlink(path); rmdir(dir);
     puts("settings defaults and explicit preferences: PASS");
     return 0;
