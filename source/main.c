@@ -2330,6 +2330,8 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
     case 19: BOX(7,8,18,21);LN(3,6,29,6);LN(12,2,20,2);LN(13,13,13,23);LN(19,13,19,23);break;
     case 20: LN(16,3,16,21);LN(8,13,16,21);LN(16,21,24,13);LN(4,23,4,29);LN(4,29,28,29);LN(28,29,28,23);break;
     case 21: BOX(3,3,26,26);LN(8,16,14,22);LN(14,22,24,10);break;
+    case 23: LN(21,4,9,16);LN(9,16,21,28);break;
+    case 24: LN(10,4,22,16);LN(22,16,10,28);break;
     case 22: BOX(2,4,28,24);LN(16,4,16,28);break;
     default: for(int i=0;i<4;i++)BOX((i%2)*17,(i/2)*17,12,12);
     }
@@ -3028,6 +3030,8 @@ static void draw_shop(Ui* ui) {
     if (!ui)
         return;
     ui_begin(ui);
+    /* Gallery paints the entire framebuffer itself. */
+    if(g_show_transfer_panel||g_list_view||gallery_details||g_sidebar_focus){
     ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND,
                      COLOR_BACKGROUND_ALT);
     /* Soft Aurora glow for a less flat background. */
@@ -3035,6 +3039,7 @@ static void draw_shop(Ui* ui) {
                      RGBA8(112, 140, 255, 26), RGBA8(18, 20, 42, 0));
     ui_fill_gradient(ui, SIDEBAR_WIDTH + 40, UI_HEIGHT - 260, 520, 280, 160,
                      RGBA8(255, 122, 184, 14), RGBA8(10, 12, 24, 0));
+    }
     draw_shop_content(ui);
     ui_end(ui);
     icon_prefetch_ensure();
@@ -3675,7 +3680,8 @@ static void draw_shop_content(Ui* ui) {
     const int page_size = view_page_size();
     const int first = g_scroll_page * page_size;
     icon_publish_targets(first, page_size, visible);
-    if (visible) {
+    gallery_live=!g_show_transfer_panel&&!g_list_view&&!gallery_details&&!g_sidebar_focus;
+    if (visible && !gallery_live) {
         for (int slot = 0; slot < page_size; slot++) {
             const int index = first + slot;
             HbPackage* package = index < visible ? visible_package(index) : NULL;
@@ -3683,7 +3689,6 @@ static void draw_shop_content(Ui* ui) {
                 icon_for(package);
         }
     }
-    gallery_live=!g_show_transfer_panel&&!g_list_view&&!gallery_details&&!g_sidebar_focus;
     if(gallery_live){gallery(ui,visible,first);save_nav_state_throttled();return;}
     draw_sidebar(ui);
     ui_fill_gradient(ui, SIDEBAR_WIDTH, 0, UI_WIDTH - SIDEBAR_WIDTH, CONTENT_TOP, 0,
@@ -8025,15 +8030,18 @@ static void workspace_open(int view) {
 }
 #include "actions520.inc"
 static void workspace_button(Ui* ui,int x,int y,int w,const char* label,int action) {
-    draw_pill_outline(ui,x,y,w,42,label,14,COLOR_OUTLINE,COLOR_TEXT);
+    button6(ui,x,y,w,42,COLOR_CARD_HOVER,COLOR_PANEL);
+    int icon=action==0?17:g_workspace_view==3?(action==1?18:action==2?0:4):action==1?20:action==2||action==3?19:action==40?23:action==41?24:4;
+    ds_icon(ui,x+13,y+5,icon,icon==19?COLOR_RED:COLOR_ACCENT);
+    ui_text_truncated(ui,x+58,y+12,label,15,COLOR_TEXT,w-66);
     touch_add(x,y,w,42,TCH_WORKSPACE_ACTION,action);
 }
 static void draw_workspace(Ui* ui) {
     if(!ui)return;
     ui_begin(ui);touch_targets_clear();
-    ui_fill_gradient(ui,0,0,UI_WIDTH,UI_HEIGHT,0,COLOR_BACKGROUND,COLOR_BACKGROUND_ALT);
     if(g_workspace_view==4){ds_home(ui);ui_end(ui);return;}
     if(g_workspace_view==2){ds_files(ui);ui_end(ui);return;}
+    ui_fill_gradient(ui,0,0,UI_WIDTH,UI_HEIGHT,0,COLOR_BACKGROUND,COLOR_BACKGROUND_ALT);
     ui_text(ui,32,21,g_workspace_view==1?"Downloads":"Device health",32,COLOR_TEXT);ribbon6(ui,830,24,405,g_workspace_view,COLOR_ACCENT);
     const char* tabs[]={"Install queue","SD file manager","Diagnostics"};
     for(int i=0;i<3;i++) {
@@ -8302,7 +8310,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
     const int visible = visible_count();
     switch (region->kind) {
         case TCH_LAYOUT:
-            if(region->index==3){catalog_sync_request();draw_shop(g_ui);return;}
+            if(region->index==3){catalog_sync_request();draw_shop(g_ui);return true;}
             if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
             gallery_details=gallery_live;g_sidebar_focus=false;g_list_view=false;
             g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;draw_shop(g_ui);return true;
