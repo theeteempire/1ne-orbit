@@ -85,6 +85,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"downloadProxy\": ");
     write_json_string(file, settings->download_proxy);
     fprintf(file, ",\n  \"themePickerVersion\": 1,\n  \"lanPasswordVersion\": 1");
+    fprintf(file, ",\n  \"galleryRows\": %d,\n  \"listRows\": %d", settings->gallery_rows, settings->list_rows);
     fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d,\n  \"wifiPassword\": %d", settings->wifi_auto, settings->usb_auto, settings->wifi_password);
     fprintf(file,
             ",\n  \"buttonTheme\": %d,\n  \"listView\": %d,\n"
@@ -182,6 +183,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->download_proxy[0] = '\0';
     settings->button_theme = DEFAULT_BUTTON_THEME;
     settings->list_view = 0;
+    settings->gallery_rows=3;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;
     settings->wifi_auto = true;
@@ -282,6 +284,10 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 settings->wifi_password = number != 0;
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
+            } else if(key_length==11&&!memcmp(key_text,"galleryRows",11)){
+                if(number>=2&&number<=4)settings->gallery_rows=number;
+            } else if(key_length==8&&!memcmp(key_text,"listRows",8)){
+                if(number==6||number==8||number==10)settings->list_rows=number;
             } else if (key_length == 12 && memcmp(key_text, "lastCategory", 12) == 0) {
                 if (number >= 0 && number < 7)
                     settings->last_category = number;

@@ -15,6 +15,7 @@ enum {
     BUTTON_THEME_NONBINARY,
     BUTTON_THEME_ASEXUAL,
     BUTTON_THEME_AURORA,
+    BUTTON_THEME_POLAR, BUTTON_THEME_GOLD, BUTTON_THEME_LAGOON, BUTTON_THEME_ORCHID, BUTTON_THEME_CORAL,
     BUTTON_THEME_COUNT
 };
 
@@ -25,6 +26,7 @@ typedef struct {
     char download_proxy[256];
     int button_theme;
     int list_view;
+    int gallery_rows, list_rows;
     bool ignore_sha;
     bool animations;
     bool wifi_auto, usb_auto, wifi_password;

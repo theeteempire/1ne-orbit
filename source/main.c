@@ -90,12 +90,12 @@ static const char* const kProgressAssets[PROGRESS_ASSET_COUNT] = {
 #define VISIBLE_COLUMNS 3
 #define VISIBLE_ROWS 2
 #define VISIBLE_COUNT (VISIBLE_COLUMNS * VISIBLE_ROWS)
-#define LIST_VISIBLE_COUNT 8
+#define LIST_VISIBLE_COUNT (g_settings.list_rows==6?6:g_settings.list_rows==10?10:8)
 #define REPO_VISIBLE_ROWS 10
 #define VERSION_VISIBLE_ROWS 8
 #define CONTENT_TOP 112
 #define CONTENT_HEIGHT 512
-#define LIST_ROW_HEIGHT 64
+#define LIST_ROW_HEIGHT (512/LIST_VISIBLE_COUNT)
 #define CARD_ROW_HEIGHT 264
 #define CARD_HEIGHT 248
 /* V3 shop layout: a persistent navigation rail on the left, the package grid
@@ -167,12 +167,17 @@ static const UiThemePreset kUiThemes[] = {
     {"Forest",      RGBA8(8,18,12,255),   RGBA8(14,40,28,255),  RGBA8(12,26,20,255), RGBA8(18,38,30,255), RGBA8(18,36,28,255), RGBA8(30,60,46,255), RGBA8(50,96,74,255),  RGBA8(120,230,150,255), RGBA8(220,230,120,255), RGBA8(30,80,54,255),  RGBA8(150,185,160,255)},
     {"Candy",       RGBA8(26,10,28,255),  RGBA8(52,18,54,255),  RGBA8(38,16,42,255), RGBA8(56,24,60,255), RGBA8(52,22,56,255), RGBA8(78,34,82,255), RGBA8(120,58,126,255),RGBA8(255,120,210,255), RGBA8(120,210,255,255), RGBA8(90,40,100,255), RGBA8(210,160,210,255)},
     {"Graphite",    RGBA8(14,14,16,255),  RGBA8(28,28,34,255),  RGBA8(20,20,24,255), RGBA8(30,30,36,255), RGBA8(28,28,34,255), RGBA8(44,44,54,255), RGBA8(78,78,92,255),  RGBA8(255,190,90,255),  RGBA8(255,120,120,255), RGBA8(80,60,40,255),  RGBA8(170,170,180,255)},
+    {"Polar Glass",RGBA8(7,18,35,255),RGBA8(16,45,72,255),RGBA8(16,32,56,255),RGBA8(22,49,77,255),RGBA8(20,44,73,255),RGBA8(36,70,107,255),RGBA8(65,108,148,255),RGBA8(133,234,255,255),RGBA8(154,175,255,255),RGBA8(29,82,114,255),RGBA8(177,204,227,255)},
+    {"Black Gold",RGBA8(6,6,7,255),RGBA8(32,26,15,255),RGBA8(23,22,19,255),RGBA8(39,33,24,255),RGBA8(32,30,25,255),RGBA8(57,50,36,255),RGBA8(104,87,52,255),RGBA8(255,211,101,255),RGBA8(255,166,80,255),RGBA8(89,69,26,255),RGBA8(211,198,174,255)},
+    {"Lagoon",RGBA8(4,25,30,255),RGBA8(9,50,56,255),RGBA8(8,39,41,255),RGBA8(19,57,54,255),RGBA8(16,50,52,255),RGBA8(28,73,74,255),RGBA8(41,105,99,255),RGBA8(82,241,193,255),RGBA8(96,220,255,255),RGBA8(16,88,87,255),RGBA8(161,206,196,255)},
+    {"Orchid",RGBA8(17,14,36,255),RGBA8(44,22,73,255),RGBA8(30,22,52,255),RGBA8(49,36,86,255),RGBA8(38,29,67,255),RGBA8(64,48,94,255),RGBA8(98,83,144,255),RGBA8(204,166,255,255),RGBA8(255,138,193,255),RGBA8(84,56,118,255),RGBA8(203,185,231,255)},
+    {"Coral Night",RGBA8(25,16,27,255),RGBA8(56,26,41,255),RGBA8(41,24,38,255),RGBA8(66,36,50,255),RGBA8(53,28,45,255),RGBA8(83,43,66,255),RGBA8(133,67,84,255),RGBA8(255,148,140,255),RGBA8(255,201,129,255),RGBA8(114,55,77,255),RGBA8(232,182,189,255)},
 };
 #define UI_THEME_COUNT ((int)(sizeof(kUiThemes) / sizeof(kUiThemes[0])))
 
 /* Theme identifiers are persisted. Map them explicitly to palette indices. */
 static int theme_palette(int index) {
-    static const unsigned char palette[] = {1,2,1,0,4,3,5,2,1,0};
+    static const unsigned char palette[] = {1,2,1,0,4,3,5,2,1,0,6,7,8,9,10};
     return index >= 0 && index < (int)sizeof palette ? palette[index] : 1;
 }
 static void apply_ui_theme(int index) {
@@ -267,6 +272,7 @@ static int g_batch_index;
 static int g_batch_total;
 static int g_batch_completed;
 static int g_scroll_page;
+static bool g_sidebar_focus;
 static bool g_list_view, gallery_details, gallery_live;
 static bool g_repo_manager;
 static bool g_versions_screen;
@@ -387,7 +393,7 @@ static u64 g_progress_gif_next_tick;
  * few hundred icons still fit comfortably and pointers stay valid while the
  * background worker adds more. */
 #define ICON_MAX_CACHE 768
-#define ICON_SNAPSHOT_MAX (LIST_VISIBLE_COUNT * 2 + 4)
+#define ICON_SNAPSHOT_MAX 28
 #define AUTO_SYNC_INTERVAL_MS (1u * 60u * 60u * 1000u) /* hourly */
 static CachedIcon g_icons[ICON_MAX_CACHE];
 static int g_icon_count;
@@ -704,20 +710,18 @@ static int touch_take_category_swipe(void) {
 
 static int visible_count(void);
 
-static int view_page_size(void) {
-    return g_list_view ? LIST_VISIBLE_COUNT : VISIBLE_COUNT;
+static bool use_gallery6(void){
+    return !g_list_view&&!gallery_details&&!g_sidebar_focus&&!g_show_transfer_panel;
 }
-
-static int scroll_row_height(void) {
-    return g_list_view ? LIST_ROW_HEIGHT : CARD_ROW_HEIGHT;
+static int rows6(void){return g_settings.gallery_rows==2?2:g_settings.gallery_rows==4?4:3;}
+static int view_page_size(void){
+    return g_list_view?LIST_VISIBLE_COUNT:use_gallery6()?rows6()*3:VISIBLE_COUNT;
 }
-
-static int scroll_page_height(void) {
-    /* The visible page is rows x columns, not rows x item count. Card mode has
-     * 2 rows of 3 cards; using view_page_size() here made the page height far
-     * larger than the area actually drawn and left black gaps while dragging. */
-    return g_list_view ? LIST_ROW_HEIGHT * LIST_VISIBLE_COUNT
-                       : CARD_ROW_HEIGHT * VISIBLE_ROWS;
+static int scroll_row_height(void){
+    return g_list_view?LIST_ROW_HEIGHT:use_gallery6()?(rows6()==2?264:512/rows6()):CARD_ROW_HEIGHT;
+}
+static int scroll_page_height(void){
+    return scroll_row_height()*(g_list_view?LIST_VISIBLE_COUNT:use_gallery6()?rows6():VISIBLE_ROWS);
 }
 
 /* Draw exactly the rows that can intersect the clipped viewport, plus one row
@@ -1801,6 +1805,7 @@ static void sync_selection_to_scroll(void) {
         return;
     }
     int slots = (int)floorf(-g_scroll_pixels / (float)scroll_row_height() + 0.5f);
+    if(use_gallery6())slots*=3;
     if (slots < 0)
         slots = 0;
     if (slots >= page_size)
@@ -2489,7 +2494,6 @@ static void draw_pill_outline(Ui* ui, int x, int y, int width, int height,
             text_color);
 }
 
-static bool g_sidebar_focus;
 static int g_sidebar_selected;
 
 enum {
@@ -2835,7 +2839,7 @@ static void draw_scrollbar(Ui* ui, int first, int visible, int total) {
 
 static void draw_list_row(Ui* ui, const HbPackage* package, int x, int y, int width,
                           bool selected, bool marked, int index) {
-    const int height = 64;
+    const int height = LIST_ROW_HEIGHT;
     const int radius = 7;
     if (selected) {
         ui_rect_rounded(ui, x - 2, y - 2, width + 4, height + 4, radius + 2,
@@ -2850,9 +2854,9 @@ static void draw_list_row(Ui* ui, const HbPackage* package, int x, int y, int wi
     ui_rect_rounded(ui, x + 2, y + 12, 3, height - 24, 2,
                     kCategoryColors[package_category_index(package)]);
 
-    const int icon_size = 44;
+    const int icon_size = height>70?54:height<60?38:44;
     const int icon_x = x + 12;
-    const int icon_y = y + 10;
+    const int icon_y = y + (height-icon_size)/2;
     ui_rect_rounded(ui, icon_x, icon_y, icon_size, icon_size, 12, COLOR_PANEL);
     const CachedIcon* icon = icon_for(package);
     if (icon) {
@@ -2866,37 +2870,37 @@ static void draw_list_row(Ui* ui, const HbPackage* package, int x, int y, int wi
     }
 
     const int button_width = 96;
-    const int button_height = 28;
+    const int button_height = 40;
     const int button_x = x + width - 12 - button_width;
-    const int button_y = y + 18;
-    const int text_x = x + 70;
-    const int text_width = width - 82 - button_width - 12;
-    ui_text_truncated(ui, text_x, y + 10, package->title, 15, COLOR_TEXT, text_width);
-    ui_text_truncated(ui, text_x, y + 29, package->author, 11, COLOR_MUTED,
+    const int button_y = y + (height-button_height)/2;
+    const int text_x = x + icon_size+26;
+    const int text_width = button_x-text_x-20;
+    ui_text_truncated(ui, text_x, y + (height<60?2:height>70?12:8), package->title, height>70?19:15, COLOR_TEXT, text_width);
+    ui_text_truncated(ui, text_x, y + (height<60?20:height>70?38:28), package->author, height>70?14:11, COLOR_MUTED,
                       text_width);
     const char* category = package_category_name(package);
     int meta_x = text_x;
-    ui_text(ui, meta_x, y + 46, category, 10, COLOR_ACCENT);
+    ui_text(ui, meta_x, y + height-15, category, 10, COLOR_ACCENT);
     meta_x += ui_text_width(ui, category, 10) + 10;
     if (package->stars_known) {
         char stars[16] = {0};
         format_compact_count(package->stars, stars, sizeof(stars));
-        draw_small_star(ui, meta_x, y + 46, RGBA8(255, 204, 84, 255));
+        draw_small_star(ui, meta_x, y + height-15, RGBA8(255, 204, 84, 255));
         meta_x += 12;
-        ui_text(ui, meta_x, y + 46, stars, 10, RGBA8(255, 228, 150, 255));
+        ui_text(ui, meta_x, y + height-15, stars, 10, RGBA8(255, 228, 150, 255));
         meta_x += ui_text_width(ui, stars, 10) + 10;
     }
     if (package->downloads_known) {
         char downloads[16] = {0};
         format_compact_count(package->downloads, downloads, sizeof(downloads));
-        draw_small_download(ui, meta_x, y + 46, RGBA8(140, 200, 255, 255));
+        draw_small_download(ui, meta_x, y + height-15, RGBA8(140, 200, 255, 255));
         meta_x += 12;
-        ui_text(ui, meta_x, y + 46, downloads, 10, COLOR_MUTED);
+        ui_text(ui, meta_x, y + height-15, downloads, 10, COLOR_MUTED);
         meta_x += ui_text_width(ui, downloads, 10) + 10;
     }
     const char* version = display_version(package);
     const int version_width = ui_text_width(ui, version, 10);
-    ui_text(ui, text_x + text_width - version_width, y + 46, version, 10,
+    ui_text(ui, text_x + text_width - version_width, y + height-15, version, 10,
             COLOR_MUTED);
 
     const bool active = package_touch_installable(package);
@@ -2945,6 +2949,11 @@ static const ButtonTheme kButtonThemes[BUTTON_THEME_COUNT] = {
     {"Fire Ember", 3, {RGBA8(255, 90, 80, 255), RGBA8(255, 150, 70, 255), RGBA8(255, 210, 90, 255)}},
     {"Sky Breeze", 2, {RGBA8(100, 190, 255, 255), RGBA8(170, 230, 255, 255)}},
     {"Aurora", 2, {RGBA8(112, 140, 255, 255), RGBA8(178, 124, 255, 255)}},
+    {"Polar Glass",2,{RGBA8(133,234,255,255),RGBA8(154,175,255,255)}},
+    {"Black Gold",2,{RGBA8(255,211,101,255),RGBA8(255,166,80,255)}},
+    {"Lagoon",2,{RGBA8(82,241,193,255),RGBA8(96,220,255,255)}},
+    {"Orchid",2,{RGBA8(204,166,255,255),RGBA8(255,138,193,255)}},
+    {"Coral Night",2,{RGBA8(255,148,140,255),RGBA8(255,201,129,255)}},
 };
 
 static const char* button_theme_name(int theme) {
@@ -3675,6 +3684,8 @@ static void draw_shop_content(Ui* ui) {
         return;
     touch_targets_clear();
     const int visible = visible_count();
+    static int previous_size6;
+    if(previous_size6!=view_page_size()){g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;previous_size6=view_page_size();}
     HbPackage* selected = visible ? visible_package(g_selected) : NULL;
     /* README is loaded lazily; never block navigation/draw on SD I/O. */
     const int page_size = view_page_size();
@@ -3744,6 +3755,7 @@ static void draw_shop_content(Ui* ui) {
         if (search_focused)
             ui_rect_rounded_outline(ui, search_x - 2, 36, search_width + 4, 44, 22, 2, COLOR_ACCENT);
         touch_add(search_x, 38, search_width, 40, TCH_FOOTER_FIND, 0);
+        if(g_list_view)density6(ui,924,16,LIST_VISIBLE_COUNT);
         gallery_button(ui,1080,16,165,"Gallery",TCH_LAYOUT,0,false);
     }
 
@@ -8310,6 +8322,12 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
     const int visible = visible_count();
     switch (region->kind) {
         case TCH_LAYOUT:
+            if(region->index==4||region->index==5){
+                int delta=region->index==4?1:-1;
+                if(g_list_view){int n=LIST_VISIBLE_COUNT+delta*2;g_settings.list_rows=n<6?6:n>10?10:n;}
+                else{int n=rows6()+delta;g_settings.gallery_rows=n<2?2:n>4?4:n;}
+                clamp_selection();g_scroll_settling=false;g_scroll_velocity=0;save_nav_state_now();draw_shop(g_ui);return true;
+            }
             if(region->index==3){catalog_sync_request();draw_shop(g_ui);return true;}
             if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
             gallery_details=gallery_live;g_sidebar_focus=false;g_list_view=false;
@@ -9323,7 +9341,7 @@ int main(int argc, char** argv) {
                 else if((down&(HidNpadButton_B|HidNpadButton_ZL))||key_exit){ds_theme_picker=false;draw_settings(&ui);}
                 else if((nav&HidNpadButton_Left)||key_left){ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT-1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
                 else if((nav&HidNpadButton_Right)||key_right){ds_theme_focus=(ds_theme_focus+1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
-                else if((nav&HidNpadButton_Up)||key_up||(nav&HidNpadButton_Down)||key_down){ds_theme_focus=(ds_theme_focus+5)%BUTTON_THEME_COUNT;draw_settings(&ui);}
+                else if((nav&HidNpadButton_Up)||key_up||(nav&HidNpadButton_Down)||key_down){ds_theme_focus=(ds_theme_focus+(((nav&HidNpadButton_Up)||key_up)?BUTTON_THEME_COUNT-5:5))%BUTTON_THEME_COUNT;draw_settings(&ui);}
                 else if((down&HidNpadButton_A)||key_accept)select_button_theme(ds_theme_focus);
                 memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
             }

@@ -18,27 +18,26 @@ static void ds_draw_themes(Ui* u){
     ui_text(u,42,73,"Select a theme to preview and apply it immediately.",18,DS_DIM);
     touch_add(24,7,310,55,TCH_SETTING_BACK,0);
     for(int i=0;i<BUTTON_THEME_COUNT;i++){
-        int x=36+(i%5)*244,y=118+(i/5)*236;
-        const UiThemePreset* p=&kUiThemes[theme_palette(i)];
-        const ButtonTheme* b=&kButtonThemes[i];
-        ui_rect_rounded(u,x,y,230,218,14,p->bg);
-        ui_rect_rounded_outline(u,x,y,230,218,14,i==ds_theme_focus?3:1,i==ds_theme_focus?DS_BLUE:p->outline);
-        ui_rect_rounded(u,x+12,y+12,206,132,9,p->panel);
-        ui_rect_rounded(u,x+20,y+20,46,116,7,p->bg_alt);
-        ui_rect_rounded(u,x+26,y+30,33,12,4,p->accent);
-        for(int j=0;j<3;j++)ui_rect_rounded(u,x+26,y+52+j*22,33,6,3,p->muted);
-        for(int j=0;j<4;j++){
-            int cx=x+74+(j%2)*68,cy=y+24+(j/2)*56;
-            ui_rect_rounded(u,cx,cy,62,50,6,p->card);
-            ui_rect_rounded(u,cx+7,cy+7,24,23,5,p->accent_dim);
-            ui_rect_rounded(u,cx+7,cy+35,48,8,4,b->colors[j%b->count]);
+        int x=36+(i%5)*244,y=107+(i/5)*175;
+        const UiThemePreset*p=&kUiThemes[theme_palette(i)];
+        const ButtonTheme*b=&kButtonThemes[i];
+        glass6(u,x,y,230,164,16,p->bg_alt,p->bg);
+        ui_rect_rounded_outline(u,x,y,230,164,16,i==ds_theme_focus?3:1,i==ds_theme_focus?p->accent:p->outline);
+        ui_rect_rounded(u,x+10,y+11,210,91,9,p->panel);
+        for(int j=0;j<3;j++)ui_rect_rounded(u,x+19+j*43,y+18,36,6,3,j?p->muted:p->accent);
+        int rows=rows6(),h=64/rows;
+        for(int j=0;j<rows*3;j++){
+            int cx=x+17+(j%3)*66,cy=y+30+j/3*h;
+            ui_rect_rounded(u,cx,cy,62,h-2,4,p->card_hover);
+            ui_rect_rounded(u,cx+3,cy+2,h-6,h-6,3,p->accent_dim);
+            ui_rect_rounded(u,cx+33,cy+h-9,24,5,2,b->colors[j%b->count]);
         }
-        for(int j=0;j<b->count;j++)ui_rect_rounded(u,x+16+j*35,y+153,28,12,4,b->colors[j]);
-        ui_text_truncated(u,x+16,y+174,b->name,18,DS_WHITE,198);
-        if(i==g_settings.button_theme)ui_text(u,x+16,y+195,"Applied",13,DS_GREEN);
-        touch_add(x,y,230,218,TCH_SETTING,100+i);
+        for(int j=0;j<b->count;j++)ui_rect_rounded(u,x+15+j*32,y+110,27,9,4,b->colors[j]);
+        ui_text_truncated(u,x+15,y+130,b->name,17,DS_WHITE,168);
+        if(i==g_settings.button_theme)ds_icon(u,x+184,y+119,21,p->accent);
+        touch_add(x,y,230,164,TCH_SETTING,100+i);
     }
-    ui_text_truncated(u,42,604,g_status,16,DS_DIM,1180);
+    ui_text_truncated(u,42,625,g_status,16,DS_DIM,1180);
     ui_rect_rounded(u,36,659,1208,46,10,DS_TILE);
     ui_text(u,54,672,"B  Back     D-pad  Browse     A  Apply     Touch  Apply",17,DS_WHITE);
     touch_add(36,659,190,46,TCH_SETTING_BACK,0);

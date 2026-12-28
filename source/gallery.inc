@@ -11,6 +11,17 @@ static void gallery_button(Ui*u,int x,int y,int w,const char*label,TouchKind kin
     ui_text(u,left+38,y+12,label,font,ink);
     touch_add(x,y,w,42,kind,id);
 }
+static void density6(Ui*u,int x,int y,int n){
+    for(int i=0;i<2;i++){
+        int bx=x+98*i;
+        button6(u,bx,y,48,44,COLOR_CARD_HOVER,COLOR_PANEL);
+        ui_rect_rounded(u,bx+13,y+20,22,4,2,COLOR_TEXT);
+        if(i)ui_rect_rounded(u,bx+22,y+11,4,22,2,COLOR_TEXT);
+        touch_add(bx,y,48,44,TCH_LAYOUT,4+i);
+    }
+    char value[8];snprintf(value,sizeof value,"%d",n);
+    ui_text(u,x+73-ui_text_width(u,value,18)/2,y+12,value,18,COLOR_ACCENT);
+}
 static void gallery(Ui*u,int total,int first){
     ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     char buf[128];
@@ -33,20 +44,39 @@ static void gallery(Ui*u,int total,int first){
         touch_add(x,73,118,46,TCH_FILTER,filters[i]);
     }
     snprintf(buf,sizeof buf,"%d apps   /   %s",total,sort_name());
-    ui_text_truncated(u,662,88,buf,15,COLOR_MUTED,297);
+    ui_text_truncated(u,662,88,buf,14,COLOR_MUTED,145);
+    density6(u,818,76,rows6());
     gallery_button(u,974,77,136,"Categories",TCH_LAYOUT,1,false);
     gallery_button(u,1120,77,131,"Sort",TCH_LAYOUT,2,false);
     int lo,hi,shift=(int)lroundf(g_scroll_pixels);
-    scroll_visible_slots(shift,&lo,&hi);
+    int pitch=scroll_row_height(),size=rows6()*3;
+    lo=3*(int)floorf(-shift/(float)pitch);hi=3*(int)ceilf((512-shift)/(float)pitch)-1;
     ui_clip_set(u,18,128,1244,512);
     for(int slot=lo;slot<=hi;slot++){
         int id=first+slot;if(id<0||id>=total)continue;
         HbPackage*p=visible_package(id);if(!p)continue;
-        int x=28+((slot%3+3)%3)*412,y=131+(int)floorf(slot/3.f)*264+shift;
+        int x=28+((slot%3+3)%3)*412,y=131+(int)floorf(slot/3.f)*pitch+shift;
         bool focus=id==g_selected,marked=is_marked(p);
         int cat=package_category_index(p);u32 tint=kCategoryColors[cat];
-        ui_rect_rounded(u,x,y,398,242,22,COLOR_CARD);
-        if(y+242<=128||y>=640)continue;
+        int h=rows6()==2?242:pitch-10;
+        if(y+h<=128||y>=640)continue;
+        ui_rect_rounded(u,x,y,398,h,19,COLOR_CARD);
+        if(rows6()>2){
+            bool dense=rows6()==4;
+            int side=dense?68:86,tx=x+side+25;
+            glass6(u,x,y,398,h,18,focus?COLOR_ACCENT_DIM:COLOR_CARD_HOVER,COLOR_CARD);
+            if(focus)ui_rect_rounded_outline(u,x,y,398,h,18,2,COLOR_ACCENT);
+            const CachedIcon*ic=icon_for(p);
+            ui_rect_rounded(u,x+11,y+10,side,side,16,COLOR_PANEL);
+            if(ic)ui_image_rounded(u,x+11,y+10,side,side,16,ic->pixels,ic->width,ic->height);
+            else{char initial[2]={p->title[0],0};ui_text(u,x+11+(side-ui_text_width(u,initial,28))/2,y+side/2-5,initial,28,tint);}
+            ui_text_truncated(u,tx,y+10,kCategoryNames[cat],14,tint,124);
+            if(marked)ui_text(u,x+308,y+10,"Queued",14,COLOR_TEXT);
+            else ui_text_truncated(u,x+273,y+10,display_version(p),13,COLOR_MUTED,110);
+            ui_text_truncated(u,tx,y+(dense?29:36),p->title,dense?18:22,COLOR_TEXT,x+382-tx);
+            ui_text_truncated(u,tx,y+(dense?51:65),p->author,14,COLOR_MUTED,x+382-tx);
+            if(!dense)ui_rect_rounded(u,tx,y+91,66,3,1,tint);
+        }else{
         ui_fill_gradient(u,x,y,398,128,21,focus?COLOR_ACCENT_DIM:COLOR_CARD_HOVER,COLOR_CARD);
         ui_rect(u,x+23,y+2,352,1,RGBA8(255,255,255,62));
         int phase=g_settings.animations&&focus?(int)(g_scroll_pixels*.08f):0;
@@ -69,17 +99,19 @@ static void gallery(Ui*u,int total,int first){
         ui_text_truncated(u,x+20,y+122,p->title,23,COLOR_TEXT,356);
         ui_text_truncated(u,x+20,y+153,p->author,15,COLOR_MUTED,217);
         ui_text_truncated(u,x+253,y+153,display_version(p),14,COLOR_MUTED,127);
-        if(p->stars_known){format_compact_count(p->stars,buf,sizeof buf);draw_small_star(u,x+21,y+204,RGBA8(255,202,79,255));ui_text(u,x+38,y+201,buf,14,COLOR_TEXT);}
-        if(p->downloads_known){format_compact_count(p->downloads,buf,sizeof buf);draw_small_download(u,x+104,y+204,COLOR_ACCENT);ui_text(u,x+122,y+201,buf,14,COLOR_TEXT);}
-        int top=y<128?128:y,bot=y+242>640?640:y+242;
+        }
+        int base=y+h-(rows6()==4?47:55);
+        if(p->stars_known){format_compact_count(p->stars,buf,sizeof buf);draw_small_star(u,x+21,base+17,RGBA8(255,202,79,255));ui_text(u,x+38,base+14,buf,14,COLOR_TEXT);}
+        if(p->downloads_known){format_compact_count(p->downloads,buf,sizeof buf);draw_small_download(u,x+104,base+17,COLOR_ACCENT);ui_text(u,x+122,base+14,buf,14,COLOR_TEXT);}
+        int top=y<128?128:y,bot=y+h>640?640:y+h;
         if(bot>top)touch_add(x,top,398,bot-top,TCH_ITEM,id);
         bool enabled=package_touch_installable(p);
-        draw_pill(u,x+220,y+187,158,43,enabled?COLOR_ACCENT:COLOR_PANEL,enabled?COLOR_ACCENT:COLOR_PANEL,package_action_label(p),16,enabled?pill_text_color(COLOR_ACCENT,COLOR_ACCENT):COLOR_MUTED);
-        if(enabled&&y+187>=128&&y+230<=640)touch_add(x+220,y+187,158,43,TCH_ITEM_ACTION,id);
+        draw_pill(u,x+220,base,158,43,enabled?COLOR_ACCENT:COLOR_PANEL,enabled?COLOR_ACCENT:COLOR_PANEL,package_action_label(p),16,enabled?pill_text_color(COLOR_ACCENT,COLOR_ACCENT):COLOR_MUTED);
+        if(enabled&&base>=128&&base+43<=640)touch_add(x+220,base,158,43,TCH_ITEM_ACTION,id);
     }
     ui_clip_clear(u);
     if(!total)ui_text(u,60,258,catalog_sync_active()?"Refreshing library...":"No results. Try another filter or search.",23,COLOR_TEXT);
-    if(total>6){int h=512*6/total;if(h<16)h=16;ui_rect_rounded(u,1263,128+first*(512-h)/(((total-1)/6)*6),5,h,2,COLOR_ACCENT);}
+    if(total>size){int h=512*size/total;if(h<16)h=16;ui_rect_rounded(u,1263,128+first*(512-h)/(((total-1)/size)*size),5,h,2,COLOR_ACCENT);}
     ui_text_truncated(u,28,671,g_status,15,COLOR_MUTED,440);
     gallery_button(u,480,656,126,"X  Menu",TCH_FOOTER_MENU,0,false);
     gallery_button(u,616,656,126,"Y  Mark",TCH_FOOTER_SELECT,0,false);
