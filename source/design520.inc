@@ -1,10 +1,10 @@
 /* Native 1280x720 touch surfaces. Icons use a shared 32 px coordinate system. */
-#define DS_BG RGBA8(9,17,29,255)
-#define DS_TILE RGBA8(20,36,55,255)
-#define DS_HI RGBA8(26,60,96,255)
+#define DS_BG COLOR_BACKGROUND
+#define DS_TILE COLOR_PANEL
+#define DS_HI COLOR_CARD_HOVER
 #define DS_WHITE RGBA8(241,246,254,255)
-#define DS_DIM RGBA8(166,181,201,255)
-#define DS_BLUE RGBA8(108,186,255,255)
+#define DS_DIM COLOR_MUTED
+#define DS_BLUE COLOR_ACCENT
 #define DS_GOLD RGBA8(255,199,61,255)
 #define DS_GREEN RGBA8(74,219,147,255)
 static void ds_right(Ui* u,int x,int y,const char* s,int sz,u32 c){
@@ -86,7 +86,7 @@ static void draw_settings(Ui* u){
     ui_text(u,657,78,ds_advanced?"MAINTENANCE":"PERSONALIZATION & SYSTEM",15,DS_DIM);
     for(int i=0;i<8;i++){
         int x=i<4?32:647,y=106+(i%4)*129;
-        ui_rect_rounded(u,x,y,601,116,17,g_setting_row==i?DS_HI:DS_TILE);
+        ui_rect_rounded(u,x,y,601,116,10,g_setting_row==i?DS_HI:DS_TILE);ui_rect_rounded(u,x+6,y+20,4,76,2,g_setting_row==i?DS_BLUE:DS_TILE);
         if(g_setting_row==i)ui_rect_rounded_outline(u,x,y,601,116,17,2,DS_BLUE);
         ui_rect_rounded(u,x+16,y+18,50,50,13,DS_BG);
         ds_icon(u,x+25,y+27,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
@@ -101,7 +101,7 @@ static void draw_settings(Ui* u){
         touch_add(x,y,601,116,TCH_SETTING,i);
     }
     ui_text_truncated(u,42,642,g_status,15,DS_DIM,1170);
-    const char* footer[]={"B   Back","ZR   Repositories",ds_advanced?"Connections":"Advanced settings","Wi-Fi controls"};
+    const char* footer[]={"B   Back","ZR   Repositories",ds_advanced?"X   Connections":"X   Advanced settings","Wi-Fi controls"};
     for(int i=0;i<4;i++){
         int x=32+i*306;
         ui_rect_rounded(u,x,669,294,43,11,DS_TILE);ui_text(u,x+20,679,footer[i],17,DS_WHITE);

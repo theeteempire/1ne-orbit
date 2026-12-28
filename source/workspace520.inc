@@ -1,3 +1,4 @@
+static bool fm_confirm;
 static bool fm_mark[FB_MAX],fm_menu,fm_grid,fm_reverse,fm_move;
 static int fm_count,fm_clip_count,fm_choice;
 static int fm_command(int index){
@@ -7,7 +8,7 @@ static int fm_command(int index){
 static float fm_top,fm_velocity;
 static char fm_clip[FB_MAX][256],fm_source[FB_PATH];
 static void fm_reset(void){
-    memset(fm_mark,0,sizeof fm_mark);fm_count=0;fm_menu=false;
+    memset(fm_mark,0,sizeof fm_mark);fm_count=0;fm_menu=false;fm_confirm=false;
     fm_top=fm_velocity=0;g_workspace_selected=0;fm_reverse=false;
 }
 static void fm_limit(void){
@@ -35,41 +36,27 @@ static void ds_home(Ui* u){
     ui_rect_rounded(u,1092,20,154,52,15,DS_TILE);
     ds_icon(u,1106,31,6,DS_BLUE);ui_text(u,1150,38,"Settings",16,DS_WHITE);
     touch_add(1092,20,154,52,TCH_WORKSPACE_ACTION,20);
-    /* Status rail: persistent, real service state, never a fake speed. */
-    ui_rect_rounded(u,32,112,310,540,20,DS_TILE);
-    ui_text(u,52,136,"Connections",22,DS_WHITE);
-    bool usb=mtp_server_running(),wifi=g_transfer_server!=NULL;
-    u32 uc=usb?(g_mtp_status.configured?DS_GREEN:DS_GOLD):DS_DIM;
-    u32 wc=wifi?DS_GREEN:g_wifi_paused_for_usb?DS_GOLD:DS_DIM;
-    ds_icon(u,52,182,7,uc);ui_text(u,100,183,"USB / MTP",20,DS_WHITE);
-    ui_text_truncated(u,100,211,!usb?"Disconnected":g_mtp_status.configured?"Connected":"Waiting for PC",16,uc,220);
-    ui_rect(u,52,251,270,1,DS_HI);
-    ds_icon(u,52,272,2,wc);ui_text(u,100,274,"Wi-Fi 7777",20,DS_WHITE);
-    ui_text_truncated(u,100,302,wifi?"Listening":g_wifi_paused_for_usb?"Paused for USB":"Stopped",16,wc,220);
-    ui_rect(u,52,345,270,1,DS_HI);
-    ds_icon(u,52,367,9,DS_BLUE);ui_text(u,100,370,"SD Card",20,DS_WHITE);
-    struct statvfs sd;char detail[64]="Unavailable";
-    if(statvfs("sdmc:/",&sd)==0)format_byte_size((unsigned long long)sd.f_bavail*sd.f_frsize,detail,sizeof detail);
-    ui_text_truncated(u,100,400,detail,18,DS_DIM,220);
-    ui_text(u,100,428,"Free space",14,DS_DIM);
-    touch_add(48,356,280,104,TCH_WORKSPACE_TAB,3);
-    ui_rect(u,52,472,270,1,DS_HI);
-    ui_text(u,52,492,"Catalog",20,DS_WHITE);
-    snprintf(detail,sizeof detail,"%d entries",g_manifest.count);
-    ui_text(u,52,524,detail,21,DS_BLUE);
-    ui_text(u,52,555,catalog_sync_active()?"Syncing sources":"Automatic refresh",15,DS_DIM);
-    ui_text(u,52,608,"AllNROStore " APP_VERSION,16,DS_DIM);
+    struct statvfs sd; char free_space[64]="SD unavailable", summary[128];
+    if(!statvfs("sdmc:/",&sd))format_byte_size((unsigned long long)sd.f_bavail*sd.f_frsize,free_space,sizeof free_space);
+    snprintf(summary,sizeof summary,"%d apps    /    %d queued    /    %s free",g_manifest.count,g_marked_count,free_space);
+    ds_right(u,1050,38,summary,17,DS_DIM);
     for(int i=0;i<6;i++){
-        int x=362+(i%2)*448,y=112+i/2*181;
-        ui_rect_rounded(u,x,y,432,166,19,i==g_workspace_selected?DS_HI:DS_TILE);
-        if(i==g_workspace_selected)ui_rect_rounded_outline(u,x,y,432,166,19,3,colors[i]);
-        ui_rect_rounded(u,x+22,y+21,54,54,14,DS_BG);
-        ds_icon(u,x+33,y+32,i,colors[i]);
-        ui_text(u,x+22,y+88,names[i],25,DS_WHITE);
-        ui_text_truncated(u,x+22,y+126,sub[i],16,DS_DIM,385);
-        ui_text(u,x+381,y+29,">",26,colors[i]);
-        touch_add(x,y,432,166,TCH_WORKSPACE_ACTION,10+i);
+        int x=32+i%3*410,y=115+i/3*263;
+        bool active=i==g_workspace_selected;
+        ui_fill_gradient(u,x,y,395,247,22,active?DS_HI:DS_TILE,DS_BG);
+        ui_rect_rounded_outline(u,x,y,395,247,22,active?3:1,active?colors[i]:DS_HI);
+        ui_rect_rounded(u,x+24,y+23,66,66,20,DS_BG);
+        ds_icon(u,x+41,y+40,i,colors[i]);
+        ui_text(u,x+25,y+115,names[i],27,DS_WHITE);
+        ui_text_truncated(u,x+25,y+155,sub[i],16,DS_DIM,350);
+        const char* status=i==2?(g_transfer_server?"Listening":g_wifi_paused_for_usb?"Paused for USB":"Offline"):
+          i==3?(mtp_server_running()?(g_mtp_status.configured?"Connected":"Waiting for PC"):"Offline"):
+          i==1?free_space:i==4?"USB / SD / LAN":i==0?(g_marked_count?"Ready":"Empty"):"Browse";
+        ui_text(u,x+25,y+201,status,16,colors[i]);
+        ui_text(u,x+346,y+192,">",25,colors[i]);
+        touch_add(x,y,395,247,TCH_WORKSPACE_ACTION,10+i);
     }
+    touch_add(650,16,420,65,TCH_WORKSPACE_TAB,3);
     ui_text(u,36,679,"B  Store     X  Settings     A  Open",16,DS_DIM);
     touch_add(28,671,160,49,TCH_WORKSPACE_ACTION,0);
     ui_text_truncated(u,384,679,g_status,15,DS_BLUE,850);
@@ -78,8 +65,8 @@ static void ds_files(Ui* u){
     fm_limit();ui_clear(u,DS_BG);
     char text[1024];
     ui_rect(u,0,0,1280,60,DS_BG);
-    ui_text(u,38,12,"<   File Manager",29,DS_WHITE);
-    ui_text(u,305,19,"SD storage",17,DS_DIM);
+    ui_text(u,38,12,"<   Files",29,DS_WHITE);
+    ui_text(u,205,19,"SD storage",17,DS_DIM);
     touch_add(24,0,270,61,TCH_WORKSPACE_ACTION,0);
     ds_icon(u,1020,16,15,DS_BLUE);touch_add(1000,0,72,60,TCH_WORKSPACE_ACTION,24);
     ds_icon(u,1090,16,17,DS_BLUE);touch_add(1071,0,72,60,TCH_WORKSPACE_ACTION,25);
@@ -113,7 +100,7 @@ static void ds_files(Ui* u){
     ui_rect(u,52,471,190,1,DS_HI);
     snprintf(text,sizeof text,"%d selected",fm_count);ui_text(u,52,492,text,17,DS_BLUE);
     snprintf(text,sizeof text,"%d on clipboard",fm_clip_count);ui_text(u,52,527,text,15,DS_DIM);
-    ui_text(u,52,573,"Swipe to scroll",15,DS_DIM);
+    ui_rect_rounded(u,46,560,202,48,10,DS_HI);ui_text(u,60,575,"Refresh folder",16,DS_WHITE);touch_add(46,560,202,48,TCH_WORKSPACE_ACTION,34);
     int cols=fm_grid?2:1,w=972/cols-8;
     ui_clip_set(u,280,190,968,432);
     for(int i=((int)fm_top/72)*cols;i<(int)g_files.count;i++){
@@ -121,7 +108,7 @@ static void ds_files(Ui* u){
         if(y>=622)break;
         FbEntry* e=&g_files.entries[i];
         bool selected=fm_mark[i]||i==g_workspace_selected;
-        ui_rect_rounded(u,x,y,w,66,11,selected?DS_HI:DS_TILE);
+        ui_rect_rounded(u,x,y,w,66,8,selected?DS_HI:fm_grid?DS_TILE:DS_BG);if(!fm_grid)ui_rect(u,x,y+67,w,1,DS_TILE);
         if(selected)ui_rect(u,x,y+5,4,56,DS_BLUE);
         ds_icon(u,x+18,y+17,e->dir?1:16,e->dir?DS_GOLD:DS_BLUE);
         ui_text_truncated(u,x+68,y+(fm_grid?8:20),e->name,19,DS_WHITE,fm_grid?w-215:w-345);
@@ -149,6 +136,19 @@ static void ds_files(Ui* u){
     ui_text(u,40,640,"B  Workspace   X  Actions   ZL  Parent   Y  Select",15,DS_DIM);
     touch_add(32,628,178,42,TCH_WORKSPACE_ACTION,0);
     ui_text_truncated(u,42,683,g_status,16,DS_BLUE,1170);
+    if(fm_confirm && g_workspace_selected>=0 && g_workspace_selected<(int)g_files.count){
+        touch_targets_clear();
+        ui_rect(u,0,0,1280,720,RGBA8(0,0,0,165));
+        ui_rect_rounded(u,295,220,690,275,22,DS_TILE);
+        ui_text(u,330,248,"Delete permanently?",28,DS_WHITE);
+        ui_text_truncated(u,330,305,g_files.entries[g_workspace_selected].name,21,DS_BLUE,610);
+        ui_text(u,330,347,"Only this file or empty folder will be removed.",16,DS_DIM);
+        draw_pill(u,330,405,295,59,DS_HI,DS_HI,"B   Cancel",20,DS_WHITE);
+        draw_pill(u,650,405,295,59,RGBA8(181,42,69,255),RGBA8(153,27,54,255),"A   Delete",20,DS_WHITE);
+        touch_add(330,405,295,59,TCH_WORKSPACE_ACTION,28);
+        touch_add(650,405,295,59,TCH_WORKSPACE_ACTION,29);
+        return;
+    }
     if(fm_menu){
         touch_targets_clear();touch_add(0,0,1280,720,TCH_WORKSPACE_ACTION,28);
         ui_rect_rounded(u,930,115,320,570,16,DS_BG);
