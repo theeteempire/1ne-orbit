@@ -8,7 +8,7 @@ static void ds_activate(int a){
         g_filter=FILTER_ALL;g_category=CAT_ALL;g_selected=g_scroll_page=0;
         g_sidebar_focus=false;snprintf(g_search,sizeof g_search,"@kaihen");
         invalidate_visible();clamp_selection();
-    }else open_transfer_panel(a==13);
+    }else cm_open(a==13,true);
     draw_shop(g_ui);
 }
 static bool fm_action(int action){

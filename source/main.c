@@ -261,7 +261,7 @@ static int g_sort;
 static bool g_sort_reverse;
 static bool g_context_menu;
 static int g_context_selected;
-static bool g_sort_picker;
+static bool g_sort_picker,g_sort_direct;
 static int g_sort_picker_selected;
 static void save_nav_state_now(void);
 static PadState* g_pad;
@@ -311,7 +311,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.0"
+#define APP_VERSION "6.0.1"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -430,7 +430,7 @@ static u64 g_touch_last_tick;
 
 #define MAX_TOUCH_REGIONS 320
 typedef enum {
-    TCH_NONE = 0, TCH_LAYOUT,
+    TCH_NONE = 0, TCH_LAYOUT, TCH_CONNECTION, TCH_NAV_PICK,
     TCH_CATEGORY,
     TCH_FILTER,
     TCH_NAV_SETTINGS,
@@ -551,7 +551,7 @@ static void touch_mark_handled(void) {
 /// True when the current gesture began inside the scrollable results viewport.
 /// Dragging there always scrolls the list; it can never reach a chip or button.
 static bool touch_started_in_list(void) {
-    if(gallery_live && !g_workspace_view)return g_touch_start_y>=128&&g_touch_start_y<640;
+    if(!g_workspace_view&&!g_show_transfer_panel)return !g_sidebar_focus&&g_touch_start_y>=128&&g_touch_start_y<640&&(!gallery_details||g_touch_start_x<812);
     return g_touch_start_x >= CONTENT_X && g_touch_start_x < DETAIL_X - 8 &&
            g_touch_start_y >= CONTENT_TOP &&
            g_touch_start_y < CONTENT_TOP + CONTENT_HEIGHT;
@@ -631,11 +631,11 @@ static bool touch_poll(int* x, int* y) {
     if (!g_touch_down)
         return false;
     g_touch_down = false;
-    const bool shop_drag = g_workspace_view==2 || touch_started_in_list() ||
+    const bool shop_drag = !g_show_transfer_panel && (g_workspace_view==2 || touch_started_in_list() ||
                            g_touch_start_kind == TCH_ITEM ||
                            g_touch_start_kind == TCH_ITEM_ACTION ||
                            g_touch_start_kind == TCH_SCROLLBAR ||
-                           g_touch_start_kind == TCH_DETAIL_INFO;
+                           g_touch_start_kind == TCH_DETAIL_INFO);
     if (g_touch_moved && shop_drag) {
         const u64 idle = svcGetSystemTick() - g_touch_last_tick;
         const float idle_ms = (float)idle * 1000.0f / (float)armGetSystemTickFreq();
@@ -710,18 +710,17 @@ static int touch_take_category_swipe(void) {
 
 static int visible_count(void);
 
-static bool use_gallery6(void){
-    return !g_list_view&&!gallery_details&&!g_sidebar_focus&&!g_show_transfer_panel;
-}
+static bool library_list6(void){return g_list_view||gallery_details;}
+static bool use_gallery6(void){return !library_list6();}
 static int rows6(void){return g_settings.gallery_rows==2?2:g_settings.gallery_rows==4?4:3;}
 static int view_page_size(void){
-    return g_list_view?LIST_VISIBLE_COUNT:use_gallery6()?rows6()*3:VISIBLE_COUNT;
+    return library_list6()?LIST_VISIBLE_COUNT:rows6()*3;
 }
 static int scroll_row_height(void){
-    return g_list_view?LIST_ROW_HEIGHT:use_gallery6()?(rows6()==2?264:512/rows6()):CARD_ROW_HEIGHT;
+    return library_list6()?LIST_ROW_HEIGHT:(rows6()==2?264:512/rows6());
 }
 static int scroll_page_height(void){
-    return scroll_row_height()*(g_list_view?LIST_VISIBLE_COUNT:use_gallery6()?rows6():VISIBLE_ROWS);
+    return scroll_row_height()*(library_list6()?LIST_VISIBLE_COUNT:rows6());
 }
 
 /* Draw exactly the rows that can intersect the clipped viewport, plus one row
@@ -2337,6 +2336,8 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
     case 21: BOX(3,3,26,26);LN(8,16,14,22);LN(14,22,24,10);break;
     case 23: LN(21,4,9,16);LN(9,16,21,28);break;
     case 24: LN(10,4,22,16);LN(22,16,10,28);break;
+    case 25: LN(4,21,16,9);LN(16,9,28,21);break;
+    case 26: LN(4,10,16,22);LN(16,22,28,10);break;
     case 22: BOX(2,4,28,24);LN(16,4,16,28);break;
     default: for(int i=0;i<4;i++)BOX((i%2)*17,(i/2)*17,12,12);
     }
@@ -2345,8 +2346,8 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
 }
 static void glass6(Ui*u,int x,int y,int w,int h,int r,u32 top,u32 bottom){
     ui_fill_gradient(u,x,y,w,h,r,top,bottom);
-    ui_rect_rounded_outline(u,x,y,w,h,r,1,RGBA8(196,225,255,52));
-    if(w>2*r+4)ui_rect(u,x+r,y+1,w-2*r,1,RGBA8(255,255,255,58));
+    ui_rect_rounded_outline(u,x,y,w,h,r,1,RGBA8(196,225,255,22));
+    if(w>2*r+4)ui_rect_rounded(u,x+r,y+2,w-2*r,2,1,RGBA8(255,255,255,32));
 }
 static bool pressed6(int x,int y,int w,int h){
     return g_settings.animations&&g_touch_down&&!g_touch_moved&&!g_touch_multi&&
@@ -2386,7 +2387,8 @@ static void draw_loading(Ui* ui,const char*message,int percent){
     ui_fill_gradient(ui,0,0,1280,720,0,COLOR_BACKGROUND,COLOR_BACKGROUND_ALT);
     ribbon6(ui,0,342,1280,percent/4,COLOR_ACCENT);
     glass6(ui,306,211,668,298,32,COLOR_CARD_HOVER,COLOR_PANEL);
-    for(int i=0;i<3;i++)ui_rect_rounded(ui,365+i*16,265+(2-i)*10,11,30+i*10,5,i==1?COLOR_ACCENT_ALT:COLOR_ACCENT);
+    if(g_app_icon_pixels)ui_image_rounded(ui,353,245,80,80,19,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
+    else for(int i=0;i<3;i++)ui_rect_rounded(ui,365+i*16,265+(2-i)*10,11,30+i*10,5,i==1?COLOR_ACCENT_ALT:COLOR_ACCENT);
     ui_text(ui,444,267,"AllNROStore",42,COLOR_TEXT);
     ui_text(ui,814,285,"v" APP_VERSION,18,COLOR_MUTED);
     ui_text_truncated(ui,365,376,message?message:"Starting",19,COLOR_TEXT,552);
@@ -2486,7 +2488,7 @@ static void draw_pill_outline(Ui* ui, int x, int y, int width, int height,
                               const char* label, int font, u32 outline,
                               u32 text_color) {
     button6(ui,x,y,width,height,COLOR_CARD,COLOR_PANEL);
-    ui_rect_rounded_outline(ui, x, y, width, height, height<32?height/3:14, 1, outline);
+    ui_rect_rounded_outline(ui, x, y, width, height, height<32?height/3:14, 1, (outline&0x00ffffffu)|0x30000000u);
     if (!label || !label[0])
         return;
     const int text_width = ui_text_width(ui, label, font);
@@ -3039,16 +3041,6 @@ static void draw_shop(Ui* ui) {
     if (!ui)
         return;
     ui_begin(ui);
-    /* Gallery paints the entire framebuffer itself. */
-    if(g_show_transfer_panel||g_list_view||gallery_details||g_sidebar_focus){
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND,
-                     COLOR_BACKGROUND_ALT);
-    /* Soft Aurora glow for a less flat background. */
-    ui_fill_gradient(ui, UI_WIDTH - 420, -60, 460, 320, 160,
-                     RGBA8(112, 140, 255, 26), RGBA8(18, 20, 42, 0));
-    ui_fill_gradient(ui, SIDEBAR_WIDTH + 40, UI_HEIGHT - 260, 520, 280, 160,
-                     RGBA8(255, 122, 184, 14), RGBA8(10, 12, 24, 0));
-    }
     draw_shop_content(ui);
     ui_end(ui);
     icon_prefetch_ensure();
@@ -3199,6 +3191,9 @@ static bool store_busy(void) {
            !transfer_server_pause_for_store(g_transfer_server);
 }
 
+static void cm_save_wifi(void);
+static void cm_open(int tab,bool activate);
+static void cm_request(int target);
 static void ensure_transfer_server(void) {
     if (!g_transfer_enabled || g_transfer_server || mtp_server_running() || catalog_sync_active())
         return;
@@ -3221,7 +3216,7 @@ static void toggle_transfer_server(void) {
         if (!http_sockets_ready()) { set_status("Wi-Fi: %s",err); return; }
     }
     if (g_transfer_server) {
-        transfer_server_stop(g_transfer_server);
+        cm_save_wifi();transfer_server_stop(g_transfer_server);
         g_transfer_server = NULL;
         g_transfer_enabled = false;
         set_status("Transfer server stopped.");
@@ -3246,18 +3241,7 @@ static void toggle_transfer_server(void) {
     }
 }
 
-static void open_transfer_panel(int tab) {
-    g_show_transfer_panel = true;
-    g_transfer_tab = tab ? 1 : 0;
-    g_transfer_scroll = 0x3fffffff; /* newest transfer stays in view */
-    usb_meter_reset();
-    if (g_transfer_tab == 0)
-        ensure_transfer_server();
-    if (g_transfer_tab == 1)
-        set_status("USB panel. Y starts device mode. B closes, + exits.");
-    else
-        set_status("Wi-Fi 7777: enable on a trusted LAN only. B closes.");
-}
+static void open_transfer_panel(int tab) {cm_open(tab,false);}
 
 /// Starts/stops the vendored OunceMTP worker. The panel calls this from the
 /// UI thread only; mtp_server_stop() joins the worker before returning.
@@ -3284,7 +3268,7 @@ static void toggle_usb_mode(void) {
         startup_handled = true;
         wifi_pending = false;
         if (g_transfer_server && g_transfer_enabled) {
-            transfer_server_stop(g_transfer_server);
+            cm_save_wifi();transfer_server_stop(g_transfer_server);
             g_transfer_server = NULL;
             g_wifi_paused_for_usb = true;
         }
@@ -3307,900 +3291,21 @@ static void toggle_usb_mode(void) {
     mtp_server_get_status(&g_mtp_status);
 }
 
-/// Two tabs shared by both transfer views. 0 = Wi-Fi, 1 = USB.
-static void draw_transfer_tabs(Ui* ui, int x, int y, int active) {
-    static const struct {
-        const char* label;
-        int width;
-        TouchKind kind;
-    } tabs[2] = {
-        {"Wi-Fi  7777", 160, TCH_TRANSFER_TAB_NET},
-        {"TurboLink USB", 160, TCH_TRANSFER_TAB_USB},
-    };
-    const int height = 32;
-    int tx = x;
-    for (int i = 0; i < 2; i++) {
-        const bool on = active == i;
-        const bool usb = i == 1;
-        if (on) {
-            if (usb)
-                ui_fill_gradient(ui, tx, y, tabs[i].width, height, 10,
-                                 RGBA8(52, 176, 196, 255), RGBA8(76, 116, 240, 255));
-            else
-                ui_fill_gradient(ui, tx, y, tabs[i].width, height, 10,
-                                 COLOR_ACCENT, COLOR_ACCENT_ALT);
-            ui_rect_rounded_outline(ui, tx, y, tabs[i].width, height, 10, 1,
-                                    RGBA8(255, 255, 255, 90));
-        } else {
-            ui_rect_rounded(ui, tx, y, tabs[i].width, height, 10,
-                            RGBA8(255, 255, 255, 12));
-            ui_rect_rounded_outline(ui, tx, y, tabs[i].width, height, 10, 1,
-                                    RGBA8(132, 162, 226, 60));
-        }
-        const int label_w = ui_text_width(ui, tabs[i].label, 12);
-        ui_text(ui, tx + (tabs[i].width - label_w) / 2, y + 9, tabs[i].label, 12,
-                on ? RGBA8(255, 255, 255, 255) : COLOR_MUTED);
-        if (usb && mtp_server_running())
-            ui_circle(ui, tx + tabs[i].width - 13, y + 16, 3, COLOR_GREEN);
-        touch_add(tx, y, tabs[i].width, height, tabs[i].kind, 0);
-        tx += tabs[i].width + 8;
-    }
-}
-
-/// Contextual footer for the transfer panel: the shop's install/delete chips
-/// do not apply while the panel owns the input.
-static void draw_transfer_footer(Ui* ui) {
-    if (!ui)
-        return;
-    const int bar_x = SIDEBAR_WIDTH;
-    ui_rect(ui, bar_x, 660, UI_WIDTH - bar_x, 60, COLOR_PANEL);
-    ui_fill_gradient(ui, bar_x, 660, UI_WIDTH - bar_x, 1, 0,
-                     RGBA8(52, 62, 90, 255), RGBA8(30, 36, 56, 255));
-    const int text_x = bar_x + 20;
-    const int right_edge = UI_WIDTH - 24;
-    char frame[32];
-    snprintf(frame, sizeof(frame), "%.1f ms", (double)ui->last_frame_ms);
-    const int frame_width = ui_text_width(ui, frame, 11);
-    ui_text(ui, right_edge - frame_width, 668, frame, 11,
-            RGBA8(104, 116, 146, 255));
-    if (g_status[0])
-        ui_text_truncated(ui, text_x, 668, g_status, 13, COLOR_TEXT,
-                          right_edge - frame_width - 16 - text_x);
-    struct {
-        const char* label;
-        TouchKind kind;
-    } chips[7];
-    chips[0].label = "ZL/ZR Tabs";
-    chips[0].kind = TCH_NONE;
-    chips[1].label = g_transfer_tab == 1 ? "A Start/stop" : "A Refresh";
-    chips[1].kind = TCH_NONE;
-    chips[2].label = "Y USB on/off";
-    chips[2].kind = TCH_USB_TOGGLE;
-    chips[3].label = "X Wi-Fi on/off";
-    chips[3].kind = TCH_WIFI_TOGGLE;
-    chips[4].label = "B Close";
-    chips[4].kind = TCH_TRANSFER_CLOSE;
-    chips[5].label = "- Lock screen";
-    chips[5].kind = TCH_SCREEN_OFF;
-    chips[6].label = "+ Exit";
-    chips[6].kind = TCH_NONE;
-    int x = text_x;
-    const int y = 688;
-    const int height = 24;
-    for (size_t i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
-        const int width = ui_text_width(ui, chips[i].label, 11) + 16;
-        if (x + width > right_edge)
-            break;
-        ui_rect_rounded(ui, x, y, width, height, 12,
-                        RGBA8(255, 255, 255, 12));
-        ui_rect_rounded_outline(ui, x, y, width, height, 12, 1,
-                                RGBA8(52, 62, 90, 170));
-        ui_text(ui, x + 8, y + 6, chips[i].label, 11, COLOR_MUTED);
-        if (chips[i].kind != TCH_NONE)
-            touch_add(x, y, width, height, chips[i].kind, 0);
-        x += width + 6;
-    }
-}
-
-/// USB tab: link state, session totals, live transfer, throughput and a short
-/// how-to. All values come from mtp_server_get_status()); nothing is guessed.
-static void draw_usb_tab(Ui* ui, int x, int y, int width) {
-    if (!ui)
-        return;
-    const MtpServerStatus* s = &g_mtp_status;
-    const int gap = 12;
-    const int left_w = width * 50 / 100;
-    const int right_w = width - left_w - gap;
-
-    const char* label;
-    const char* hint;
-    u32 accent;
-    if (!s->running) {
-        label = "USB transfer off";
-        hint = "Start native MTP; no PC helper required.";
-        accent = COLOR_MUTED;
-    } else {
-        switch (s->state) {
-            case ST_STARTING:
-                label = "Starting USB device mode";
-                hint = "Preparing the USB stack. This takes a second.";
-                accent = COLOR_UPDATE;
-                break;
-            case ST_WAITING_CABLE:
-                label = "Waiting for the PC";
-                hint = "Connect the bottom USB-C port to your computer.";
-                accent = COLOR_UPDATE;
-                break;
-            case ST_CONNECTED:
-                label = "Connected";
-                hint = "Your PC can open the SD card now.";
-                accent = COLOR_GREEN;
-                break;
-            case ST_SESSION:
-                label = "Connected - idle";
-                hint = "Browse All NRO Store from your PC file manager.";
-                accent = COLOR_GREEN;
-                break;
-            case ST_TRANSFER:
-                label = "Transferring";
-                hint = "Keep the console awake until the copy finishes.";
-                accent = COLOR_ACCENT;
-                break;
-            case ST_ERROR:
-                label = "USB unavailable";
-                hint = "The console refused device mode.";
-                accent = COLOR_RED;
-                break;
-            default:
-                label = "USB on";
-                hint = "Waiting for a transfer.";
-                accent = COLOR_REINSTALL;
-                break;
-        }
-    }
-
-    /* Link + state card */
-    draw_panel_surface(ui, x, y, left_w, 104, 14, RGBA8(30, 38, 68, 255));
-    ui_circle(ui, x + 24, y + 30, 9, (accent & 0x00ffffffu) | (64u << 24));
-    ui_circle(ui, x + 24, y + 30, 5, accent);
-    ui_text(ui, x + 42, y + 16, label, 17, COLOR_TEXT);
-    char link[128];
-    if (!s->running)
-        snprintf(link, sizeof(link), "Native MTP - Windows Explorer");
-    else if (s->link_mps >= 1024)
-        snprintf(link, sizeof(link), "%s - negotiated class",
-                 mtp_server_link_label(s->link_mps));
-    else if (s->link_mps >= 512)
-        snprintf(link, sizeof(link), "%s link · 480 Mbps",
-                 mtp_server_link_label(s->link_mps));
-    else
-        snprintf(link, sizeof(link), "No USB link yet - check the cable");
-    ui_text(ui, x + 16, y + 46, link, 11,
-            s->link_mps ? COLOR_REINSTALL : COLOR_MUTED);
-    const int btn_w = 138;
-    const int btn_h = 34;
-    const int btn_x = x + left_w - btn_w - 16;
-    const int wifi_btn_x = btn_x - btn_w - 10;
-    const int btn_y = y + 58;
-    const int hint_w = wifi_btn_x - x - 24;
-    ui_text_truncated(ui, x + 16, y + 68, s->error[0] ? s->error : hint, 10,
-                      s->error[0] ? COLOR_RED : COLOR_MUTED, hint_w > 40 ? hint_w : 40);
-    if (s->running)
-        draw_pill(ui, btn_x, btn_y, btn_w, btn_h, RGBA8(120, 42, 58, 255),
-                  RGBA8(76, 26, 40, 255), "Y  Stop USB", 12, COLOR_TEXT);
-    else
-        draw_pill(ui, btn_x, btn_y, btn_w, btn_h, COLOR_ACCENT, COLOR_ACCENT_ALT,
-                  "Y  Start USB", 12, RGBA8(255, 255, 255, 255));
-    touch_add(btn_x, btn_y, btn_w, btn_h, TCH_USB_TOGGLE, 0);
-    /* Wi-Fi toggle remains available; USB and Wi-Fi are mutually exclusive. */
-    if (wifi_btn_x >= x + 8) {
-        if (g_transfer_server)
-            draw_pill(ui, wifi_btn_x, btn_y, btn_w, btn_h, RGBA8(120, 42, 58, 255),
-                      RGBA8(76, 26, 40, 255), "Stop Wi-Fi", 12, COLOR_TEXT);
-        else
-            draw_pill(ui, wifi_btn_x, btn_y, btn_w, btn_h, COLOR_ACCENT, COLOR_ACCENT_ALT,
-                      "Start Wi-Fi", 12, RGBA8(255, 255, 255, 255));
-        touch_add(wifi_btn_x, btn_y, btn_w, btn_h, TCH_WIFI_TOGGLE, 0);
-    }
-
-    /* Session totals */
-    const int sx = x + left_w + gap;
-    draw_panel_surface(ui, sx, y, right_w, 104, 14, RGBA8(24, 31, 56, 255));
-    ui_text(ui, sx + 18, y + 12, "THIS SESSION", 9, RGBA8(124, 138, 172, 255));
-    const int half = (right_w - 52) / 2;
-    char value[48];
-    format_byte_size(s->bytes_to_pc, value, sizeof(value));
-    ui_text(ui, sx + 18, y + 30, "To PC", 10, COLOR_MUTED);
-    ui_text(ui, sx + 18, y + 46, value, 20, COLOR_TEXT);
-    snprintf(value, sizeof(value), "%u file%s", s->files_to_pc,
-             s->files_to_pc == 1 ? "" : "s");
-    ui_text(ui, sx + 18, y + 78, value, 10, RGBA8(140, 152, 182, 255));
-    ui_rect(ui, sx + 18 + half + 10, y + 28, 1, 64, RGBA8(132, 162, 226, 60));
-    format_byte_size(s->bytes_to_switch, value, sizeof(value));
-    ui_text(ui, sx + 18 + half + 22, y + 30, "To Switch", 10, COLOR_MUTED);
-    ui_text(ui, sx + 18 + half + 22, y + 46, value, 20, COLOR_TEXT);
-    snprintf(value, sizeof(value), "%u file%s", s->files_to_switch,
-             s->files_to_switch == 1 ? "" : "s");
-    ui_text(ui, sx + 18 + half + 22, y + 78, value, 10,
-            RGBA8(140, 152, 182, 255));
-
-    /* Current transfer */
-    const int cy = y + 104 + gap;
-    draw_panel_surface(ui, x, cy, width, 100, 14, RGBA8(24, 31, 56, 255));
-    ui_text(ui, x + 18, cy + 12, "CURRENT TRANSFER", 9,
-            RGBA8(124, 138, 172, 255));
-    const float speed = g_usb_meter.bps;
-    const bool moving = s->running && s->direction != 0 &&
-                        s->state != ST_ERROR && s->state != ST_STARTING;
-    if (moving) {
-        const char* dir = s->direction == 1 ? "SD -> PC"
-                          : s->direction == 2 ? "PC -> SD" : "COPY";
-        const u32 dir_color = s->direction == 2 ? COLOR_GREEN : COLOR_REINSTALL;
-        const int badge_w = ui_text_width(ui, dir, 10) + 16;
-        ui_rect_rounded(ui, x + 18, cy + 28, badge_w, 20, 6,
-                        RGBA8(48, 56, 84, 220));
-        ui_text(ui, x + 26, cy + 32, dir, 10, dir_color);
-
-        char speed_text[64];
-        snprintf(speed_text, sizeof(speed_text), "%.1f MB/s",
-                 (double)speed / 1048576.0);
-        const int speed_w = ui_text_width(ui, speed_text, 16);
-        ui_text(ui, x + width - 18 - speed_w, cy + 8, speed_text, 16,
-                speed > 0.0f ? COLOR_GREEN : COLOR_MUTED);
-
-        ui_text_truncated(ui, x + 30 + badge_w, cy + 30,
-                          s->name[0] ? s->name : "(file)", 13, COLOR_TEXT,
-                          width - 60 - badge_w - 150);
-
-        ui_rect_rounded(ui, x + 18, cy + 56, width - 36, 12, 6,
-                        RGBA8(255, 255, 255, 16));
-        float frac = 0.0f;
-        if (s->total > 0 && s->total != UINT64_MAX)
-            frac = (float)((double)s->done / (double)s->total);
-        if (frac < 0.0f) frac = 0.0f;
-        if (frac > 1.0f) frac = 1.0f;
-        const int fill = (int)((float)(width - 36) * frac);
-        if (fill >= 2)
-            ui_fill_gradient(ui, x + 18, cy + 56, fill, 12, 6, dir_color,
-                             COLOR_ACCENT_ALT);
-        char stats[192];
-        if (s->total > 0 && s->total != UINT64_MAX) {
-            snprintf(stats, sizeof(stats), "%.1f / %.1f MB  ·  %.0f%%",
-                     (double)s->done / 1048576.0,
-                     (double)s->total / 1048576.0, (double)frac * 100.0);
-        } else {
-            snprintf(stats, sizeof(stats), "%.1f MB copied",
-                     (double)s->done / 1048576.0);
-        }
-        ui_text(ui, x + 18, cy + 74, stats, 10, COLOR_MUTED);
-        if (speed > 65536.0f && s->total > s->done && s->total != UINT64_MAX) {
-            const unsigned long long eta =
-                (unsigned long long)((double)(s->total - s->done) /
-                                     (double)speed);
-            char eta_text[64];
-            snprintf(eta_text, sizeof(eta_text), "~%llu:%02llu left",
-                     eta / 60, eta % 60);
-            const int eta_w = ui_text_width(ui, eta_text, 10);
-            ui_text(ui, x + width - 18 - eta_w, cy + 74, eta_text, 10,
-                    COLOR_GREEN);
-        }
-    } else {
-        ui_text(ui, x + 18, cy + 32, "No file in progress", 16, COLOR_TEXT);
-        ui_text_truncated(ui, x + 18, cy + 58,
-                          s->running
-                              ? "Copy files in Explorer or Finder; they land on the SD card."
-                              : "Start USB mode to mount the SD card on your PC.",
-                          11, COLOR_MUTED, width - 36);
-        ui_rect_rounded(ui, x + 18, cy + 78, width - 36, 10, 5,
-                        RGBA8(255, 255, 255, 12));
-    }
-
-    /* Throughput + how-to */
-    const int card_y = cy + 100 + gap;
-    const int graph_h = 164;
-    const int graph_w = width * 57 / 100;
-    const int guide_w = width - graph_w - gap;
-    draw_panel_surface(ui, x, card_y, graph_w, graph_h, 14,
-                       RGBA8(20, 27, 48, 255));
-    ui_text(ui, x + 18, card_y + 12, "USB THROUGHPUT", 9,
-            RGBA8(124, 138, 172, 255));
-    {
-        char sp[48];
-        snprintf(sp, sizeof(sp), "%.1f MB/s",
-                 (double)g_usb_meter.bps / 1048576.0);
-        const int spw = ui_text_width(ui, sp, 14);
-        ui_text(ui, x + graph_w - 18 - spw, card_y + 8, sp, 14,
-                g_usb_meter.bps > 65536.0f ? COLOR_GREEN : COLOR_MUTED);
-    }
-    {
-        const int gx = x + 18;
-        const int gy = card_y + 32;
-        const int gw = graph_w - 36;
-        const int gh = 96;
-        ui_rect_rounded(ui, gx, gy, gw, gh, 8, RGBA8(10, 14, 26, 150));
-        for (int line = 1; line <= 3; line++)
-            ui_rect(ui, gx, gy + gh * line / 4, gw, 1,
-                    RGBA8(132, 162, 226, 22));
-        const int slot_w = gw / USB_HISTORY_SAMPLES;
-        float scale = g_usb_meter.peak;
-        if (scale < 1048576.0f)
-            scale = 1048576.0f;
-        const int start = (g_usb_meter.head + USB_HISTORY_SAMPLES -
-                           g_usb_meter.count) % USB_HISTORY_SAMPLES;
-        for (int i = 0; i < g_usb_meter.count; i++) {
-            const float v =
-                g_usb_meter.history[(start + i) % USB_HISTORY_SAMPLES];
-            int bh = (int)(v / scale * (float)(gh - 10));
-            if (bh < 1 && v > 0.0f)
-                bh = 1;
-            if (bh <= 0)
-                continue;
-            int bx = gx + i * slot_w + 1;
-            int bw = slot_w - 2;
-            if (bw < 1)
-                bw = 1;
-            ui_fill_gradient(ui, bx, gy + gh - 5 - bh, bw, bh,
-                             bw > 2 ? 1 : 0, RGBA8(120, 200, 255, 235),
-                             RGBA8(72, 120, 240, 235));
-        }
-        ui_rect(ui, gx, gy + gh - 4, gw, 1, RGBA8(132, 162, 226, 60));
-        char peak_text[64];
-        snprintf(peak_text, sizeof(peak_text), "peak %.1f MB/s",
-                 (double)g_usb_meter.peak / 1048576.0);
-        ui_text(ui, x + 18, card_y + 134, peak_text, 9,
-                RGBA8(140, 152, 182, 255));
-    }
-
-    const int hx = x + graph_w + gap;
-    draw_panel_surface(ui, hx, card_y, guide_w, graph_h, 14,
-                       RGBA8(28, 35, 62, 255));
-    ui_text(ui, hx + 16, card_y + 12, "HOW TO TRANSFER", 9,
-            RGBA8(124, 138, 172, 255));
-    {
-        static const char* const steps[] = {
-            "1  Connect the bottom USB-C port to your PC.",
-            "2  Press Y to start USB device mode.",
-            "3  Open All NRO Store in Explorer or OpenMTP.",
-            "4  Copy files - the SD card is writable.",
-        };
-        int ly = card_y + 34;
-        for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
-            ui_text_truncated(ui, hx + 16, ly, steps[i], 11, COLOR_MUTED,
-                              guide_w - 32);
-            ly += 22;
-        }
-        ui_text_truncated(ui, hx + 16, card_y + 132,
-                          "Windows Explorer · macOS OpenMTP · Linux gvfs", 9,
-                          RGBA8(138, 180, 255, 220), guide_w - 32);
-    }
-    ui_text(ui, x, card_y + graph_h + 14,
-            "ZL/ZR or Left/Right switches tab  ·  Y starts or stops USB  ·  - locks the screen  ·  B closes this panel",
-            10, RGBA8(120, 134, 168, 255));
-}
+#include "connections601.inc"
 
 #include "gallery.inc"
 static void draw_shop_content(Ui* ui) {
-    if (!ui)
-        return;
+    if(!ui)return;
     touch_targets_clear();
-    const int visible = visible_count();
+    if(g_show_transfer_panel){cm_draw(ui);return;}
+    gallery_live=true;
+    const int visible=visible_count();
     static int previous_size6;
     if(previous_size6!=view_page_size()){g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;previous_size6=view_page_size();}
-    HbPackage* selected = visible ? visible_package(g_selected) : NULL;
-    /* README is loaded lazily; never block navigation/draw on SD I/O. */
-    const int page_size = view_page_size();
-    const int first = g_scroll_page * page_size;
-    icon_publish_targets(first, page_size, visible);
-    gallery_live=!g_show_transfer_panel&&!g_list_view&&!gallery_details&&!g_sidebar_focus;
-    if (visible && !gallery_live) {
-        for (int slot = 0; slot < page_size; slot++) {
-            const int index = first + slot;
-            HbPackage* package = index < visible ? visible_package(index) : NULL;
-            if (package)
-                icon_for(package);
-        }
-    }
-    if(gallery_live){gallery(ui,visible,first);save_nav_state_throttled();return;}
-    draw_sidebar(ui);
-    ui_fill_gradient(ui, SIDEBAR_WIDTH, 0, UI_WIDTH - SIDEBAR_WIDTH, CONTENT_TOP, 0,
-                     COLOR_PANEL, COLOR_BACKGROUND);
-    const int header_x = CONTENT_X + 20;
-    ui_text(ui, header_x, 22, browse_title(), 30, COLOR_TEXT);
-    ui_fill_gradient(ui, header_x, 70, 46, 4, 2, COLOR_ACCENT, COLOR_ACCENT_ALT);
-
-    {
-        char subtitle[192];
-        snprintf(subtitle, sizeof(subtitle), "%d apps · %s · %s", visible,
-                 filter_name(), sort_name());
-        ui_text_truncated(ui, header_x, 86, subtitle, 12, COLOR_MUTED, 360);
-    }
-
-    if (!g_show_transfer_panel) {
-        const int right = CONTENT_X + CONTENT_VIEW_WIDTH;
-        const int sync_width = 120;
-        const int search_width = 172;
-        const int usb_width = 94;
-        const int sync_x = right - sync_width;
-        const int search_x = sync_x - 10 - search_width;
-        const int usb_x = search_x - 10 - usb_width;
-        const bool sync_focused = g_sidebar_focus && g_sidebar_selected == SIDEBAR_NAV_SYNC;
-        const bool search_focused = g_sidebar_focus && g_sidebar_selected == SIDEBAR_NAV_SEARCH;
-        draw_pill(ui, sync_x, 38, sync_width, 40,
-                  sync_focused ? lighten_color(COLOR_ACCENT, 20) : COLOR_ACCENT,
-                  sync_focused ? lighten_color(COLOR_ACCENT_ALT, 20) : COLOR_ACCENT_ALT,
-                  "Transfer", 13, RGBA8(255, 255, 255, 255));
-        if (sync_focused)
-            ui_rect_rounded_outline(ui, sync_x - 2, 36, sync_width + 4, 44, 22, 2, COLOR_TEXT);
-        touch_add(sync_x, 38, sync_width, 40, TCH_TRANSFER_TOGGLE, 0);
-
-        /* USB shortcut: opens the transfer panel on the USB (MTP) tab. */
-        {
-            const bool usb_on = mtp_server_running();
-            draw_pill_outline(ui, usb_x, 38, usb_width, 40, "USB", 13,
-                              usb_on ? COLOR_GREEN : COLOR_OUTLINE,
-                              usb_on ? COLOR_TEXT : COLOR_MUTED);
-            ui_circle(ui, usb_x + usb_width - 15, 50, 3,
-                      usb_on ? COLOR_GREEN : RGBA8(96, 108, 140, 255));
-            touch_add(usb_x, 38, usb_width, 40, TCH_TRANSFER_TAB_USB, 0);
-        }
-
-        char search_label[96];
-        if (g_search[0])
-            snprintf(search_label, sizeof(search_label), "Search: %.56s", g_search);
-        else
-            snprintf(search_label, sizeof(search_label), "Search");
-        draw_pill_outline(ui, search_x, 38, search_width, 40, search_label, 12,
-                          search_focused ? COLOR_ACCENT : COLOR_OUTLINE,
-                          (g_search[0] || search_focused) ? COLOR_TEXT : COLOR_MUTED);
-        if (search_focused)
-            ui_rect_rounded_outline(ui, search_x - 2, 36, search_width + 4, 44, 22, 2, COLOR_ACCENT);
-        touch_add(search_x, 38, search_width, 40, TCH_FOOTER_FIND, 0);
-        if(g_list_view)density6(ui,924,16,LIST_VISIBLE_COUNT);
-        gallery_button(ui,1080,16,165,"Gallery",TCH_LAYOUT,0,false);
-    }
-
-    if (g_show_transfer_panel) {
-        /* Transfer panel: flat surface with Wi-Fi and USB tabs. */
-        const int panel_x = CONTENT_X + 8;
-        const int panel_y = CONTENT_TOP - 6;
-        const int panel_w = (UI_WIDTH - 18) - panel_x;
-        const int panel_h = CONTENT_HEIGHT + 8;
-        mtp_server_get_status(&g_mtp_status);
-        usb_meter_sample(&g_mtp_status);
-        draw_panel_surface(ui, panel_x, panel_y, panel_w, panel_h, 16,
-                           RGBA8(24, 28, 46, 255));
-
-        const int px = panel_x + 20;
-        const int py = panel_y + 14;
-        ui_text(ui, px, py, "Connection Manager", 22, COLOR_TEXT);
-        ui_text(ui, px + 230, py + 9,
-                "v" APP_VERSION "  ·  ZL/ZR switches tab  ·  B closes  ·  + exits",
-                11, COLOR_MUTED);
-
-        const int tab_y = py + 34;
-        draw_transfer_tabs(ui, px, tab_y, g_transfer_tab);
-
-        TransferServerStatus st;
-        memset(&st, 0, sizeof(st));
-        uint32_t ip = 0; char ipbuf[32] = "0.0.0.0";
-        if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip)
-            snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u", ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, (ip >> 24) & 0xFF);
-        if (g_transfer_server) transfer_server_get_status(g_transfer_server, &st);
-
-        char line[320];
-        const int urly = tab_y + 1;
-        if (g_transfer_tab == 0) {
-            /* URL + status pill, right-aligned on the tab row. */
-            snprintf(line, sizeof(line), "http://%s:%u%s%s", ipbuf,
-                     g_transfer_server ? (unsigned)st.port : 7777u,
-                     g_transfer_server ? (ds_guest?"  Open LAN / No password":"  Code: ") : "", g_transfer_server && !ds_guest ? st.pair_code : "");
-            int urlw = ui_text_width(ui, line, 13) + 24;
-            if (urlw < 220) urlw = 220;
-            const int stw = 62;
-            int urlx = panel_x + panel_w - 20 - stw - 8 - urlw;
-            ui_rect_rounded(ui, urlx, urly, urlw, 30, 9, RGBA8(36, 44, 72, 210));
-            ui_rect_rounded_outline(ui, urlx, urly, urlw, 30, 9, 1,
-                                    RGBA8(90, 110, 170, 160));
-            ui_text(ui, urlx + 12, urly + 7, line, 13,
-                    RGBA8(138, 180, 255, 255));
-            ui_rect_rounded(ui, urlx + urlw + 8, urly + 1, stw, 28, 14,
-                            RGBA8(34, 50, 44, 230));
-            ui_text(ui, urlx + urlw + 22, urly + 7,
-                    g_transfer_server ? "OPEN" : wifi_pending ? "WAIT" : "OFF", 12,
-                    g_transfer_server ? COLOR_GREEN : COLOR_RED);
-        } else {
-            /* Link badge mirrors the MTP snapshot; no invented capabilities. */
-            const bool usb_on = g_mtp_status.running;
-            const int badge_w = 210;
-            const int badge_x = panel_x + panel_w - 20 - badge_w;
-            ui_rect_rounded(ui, badge_x, urly, badge_w, 30, 9,
-                            usb_on ? RGBA8(30, 54, 48, 220)
-                                   : RGBA8(36, 44, 72, 200));
-            ui_rect_rounded_outline(ui, badge_x, urly, badge_w, 30, 9, 1,
-                                    usb_on ? RGBA8(86, 222, 168, 140)
-                                           : RGBA8(90, 110, 170, 140));
-            char badge[96];
-            snprintf(badge, sizeof(badge), "%s%s",
-                     g_mtp_status.link_mps
-                         ? mtp_server_link_label(g_mtp_status.link_mps)
-                         : (usb_on ? "Waiting" : "No link"),
-                     g_mtp_status.configured ? " · connected" : "");
-            ui_text(ui, badge_x + 14, urly + 7, badge, 12,
-                    usb_on ? COLOR_GREEN : COLOR_MUTED);
-        }
-
-        const int content_y = tab_y + 32 + 12;
-        if (g_transfer_tab == 0) {
-            /* Speed panel, same design as SW2Transfer: total speed on the left,
-             * stacked upload/download bars on the right, peak label over them. */
-            const u32 G_UP = RGBA8(0x4f, 0xa3, 0xff, 255);   /* upload: blue */
-            const u32 G_DOWN = RGBA8(0x5b, 0xd1, 0x7a, 255); /* download: green */
-            const u32 G_BG = RGBA8(0x12, 0x15, 0x1c, 255);
-            int graph_x = px;
-            int graph_y = content_y;
-            int graph_w = panel_w - 40;
-            int graph_h = 100;
-            draw_panel_surface(ui, graph_x, graph_y, graph_w, graph_h, 14,
-                               RGBA8(27, 31, 44, 255));
-
-            /* left column: total, upload, download, connection count. */
-            ui_text(ui, graph_x + 24, graph_y + 8, "Total", 10, COLOR_MUTED);
-            snprintf(line, sizeof(line), "%.1f MB/s", (double)st.speed_bps / 1048576.0);
-            ui_text(ui, graph_x + 24, graph_y + 20, line, 24, COLOR_TEXT);
-            unsigned int curd = (st.hist_count > 0) ? st.hist_down[st.hist_count < TS_HIST ? st.hist_count-1 : TS_HIST-1] : 0;
-            unsigned int curu = (st.hist_count > 0) ? st.hist_up[st.hist_count < TS_HIST ? st.hist_count-1 : TS_HIST-1] : 0;
-            /* hist_* is stored in KB/s by the server. */
-            snprintf(line, sizeof(line), "Upload  %.1f MB/s", (double)curu / 1024.0);
-            ui_text(ui, graph_x + 24, graph_y + 52, line, 12, G_UP);
-            snprintf(line, sizeof(line), "Download  %.1f MB/s", (double)curd / 1024.0);
-            ui_text(ui, graph_x + 24, graph_y + 68, line, 12, G_DOWN);
-            snprintf(line, sizeof(line), "%d connection%s", st.active_transfers, st.active_transfers == 1 ? "" : "s");
-            ui_text(ui, graph_x + 24, graph_y + 84, line, 10, COLOR_MUTED);
-
-        /* bars: download at the bottom, upload stacked on top (1 sample/s) */
-        int bars_x = graph_x + 300, bars_y = graph_y + 10;
-        int bars_w = graph_w - 300 - 24, bars_h = graph_h - 22;
-        ui_rect_rounded(ui, bars_x, bars_y, bars_w, bars_h, 8, G_BG);
-        unsigned int peak = 5u * 1024u; /* KB/s: at least 5 MB/s so flat bars stay small */
-        for (int i = 0; i < st.hist_count && i < TS_HIST; i++) {
-            unsigned int v = st.hist_down[i] + st.hist_up[i];
-            if (v > peak) peak = v;
-        }
-        int slot_w = bars_w / TS_HIST;
-        if (slot_w < 3) slot_w = 3;
-        int first_slot = TS_HIST - (st.hist_count < TS_HIST ? st.hist_count : TS_HIST);
-        bool anybars = false;
-        for (int i = 0; i < st.hist_count && i < TS_HIST; i++) {
-            int sx = bars_x + (first_slot + i) * slot_w + 1;
-            int hd = (int)((unsigned long long)st.hist_down[i] * (unsigned)(bars_h - 8) / peak);
-            int hu = (int)((unsigned long long)st.hist_up[i] * (unsigned)(bars_h - 8) / peak);
-            if (hd > 1) ui_rect(ui, sx, bars_y + bars_h - 4 - hd, slot_w - 1, hd, G_DOWN);
-            if (hu > 1) ui_rect(ui, sx, bars_y + bars_h - 4 - hd - hu, slot_w - 1, hu, G_UP);
-            if (hd > 1 || hu > 1) anybars = true;
-        }
-        /* peak label over the bars, on a dark backing so it stays readable */
-        char plabel[96];
-        if (anybars)
-            snprintf(plabel, sizeof(plabel), "peak %.1f MB/s  (%d s)",
-                     (double)peak / 1024.0, TS_HIST);
-        else
-            snprintf(plabel, sizeof(plabel), "The graph moves while files are transferring");
-        int pw = ui_text_width(ui, plabel, 10) + 14;
-        ui_rect_rounded(ui, bars_x + 8, bars_y + 6, pw, 20, 5, RGBA8(17, 19, 23, 220));
-        ui_text(ui, bars_x + 15, bars_y + 9, plabel, 10, COLOR_MUTED);
-
-        /* Transfers section (acts as live list + history/log) */
-        int ly = graph_y + graph_h + 10;
-        int title_y = ly;
-        ui_text(ui, px, ly, "Transfers / Log", 16, COLOR_TEXT);
-        ui_text(ui, px + 150, ly + 3, "(uploads + downloads)", 10, COLOR_MUTED);
-        ly += 24;
-        ui_rect_rounded(ui, px - 4, ly, panel_w - 28, 24, 6, RGBA8(40,46,70,255));
-        ui_text(ui, px + 6, ly + 6, "File", 10, COLOR_MUTED);
-        int col_prog = px + (panel_w * 46 / 100);
-        int col_speed = px + (panel_w * 72 / 100);
-        ui_text(ui, col_prog, ly + 6, "Progress", 10, COLOR_MUTED);
-        ui_text(ui, col_speed + 10, ly + 6, "Speed / Time left", 10, COLOR_MUTED);
-        ly += 30;
-
-        int row_h = 40;
-        int max_rows = (panel_y + panel_h - ly - 10) / row_h;
-        if (max_rows < 1) max_rows = 1;
-        int tstart = g_transfer_scroll;
-        if (tstart > st.job_count - max_rows) tstart = st.job_count - max_rows;
-        if (tstart < 0) tstart = 0;
-        g_transfer_scroll = tstart; /* keep the view inside the list */
-
-        /* Scroll hint (only when there is something to scroll). */
-        if (st.job_count > max_rows) {
-            int shown_end = tstart + max_rows;
-            if (shown_end > st.job_count) shown_end = st.job_count;
-            snprintf(line, sizeof(line), "UP/DOWN or left stick: scroll   %d-%d of %d",
-                     tstart + 1, shown_end, st.job_count);
-            ui_text(ui, px + panel_w - 420, title_y + 3, line, 10, COLOR_MUTED);
-            /* Scrollbar */
-            int track_x = px + panel_w - 30;
-            int track_y = ly + 2;
-            int track_h = max_rows * row_h - 10;
-            ui_rect_rounded(ui, track_x, track_y, 6, track_h, 3, RGBA8(40, 46, 70, 255));
-            int thumb_h = track_h * max_rows / st.job_count;
-            if (thumb_h < 24) thumb_h = 24;
-            if (thumb_h > track_h) thumb_h = track_h;
-            int thumb_y = track_y;
-            if (st.job_count > max_rows)
-                thumb_y = track_y + (track_h - thumb_h) * tstart / (st.job_count - max_rows);
-            ui_rect_rounded(ui, track_x, thumb_y, 6, thumb_h, 3, RGBA8(120, 160, 255, 230));
-        }
-
-        if (st.job_count == 0) {
-            ui_rect_rounded(ui, px - 4, ly, panel_w - 28, 80, 10, RGBA8(34, 40, 62, 255));
-            ui_rect_rounded_outline(ui, px - 4, ly, panel_w - 28, 80, 10, 1, RGBA8(62, 72, 100, 160));
-            ui_text(ui, px + 14, ly + 12, "No transfers yet", 16, COLOR_TEXT);
-            if (g_mtp_status.running) {
-                snprintf(line, sizeof(line), "USB %s: %s",
-                         mtp_server_link_label(g_mtp_status.link_mps),
-                         g_mtp_status.configured
-                             ? "connected - browse the SD card on your PC"
-                             : "plug the bottom USB-C cable into your PC");
-                ui_text_truncated(ui, px + 14, ly + 36, line, 11, COLOR_GREEN, panel_w - 60);
-            } else {
-                ui_text(ui, px + 14, ly + 36, "Open the web page from your computer on the same network.", 11, COLOR_MUTED);
-            }
-            snprintf(line, sizeof(line), "Files: http://%s:%u/    Remote: http://%s:%u/remote", ipbuf, g_transfer_server ? (unsigned)st.port : 7777u, ipbuf, g_transfer_server ? (unsigned)st.port : 7777u);
-            ui_text_truncated(ui, px + 14, ly + 56, line, 11, RGBA8(138, 180, 255, 255), panel_w - 60);
-        }
-
-        for (int i = 0; i < max_rows; i++) {
-            int idx = tstart + i;
-            if (idx >= st.job_count) break;
-            TransferJobInfo* j = &st.jobs[idx];
-            int ry = ly + i * row_h;
-            ui_rect_rounded(ui, px - 4, ry, panel_w - 28, row_h - 4, 8, RGBA8(34, 40, 62, 255));
-            ui_rect_rounded_outline(ui, px - 4, ry, panel_w - 28, row_h - 4, 8, 1, RGBA8(58, 68, 96, 150));
-
-            const char* dir = j->direction == 1 ? "UP" : "DN";
-            u32 dc = j->direction == 1 ? RGBA8(255, 190, 110, 255) : RGBA8(120, 200, 255, 255);
-            ui_rect_rounded(ui, px + 4, ry + 8, 34, 18, 5, RGBA8(48, 56, 84, 255));
-            ui_text(ui, px + 8, ry + 11, dir, 9, dc);
-
-            char namebuf[320];
-            const char* showp = j->path[0] ? j->path : (j->name[0] ? j->name : "(file)");
-            char shortp[240];
-            size_t sl = strlen(showp);
-            if (sl > 72) {
-                /* keep start of path, but always keep file extension/end */
-                const char* ext = strrchr(showp, '.');
-                size_t tail = 28;
-                if (ext && (size_t)(showp + sl - ext) < 24) tail = (size_t)(showp + sl - ext) + 18;
-                if (tail > sl - 20) tail = sl - 20;
-                snprintf(shortp, sizeof(shortp), "%.30s...%s", showp, showp + sl - tail);
-            } else {
-                snprintf(shortp, sizeof(shortp), "%s", showp);
-            }
-            if (j->bytes_total > 0)
-                snprintf(namebuf, sizeof(namebuf), "%s  (%.1f/%.1f MB)", shortp, (double)j->bytes_done/1048576.0, (double)j->bytes_total/1048576.0);
-            else
-                snprintf(namebuf, sizeof(namebuf), "%s  (%.1f MB)", shortp, (double)j->bytes_done/1048576.0);
-            ui_text_truncated(ui, px + 46, ry + 10, namebuf, 11, COLOR_TEXT, col_prog - (px + 54));
-
-            float frac = (j->bytes_total > 0) ? (float)j->bytes_done / (float)j->bytes_total : (j->done ? 1.0f : 0.0f);
-            if (frac < 0) frac = 0; if (frac > 1) frac = 1;
-            int barw = (panel_w * 18 / 100); if (barw < 90) barw = 90;
-            int barx = col_prog;
-            int bary = ry + 12;
-            ui_rect_rounded(ui, barx, bary, barw, 10, 5, RGBA8(50,56,80,255));
-            if ((int)(barw * frac) >= 2)
-                ui_fill_gradient(ui, barx, bary, (int)(barw * frac), 10, 5,
-                                 j->failed ? COLOR_RED : (j->done ? COLOR_GREEN : COLOR_ACCENT),
-                                 j->failed ? COLOR_RED : (j->done ? RGBA8(120, 220, 160, 255) : COLOR_ACCENT_ALT));
-            char pct[16]; snprintf(pct, sizeof(pct), "%.0f%%", frac*100.0f);
-            ui_text(ui, barx + barw + 8, ry + 10, pct, 10, COLOR_TEXT);
-
-            char sp[96];
-            double mbpsj = (double)j->bps / (1024.0*1024.0);
-            if (j->active && j->bps > 0 && j->bytes_total > j->bytes_done) {
-                unsigned long long rem = (j->bytes_total - j->bytes_done);
-                unsigned long long eta = rem / (unsigned long long)j->bps;
-                snprintf(sp, sizeof(sp), "%.2f MB/s | %llum %02llus", mbpsj, eta/60, eta%60);
-            } else if (j->active) {
-                snprintf(sp, sizeof(sp), "%.2f MB/s", mbpsj);
-            } else if (j->done) snprintf(sp, sizeof(sp), "Completed");
-            else if (j->failed) snprintf(sp, sizeof(sp), "Failed");
-            else snprintf(sp, sizeof(sp), "Waiting");
-            ui_text_truncated(ui, col_speed + 10, ry + 10, sp, 10, j->failed ? COLOR_RED : (j->done ? COLOR_GREEN : COLOR_MUTED), panel_x + panel_w - (col_speed + 26));
-        }
-        } else {
-            draw_usb_tab(ui, px, content_y, panel_w - 40);
-        }
-
-        draw_transfer_footer(ui);
-        return;
-    }
-
-    if (!g_manifest.count) {
-        if (catalog_sync_active()) {
-            static int spin = 0;
-            spin = (spin + 1) % 60;
-            const int cx = CONTENT_X + CONTENT_VIEW_WIDTH / 2;
-            const int cy = 320;
-            for (int i = 0; i < 12; i++) {
-                const float a = (float)(i * 30 + spin * 6) * 0.0174533f;
-                const int px = cx + (int)(cosf(a) * 26.0f);
-                const int py = cy + (int)(sinf(a) * 26.0f);
-                const u8 alpha = (u8)(60 + (i * 16));
-                ui_rect_rounded(ui, px - 4, py - 4, 8, 8, 4, RGBA8(112, 140, 255, alpha));
-            }
-            ui_text(ui, cx - 54, cy + 44, "Loading catalog...", 16, COLOR_TEXT);
-        } else {
-            ui_text(ui, CONTENT_X + 24, 156, "Nothing here yet", 26, COLOR_TEXT);
-            ui_text(ui, CONTENT_X + 24, 198,
-                    "Press R to update all, or ZR for repo actions.", 16, COLOR_MUTED);
-            ui_text(ui, CONTENT_X + 24, 226, REPOS_PATH, 13, COLOR_ACCENT);
-            touch_add(CONTENT_X + 24, 144, 700, 110, TCH_FOOTER_SYNC, 0);
-        }
-    } else if (!selected) {
-        ui_text(ui, CONTENT_X + 24, 156, "Nothing matches this filter", 26,
-                COLOR_TEXT);
-        ui_text(ui, CONTENT_X + 24, 198,
-                "Pick another category on the left, or change the filter.", 16,
-                COLOR_MUTED);
-        touch_add(CONTENT_X + 24, 144, 700, 90, TCH_FOOTER_STATUS, 0);
-    } else {
-        const int shift = (int)lroundf(g_scroll_pixels);
-        int slot_start = 0;
-        int slot_end = 0;
-        scroll_visible_slots(shift, &slot_start, &slot_end);
-        /* Small top/bottom breathing room so selection halo is not clipped. */
-        ui_clip_set(ui, CONTENT_X, CONTENT_TOP - 6, CONTENT_VIEW_WIDTH, CONTENT_HEIGHT + 8);
-        if (g_list_view) {
-            for (int slot = slot_start; slot <= slot_end; slot++) {
-                const int index = first + slot;
-                if (index < 0)
-                    continue;
-                if (index >= visible)
-                    break;
-                HbPackage* package = visible_package(index);
-                if (!package)
-                    break;
-                draw_list_row(ui, package, CONTENT_X + 14,
-                              CONTENT_TOP + slot * LIST_ROW_HEIGHT + shift,
-                              CONTENT_VIEW_WIDTH - 20, index == g_selected,
-                              is_marked(package), index);
-            }
-        } else {
-            for (int slot = slot_start; slot <= slot_end; slot++) {
-                const int index = first + slot;
-                if (index < 0)
-                    continue;
-                if (index >= visible)
-                    break;
-                HbPackage* package = visible_package(index);
-                if (!package)
-                    break;
-                const int row = (int)floorf((float)slot / (float)VISIBLE_COLUMNS);
-                const int column = ((slot % VISIBLE_COLUMNS) + VISIBLE_COLUMNS) %
-                                   VISIBLE_COLUMNS;
-                draw_card(ui, package, GRID_X + column * GRID_PITCH,
-                          CONTENT_TOP + row * CARD_ROW_HEIGHT + shift,
-                          index == g_selected, is_marked(package), index);
-            }
-        }
-        ui_clip_clear(ui);
-        draw_scrollbar(ui, first, page_size, visible);
-
-        ui_fill_gradient(ui, DETAIL_X, 76, DETAIL_WIDTH, 568, 22,
-                         COLOR_CARD_HOVER, COLOR_PANEL);
-        ui_rect_rounded_outline(ui, DETAIL_X, 76, DETAIL_WIDTH, 568, 22, 1,
-                                COLOR_OUTLINE);
-        ui_fill_gradient(ui, DETAIL_X + 22, 86, 42, 3, 1, COLOR_ACCENT,
-                         COLOR_ACCENT_ALT);
-        touch_add(DETAIL_X, 76, DETAIL_WIDTH, 470, TCH_DETAIL_INFO, g_selected);
-
-        ui_text_truncated(ui, 958, 96, selected->title, 24, COLOR_TEXT, 268);
-        {
-            char byline[240];
-            snprintf(byline, sizeof(byline), "%s · %s",
-                     package_category_name(selected),
-                     selected->author[0] ? selected->author : "Unknown");
-            ui_text_truncated(ui, 958, 126, byline, 13, COLOR_ACCENT, 268);
-        }
-        {
-            const InstalledState* selected_state = package_state(selected);
-            if (selected_state && selected_state->installed) {
-                ui_text(ui, 958, 150, selected_state->update ? "Update available" : "Installed",
-                        14, selected_state->update ? COLOR_UPDATE : COLOR_GREEN);
-            }
-        }
-        {
-            char trust[192];
-            snprintf(trust, sizeof(trust), "%s · SHA-256 verified",
-                     selected->source[0] ? selected->source : "Curated");
-            ui_text_truncated(ui, 958, 172, trust, 12, COLOR_GREEN, 268);
-
-            char line[192];
-            snprintf(line, sizeof(line), "Available  %s", display_version(selected));
-            ui_text_truncated(ui, 958, 194, line, 14, COLOR_MUTED, 268);
-
-            if (selected->stars_known || selected->downloads_known) {
-                snprintf(line, sizeof(line), "Stars  %llu   Downloads  %llu",
-                         selected->stars_known ? selected->stars : 0ULL,
-                         selected->downloads_known ? selected->downloads : 0ULL);
-                ui_text_truncated(ui, 958, 216, line, 12, COLOR_TEXT, 268);
-            } else {
-                ui_text(ui, 958, 216, "Stars  --   Downloads  --", 12, COLOR_MUTED);
-            }
-
-            if (selected->activity_known) {
-                snprintf(line, sizeof(line), "Activity  %u/100 · verified signals",
-                         selected->activity_score);
-                ui_text_truncated(ui, 958, 236, line, 12, COLOR_ACCENT, 268);
-            } else {
-                ui_text(ui, 958, 236, "Activity  -- · no metrics yet", 12, COLOR_MUTED);
-            }
-        }
-        {
-            const InstalledState* selected_state = package_state(selected);
-            const bool installed = selected_state && selected_state->installed;
-            char version[64] = "";
-            char hash[65];
-            char file[512];
-            unsigned long long installed_at = 0;
-            unsigned long long updated_at = 0;
-            const bool have_state = installed &&
-                read_state(selected, version, sizeof(version), hash, sizeof(hash),
-                           file, sizeof(file), &installed_at, &updated_at);
-
-            char line[192];
-            int description_y = 260;
-            if (installed) {
-                snprintf(line, sizeof(line), "Installed  %s",
-                         have_state && version[0] ? version : "(external)");
-                ui_text_truncated(ui, 958, 260, line, 14, COLOR_MUTED, 268);
-
-                const unsigned long long when = updated_at ? updated_at : installed_at;
-                if (when) {
-                    char date[64];
-                    format_installed_time(when, date, sizeof(date));
-                    snprintf(line, sizeof(line), "Updated    %s", date);
-                    ui_text_truncated(ui, 958, 282, line, 12, COLOR_MUTED, 268);
-                }
-                description_y = 310;
-            }
-
-            ui_markdown_wrap(ui, 958, description_y, selected->description, 15, COLOR_TEXT,
-                             268, 7, 21);
-        }
-
-        ui_text_truncated(ui, 958, 522, selected->target, 12, COLOR_MUTED, 268);
-        const int button_y = 556;
-        const InstalledState* selected_state = package_state(selected);
-        const bool selected_installed = selected_state && selected_state->installed;
-        const bool selected_update = selected_state && selected_state->update;
-        char primary_label[64];
-        if (package_touch_installable(selected)) {
-            snprintf(primary_label, sizeof(primary_label), "A  %s",
-                     selected_installed ? (selected_update ? "Update" : "Reinstall")
-                                        : "Install");
-        } else {
-            snprintf(primary_label, sizeof(primary_label), "%s", "Local / protected");
-        }
-        const bool selected_reinstall = package_touch_installable(selected) &&
-                                        selected_installed && !selected_update;
-        if (selected_update)
-            draw_update_button(ui, 958, button_y, 268, 42, primary_label);
-        else if (selected_reinstall)
-            draw_reinstall_button(ui, 958, button_y, 268, 42, primary_label);
-        else
-            draw_primary_button(ui, 958, button_y, 268, 42, primary_label);
-        if (selected_installed)
-            draw_danger_button(ui, 958, button_y + 48, 268, 38, "ZR  Delete");
-        if (package_touch_installable(selected))
-            touch_add(958, button_y, 268, 42, TCH_DETAIL_INSTALL, g_selected);
-        if (selected_installed)
-            touch_add(958, button_y + 48, 268, 38, TCH_DETAIL_DELETE, g_selected);
-    }
-
-    draw_footer_chips(ui);
+    const int page_size=view_page_size(),first=g_scroll_page*page_size;
+    icon_publish_targets(first,page_size,visible);
+    gallery(ui,visible,first);
+    if(g_sidebar_focus)nav_draw601(ui);
     save_nav_state_throttled();
 }
 
@@ -6817,7 +5922,7 @@ static void draw_context(Ui* ui) {
         const int panel_x = (UI_WIDTH - panel_w) / 2;
         const int panel_y = (UI_HEIGHT - panel_h) / 2;
         glass6(ui,panel_x,panel_y,panel_w,panel_h,22,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_rect(ui, panel_x, panel_y, panel_w, 3, COLOR_ACCENT);
+        ui_rect_rounded(ui,panel_x+32,panel_y+9,panel_w-64,3,1,COLOR_ACCENT);
         const int title_width = ui_text_width(ui, "Sort order", 22);
         ui_text(ui, panel_x + (panel_w - title_width) / 2, panel_y + 22,
                 "Sort order", 22, COLOR_TEXT);
@@ -6825,7 +5930,7 @@ static void draw_context(Ui* ui) {
         for (int i = 0; i < 10; i++) {
             const int y = panel_y + 72 + i * 40;
             if (i == g_sort_picker_selected)
-                ui_rect(ui, panel_x + 12, y - 6, panel_w - 24, 34, COLOR_CARD_HOVER);
+                glass6(ui,panel_x+12,y-6,panel_w-24,34,10,COLOR_ACCENT_DIM,COLOR_CARD_HOVER);
             const char* label = sort_option_label(i);
             const int option_width = ui_text_width(ui, label, 17);
             const int color = i == g_sort_picker_selected ? COLOR_TEXT
@@ -6864,7 +5969,7 @@ static void draw_context(Ui* ui) {
     const int panel_x = (UI_WIDTH - panel_w) / 2;
     const int panel_y = (UI_HEIGHT - panel_h) / 2;
     glass6(ui,panel_x,panel_y,panel_w,panel_h,22,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_rect(ui, panel_x, panel_y, panel_w, 3, COLOR_ACCENT);
+    ui_rect_rounded(ui,panel_x+32,panel_y+9,panel_w-64,3,1,COLOR_ACCENT);
     const int title_width = ui_text_width(ui, "Actions", 22);
     ui_text(ui, panel_x + (panel_w - title_width) / 2, panel_y + 22,
             "Actions", 22, COLOR_TEXT);
@@ -6906,14 +6011,13 @@ static void context_action(void) {
             draw_shop(g_ui);
             return;
         case 3:
-            g_sort_picker = true;
+            g_sort_picker = true;g_sort_direct=false;
             g_sort_picker_selected = sort_option_index();
             draw_context(g_ui);
             return;
         case 4:
             g_context_menu = false;
-            cycle_category(1);
-            set_status("Category: %s", kCategoryNames[g_category]);
+            g_sidebar_focus=true;g_sidebar_selected=SIDEBAR_NAV_CATEGORY_FIRST;
             draw_shop(g_ui);
             return;
         case 5:
@@ -6940,7 +6044,7 @@ static void sort_picker_apply(void) {
         index = 9;
     g_sort = index / 2;
     g_sort_reverse = (index % 2) != 0;
-    g_sort_picker = false;
+    g_sort_picker = false;g_sort_direct=false;
     g_context_menu = false;
     invalidate_visible();
     g_selected = 0;
@@ -8025,7 +7129,7 @@ static void sidebar_set_focus(int index) {
         index = 0;
     if (index >= SIDEBAR_NAV_COUNT)
         index = SIDEBAR_NAV_COUNT - 1;
-    g_sidebar_focus = true;
+    g_sidebar_focus = false;
     g_sidebar_selected = index;
 }
 
@@ -8255,7 +7359,7 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
 static void activate_sidebar_index(int index) {
     if (index < 0 || index >= SIDEBAR_NAV_COUNT)
         return;
-    g_sidebar_focus = true;
+    g_sidebar_focus = false;
     g_sidebar_selected = index;
     if (index == SIDEBAR_NAV_ALL) {
         g_filter = FILTER_ALL;
@@ -8297,7 +7401,7 @@ static void activate_sidebar_index(int index) {
         return;
     }
     if (index == SIDEBAR_NAV_VIEW) {
-        g_list_view = !g_list_view;
+        g_list_view = library_list6()?false:true;gallery_details=false;
         g_settings.list_view = g_list_view ? 1 : 0;
         g_scroll_page = visible_count() ? g_selected / view_page_size() : 0;
         char view_error[128] = {0};
@@ -8324,15 +7428,20 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         case TCH_LAYOUT:
             if(region->index==4||region->index==5){
                 int delta=region->index==4?1:-1;
-                if(g_list_view){int n=LIST_VISIBLE_COUNT+delta*2;g_settings.list_rows=n<6?6:n>10?10:n;}
+                if(library_list6()){int n=LIST_VISIBLE_COUNT+delta*2;g_settings.list_rows=n<6?6:n>10?10:n;}
                 else{int n=rows6()+delta;g_settings.gallery_rows=n<2?2:n>4?4:n;}
                 clamp_selection();g_scroll_settling=false;g_scroll_velocity=0;save_nav_state_now();draw_shop(g_ui);return true;
             }
             if(region->index==3){catalog_sync_request();draw_shop(g_ui);return true;}
-            if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
-            gallery_details=gallery_live;g_sidebar_focus=false;g_list_view=false;
+            if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_direct=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
+            if(region->index==1){g_sidebar_focus=true;g_sidebar_selected=g_category==CAT_ALL?SIDEBAR_NAV_ALL:SIDEBAR_NAV_CATEGORY_FIRST+(g_category-CAT_SYSTEM);draw_shop(g_ui);return true;}
+            gallery_details=!gallery_details;g_sidebar_focus=false;
             g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;draw_shop(g_ui);return true;
-        case TCH_WORKSPACE: workspace_open(4);return true;
+        case TCH_NAV_PICK:
+            if(region->index<0){g_sidebar_focus=false;draw_shop(g_ui);}
+            else activate_sidebar_index(region->index);
+            return true;
+        case TCH_WORKSPACE: g_sidebar_focus=false;workspace_open(4);return true;
         case TCH_CATEGORY:
             g_show_transfer_panel = false;
             sidebar_set_focus(SIDEBAR_NAV_CATEGORY_FIRST + (region->index - CAT_SYSTEM));
@@ -8349,7 +7458,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             if (region->index < FILTER_ALL || region->index >= FILTER_COUNT)
                 return true;
             g_show_transfer_panel = false;
-            if(!gallery_live)sidebar_set_focus(region->index);
+            g_sidebar_focus=false;
             g_filter = region->index;
             g_category = CAT_ALL;
             invalidate_visible();
@@ -8391,7 +7500,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         case TCH_SCROLLBAR: {
             int pages = visible > 0 ? (visible - 1) / page_size : 0;
             if (pages > 0) {
-                int page = (y - 112) * (pages + 1) / 512;
+                int page = (y - 128) * (pages + 1) / 512;
                 if (page < 0)
                     page = 0;
                 if (page > pages)
@@ -8435,38 +7544,32 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             return true;
         }
         case TCH_TRANSFER_TOGGLE:
-            open_transfer_panel(0);
-            draw_shop(g_ui);
-            return true;
+            open_transfer_panel(g_transfer_tab);draw_shop(g_ui);return true;
         case TCH_TRANSFER_TAB_NET:
-            if (!g_show_transfer_panel)
-                open_transfer_panel(0);
-            g_transfer_tab = 0;
-            ensure_transfer_server();
-            draw_shop(g_ui);
-            return true;
         case TCH_TRANSFER_TAB_USB:
-            if (!g_show_transfer_panel)
-                open_transfer_panel(1);
-            g_transfer_tab = 1;
-            draw_shop(g_ui);
-            return true;
+            cm_open(region->kind==TCH_TRANSFER_TAB_USB,true);draw_shop(g_ui);return true;
         case TCH_TRANSFER_CLOSE:
-            g_show_transfer_panel = false;
-            g_filter = FILTER_ALL;
-            g_category = CAT_ALL;
-            invalidate_visible();
-            clamp_selection();
-            draw_shop(g_ui);
-            return true;
+            g_show_transfer_panel=false;cm_confirm=false;cm_wait=-1;draw_shop(g_ui);return true;
         case TCH_USB_TOGGLE:
-            toggle_usb_mode();
-            draw_shop(g_ui);
-            return true;
+            cm_request(mtp_server_running()?-2:1);draw_shop(g_ui);return true;
         case TCH_WIFI_TOGGLE:
-            toggle_transfer_server();
-            draw_shop(g_ui);
-            return true;
+            cm_request(g_transfer_server?-2:0);draw_shop(g_ui);return true;
+        case TCH_CONNECTION:{
+            int action=region->index,*pos=&cm_scroll[g_transfer_tab][cm_section];
+            if(cm_confirm&&action!=30&&action!=31)return true;
+            if(action==30||action==31){cm_confirm=false;if(action==31){cm_wait=cm_pending;cm_tick();}}
+            else if(action==0){g_show_transfer_panel=false;cm_confirm=false;cm_wait=-1;}
+            else if(action==1||action==2)cm_request(action-1);
+            else if(action==3){if(cm_wait!=-1){cm_wait=-1;set_status("Connection change cancelled.");}else cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);}
+            else if(action==4){g_settings_screen=true;ds_advanced=false;g_setting_row=0;draw_settings(g_ui);return true;}
+            else if(action>=10&&action<=12)cm_section=action-10;
+            else if(action==13)cm_expanded=!cm_expanded;
+            else if(action==15){workspace_open(3);return true;}
+            else if(action==20)(*pos)--;
+            else if(action==21)(*pos)++;
+            else if(action==22){int h=654-cm_list_y-72;if(h<10)h=10;*pos=(y-cm_list_y-36)*cm_max_scroll/h;}
+            draw_shop(g_ui);return true;
+        }
         case TCH_SCREEN_OFF:
             /* Handled on the next UI frame so the tap itself does not wake
              * the panel again. Transfers keep running with the LCD dark. */
@@ -8474,7 +7577,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             return true;
         case TCH_FOOTER_SYNC:
             /* Repurposed: Transfer port (keeps same button place). */
-            open_transfer_panel(0);
+            open_transfer_panel(g_transfer_tab);
             draw_shop(g_ui);
             return true;
         case TCH_FOOTER_MENU:
@@ -8502,7 +7605,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         }
         case TCH_FOOTER_VIEW:
             sidebar_set_focus(SIDEBAR_NAV_VIEW);
-            g_list_view = !g_list_view;
+            g_list_view = library_list6()?false:true;gallery_details=false;
             g_settings.list_view = g_list_view ? 1 : 0;
             g_scroll_page = visible ? g_selected / view_page_size() : 0;
             {
@@ -8578,7 +7681,7 @@ static bool handle_context_touch(const TouchRegion* region) {
         } else {
             g_ignore_b = true;
             g_sort_picker = false;
-            draw_context(g_ui);
+            if(g_sort_direct){g_sort_direct=false;g_context_menu=false;draw_shop(g_ui);}else draw_context(g_ui);
         }
         return true;
     }
@@ -8628,7 +7731,7 @@ static void ds_setting(int i){
         g_sidebar_focus=false;invalidate_visible();clamp_selection();draw_shop(g_ui);return;}
     if(i==8){ds_advanced=!ds_advanced;g_setting_row=0;draw_settings(g_ui);return;}
     if(i==9 || (!ds_advanced&&i==3)){
-        g_settings_screen=false;open_transfer_panel(i==3);draw_shop(g_ui);return;
+        g_settings_screen=false;cm_open(i==3,true);draw_shop(g_ui);return;
     }
     if(i<0||i>7)return;
     g_setting_row=i;
@@ -8651,7 +7754,7 @@ static void ds_setting(int i){
                     set_status("Protection setting not saved: %s",err);
                 }else{
                     bool restart=g_transfer_server!=NULL;
-                    if(restart){transfer_server_stop(g_transfer_server);g_transfer_server=NULL;}
+                    if(restart){cm_save_wifi();transfer_server_stop(g_transfer_server);g_transfer_server=NULL;}
                     ds_guest=!g_settings.wifi_password;
                     set_status(ds_guest?"Open LAN: local devices can read, modify and control.":"Pairing required for LAN access.");
                     if(restart)ensure_transfer_server();
@@ -9031,7 +8134,7 @@ int main(int argc, char** argv) {
         const bool touch_tap = touch_poll(&touch_x, &touch_y);
         if(g_settings.animations&&was_pressed6!=(g_touch_down&&!g_touch_moved)&&!g_screen_off&&!g_icon_load_all_screen&&!g_batch_active&&!g_confirm_action&&!g_context_menu&&!g_versions_screen&&!g_repo_manager&&!g_log_screen){
             if(g_settings_screen)draw_settings(&ui);
-            else if(!g_show_transfer_panel)draw_shop(&ui);
+            else draw_shop(&ui);
         }
         const TouchRegion* touch_region = touch_tap ? touch_hit(touch_x, touch_y) : NULL;
         if (touch_tap)
@@ -9126,6 +8229,7 @@ int main(int argc, char** argv) {
             }
         }
 
+        if(g_show_transfer_panel&&!g_settings_screen&&!cm_confirm)cm_tick();
         if (wifi_pending && !catalog_sync_active()) {
             wifi_pending = false;
             toggle_transfer_server();
@@ -9168,7 +8272,7 @@ int main(int argc, char** argv) {
 
         {
             const int swipe = touch_take_category_swipe();
-            if (swipe && !g_workspace_view && !g_confirm_action && !g_context_menu &&
+            if (swipe && !g_show_transfer_panel && !g_sidebar_focus && !g_workspace_view && !g_confirm_action && !g_context_menu &&
                 !g_versions_screen && !g_settings_screen && !g_repo_manager) {
                 cycle_category(swipe);
                 draw_shop(&ui);
@@ -9178,9 +8282,9 @@ int main(int argc, char** argv) {
         }
 
         bool frame_changed = false;
-        if (!g_settings_screen && icon_prefetch_take_redraw() && !g_touch_down)
+        if (!g_show_transfer_panel && !g_settings_screen && icon_prefetch_take_redraw() && !g_touch_down)
             draw_shop(&ui);
-        if (!g_workspace_view && !g_settings_screen && tick_scroll_inertia(frame_dt_ms, &frame_changed))
+        if (!g_show_transfer_panel && !g_sidebar_focus && !g_workspace_view && !g_settings_screen && tick_scroll_inertia(frame_dt_ms, &frame_changed))
             draw_shop(&ui);
         (void)frame_changed;
 
@@ -9256,7 +8360,7 @@ int main(int argc, char** argv) {
                 } else if ((down & HidNpadButton_B) || key_exit) {
                     g_ignore_b = true;
                     g_sort_picker = false;
-                    draw_context(&ui);
+                    if(g_sort_direct){g_sort_direct=false;g_context_menu=false;draw_shop(&ui);}else draw_context(&ui);
                 }
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
                 if (picker_changed)
@@ -9461,9 +8565,9 @@ int main(int argc, char** argv) {
             svcSleepThread(16000000ULL);continue;
         }
         {
-            const int drag_dy = touch_take_drag_dy();
+            const int drag_dy = g_show_transfer_panel?0:touch_take_drag_dy();
             const TouchKind drag_kind = touch_gesture_kind();
-            if (!g_show_transfer_panel && drag_dy && (touch_started_in_list() ||
+            if (!g_show_transfer_panel && !g_sidebar_focus && drag_dy && (touch_started_in_list() ||
                             drag_kind == TCH_ITEM || drag_kind == TCH_ITEM_ACTION ||
                             drag_kind == TCH_SCROLLBAR || drag_kind == TCH_DETAIL_INFO)) {
                 scroll_by_touch(drag_dy);
@@ -9492,53 +8596,24 @@ int main(int argc, char** argv) {
             }
         }
         if (g_show_transfer_panel) {
-            bool tchanged = false;
-            if (down & HidNpadButton_Plus) {
-                break; /* close program */
+            bool tchanged=false;
+            if(cm_confirm){
+                if((down&HidNpadButton_A)||key_accept){cm_confirm=false;cm_wait=cm_pending;cm_tick();draw_shop(&ui);}
+                else if(b_down||key_exit){cm_confirm=false;draw_shop(&ui);}
+                memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);svcSleepThread(16000000ULL);continue;
             }
-            if (down & HidNpadButton_Y) {
-                toggle_usb_mode();
-                tchanged = true;
+            if(down&HidNpadButton_Plus)break;
+            if((b_down&&!swallow_b)||key_exit||(down&HidNpadButton_L)){
+                g_show_transfer_panel=false;cm_wait=-1;g_ignore_b=b_down;draw_shop(&ui);memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
             }
-            if (down & (HidNpadButton_ZL | HidNpadButton_ZR)) {
-                g_transfer_tab = g_transfer_tab ? 0 : 1;
-                g_transfer_scroll = 0x3fffffff;
-                tchanged = true;
-            }
-            if (down & (HidNpadButton_Left | HidNpadButton_Right)) {
-                g_transfer_tab = g_transfer_tab ? 0 : 1;
-                g_transfer_scroll = 0x3fffffff;
-                tchanged = true;
-            }
-            if ((b_down && !swallow_b) || key_exit || (down & HidNpadButton_L)) {
-                g_show_transfer_panel = false;
-                g_ignore_b = (b_down && !swallow_b);
-                /* return to All */
-                g_filter = FILTER_ALL;
-                g_category = CAT_ALL;
-                invalidate_visible();
-                clamp_selection();
-                draw_shop(&ui);
-                memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
-                continue;
-            }
-            /* A starts/stops USB on the USB tab, refreshes elsewhere. X toggles Wi-Fi on both tabs. B is the only "back" key. */
-            if ((down & HidNpadButton_A) || key_accept) {
-                if (g_transfer_tab == 1)
-                    toggle_usb_mode();
-                tchanged = true;
-            }
-            if ((down & HidNpadButton_X) || key_refresh) {
-                if (down & HidNpadButton_X) toggle_transfer_server();
-                tchanged = true;
-            }
-            /* Minus turns the picture off (transfers keep running); any button
-             * or tap brings it back. */
-            if (down & HidNpadButton_Minus) {
-                g_screen_off_requested = true;
-                memset(g_previous_keys, 0, sizeof(g_previous_keys));
-                continue;
-            }
+            if(down&(HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Left|HidNpadButton_Right)){cm_request(1-g_transfer_tab);tchanged=true;}
+            if((down&HidNpadButton_A)||key_accept){cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);tchanged=true;}
+            if(down&HidNpadButton_X){cm_request(g_transfer_server?-2:0);tchanged=true;}
+            if(down&HidNpadButton_Y){cm_request(mtp_server_running()?-2:1);tchanged=true;}
+            if(down&HidNpadButton_R){cm_section=(cm_section+1)%3;tchanged=true;}
+            if(down&HidNpadButton_StickR){cm_expanded=!cm_expanded;tchanged=true;}
+            if(down&HidNpadButton_Minus){g_screen_off_requested=true;memset(g_previous_keys,0,sizeof g_previous_keys);continue;}
+            int*scroll=&cm_scroll[g_transfer_tab][cm_section];
             /* Left stick also scrolls the transfer list (edge + hold repeat). */
             static u64 tls_next_tick = 0;
             static int tls_prev_dy = 0;
@@ -9556,22 +8631,26 @@ int main(int argc, char** argv) {
                 tls_fire = true;
                 tls_next_tick = now_tick + armNsToTicks(110000000ULL);
             }
-            if ((nav & HidNpadButton_Up) || key_up || (tls_fire && tls_dy < 0)) { if (g_transfer_scroll > 0) { g_transfer_scroll--; tchanged = true; } }
-            if ((nav & HidNpadButton_Down) || key_down || (tls_fire && tls_dy > 0)) { g_transfer_scroll++; tchanged = true; }
+            if ((nav & HidNpadButton_Up) || key_up || (tls_fire && tls_dy < 0)) { if ((*scroll) > 0) { (*scroll)--; tchanged = true; } }
+            if ((nav & HidNpadButton_Down) || key_down || (tls_fire && tls_dy > 0)) { (*scroll)++; tchanged = true; }
             /* Touch drag scrolls the list as well: the list follows the finger,
              * one 40 px row at a time. */
             {
                 static int touch_accum = 0;
-                if (g_touch_down) {
-                    touch_accum += touch_take_drag_dy();
-                    while (touch_accum >= 40) {
-                        if (g_transfer_scroll > 0) g_transfer_scroll--;
-                        touch_accum -= 40;
+                if (g_touch_down && g_touch_start_y>=cm_list_y && !cm_confirm) {
+                    if(g_touch_start_x>=1185&&g_touch_start_y>=cm_list_y+36&&g_touch_start_y<612&&g_touch_moved){
+                        int track_h=654-cm_list_y-72;if(track_h<10)track_h=10;
+                        *scroll=(g_touch_last_y-cm_list_y-36)*cm_max_scroll/track_h;touch_accum=0;touch_take_drag_dy();tchanged=true;
+                    }else touch_accum += touch_take_drag_dy();
+                    if(g_touch_moved)touch_mark_handled();
+                    while (touch_accum >= 34) {
+                        if ((*scroll) > 0) (*scroll)--;
+                        touch_accum -= 34;
                         tchanged = true;
                     }
-                    while (touch_accum <= -40) {
-                        g_transfer_scroll++;
-                        touch_accum += 40;
+                    while (touch_accum <= -34) {
+                        (*scroll)++;
+                        touch_accum += 34;
                         tchanged = true;
                     }
                 } else {
@@ -9605,8 +8684,23 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if ((b_down && !swallow_b) || key_exit)
+        if(g_sidebar_focus){
+            bool changed=false;
+            if((nav&HidNpadButton_Up)||key_up){g_sidebar_selected=(g_sidebar_selected+SIDEBAR_NAV_COUNT-2)%SIDEBAR_NAV_COUNT;changed=true;}
+            if((nav&HidNpadButton_Down)||key_down){g_sidebar_selected=(g_sidebar_selected+2)%SIDEBAR_NAV_COUNT;changed=true;}
+            if((nav&HidNpadButton_Left)||key_left){g_sidebar_selected=(g_sidebar_selected+SIDEBAR_NAV_COUNT-1)%SIDEBAR_NAV_COUNT;changed=true;}
+            if((nav&HidNpadButton_Right)||key_right){g_sidebar_selected=(g_sidebar_selected+1)%SIDEBAR_NAV_COUNT;changed=true;}
+            if((down&HidNpadButton_A)||key_accept)activate_sidebar_index(g_sidebar_selected);
+            else if((b_down&&!swallow_b)||key_exit){g_sidebar_focus=false;changed=true;}
+            else if(down&HidNpadButton_L){open_transfer_panel(g_transfer_tab);changed=true;}
+            if(changed)draw_shop(&ui);
+            memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
+        }
+        if ((b_down && !swallow_b) || key_exit){
+            if(g_sidebar_focus){g_sidebar_focus=false;draw_shop(&ui);continue;}
+            if(gallery_details){gallery_details=false;clamp_selection();draw_shop(&ui);continue;}
             break;
+        }
 
         const bool category_left = key_category_prev ||
             ((nav & HidNpadButton_Left) && (held_buttons & HidNpadButton_ZL));
@@ -9637,7 +8731,7 @@ int main(int argc, char** argv) {
         }
 
         bool changed = false;
-        const int selection_step = g_list_view ? 1 : VISIBLE_COLUMNS;
+        const int selection_step = library_list6() ? 1 : VISIBLE_COLUMNS;
 
         /* Right analog navigates the left rail (library/categories/actions).
          * This keeps D-pad/left stick for the content grid while making every
@@ -9737,8 +8831,8 @@ int main(int argc, char** argv) {
                 changed = true;
             } else {
                 /* Move focus to sidebar when at left edge of grid, else move in grid. */
-                const int col = g_list_view ? 0 : (g_selected % VISIBLE_COLUMNS);
-                if (!g_list_view && col == 0) {
+                const int col = library_list6() ? 0 : (g_selected % VISIBLE_COLUMNS);
+                if (col == 0) {
                     g_sidebar_focus = true;
                     if (g_filter == FILTER_UPDATES) g_sidebar_selected = SIDEBAR_NAV_UPDATES;
                     else if (g_filter == FILTER_INSTALLED) g_sidebar_selected = SIDEBAR_NAV_INSTALLED;
@@ -9795,7 +8889,7 @@ int main(int argc, char** argv) {
                 continue;
             }
         } else if ((down & HidNpadButton_Minus) || key_view) {
-            g_list_view = !g_list_view;
+            g_list_view = library_list6()?false:true;gallery_details=false;
             g_settings.list_view = g_list_view ? 1 : 0;
             g_scroll_page = visible_count() ? g_selected / view_page_size() : 0;
             char view_error[128] = {0};
@@ -9809,16 +8903,8 @@ int main(int argc, char** argv) {
                 changed = true;
             }
         } else if ((down & HidNpadButton_L) || key_test) {
-            /* L toggles the transfer panel; press again returns to All */
-            if (g_show_transfer_panel) {
-                g_show_transfer_panel = false;
-                g_filter = FILTER_ALL;
-                g_category = CAT_ALL;
-                invalidate_visible();
-                clamp_selection();
-            } else {
-                open_transfer_panel(g_transfer_tab);
-            }
+            if(g_show_transfer_panel)g_show_transfer_panel=false;
+            else open_transfer_panel(g_transfer_tab);
             changed = true;
         } else if (down & HidNpadButton_R) {
             update_all_apps(&pad);
