@@ -267,7 +267,7 @@ static int g_batch_index;
 static int g_batch_total;
 static int g_batch_completed;
 static int g_scroll_page;
-static bool g_list_view;
+static bool g_list_view, gallery_details, gallery_live;
 static bool g_repo_manager;
 static bool g_versions_screen;
 static bool g_icon_load_all_screen;
@@ -424,7 +424,7 @@ static u64 g_touch_last_tick;
 
 #define MAX_TOUCH_REGIONS 320
 typedef enum {
-    TCH_NONE = 0,
+    TCH_NONE = 0, TCH_LAYOUT,
     TCH_CATEGORY,
     TCH_FILTER,
     TCH_NAV_SETTINGS,
@@ -509,7 +509,7 @@ static void touch_add(int x, int y, int width, int height, TouchKind kind, int i
     /* Scrolled cards/rows may be drawn partly outside the content viewport;
      * never let those offscreen parts steal taps from the header/footer. */
     if (kind == TCH_ITEM || kind == TCH_ITEM_ACTION || kind == TCH_SCROLLBAR) {
-        const int bottom = CONTENT_TOP + CONTENT_HEIGHT;
+        const int bottom = gallery_live ? 640 : CONTENT_TOP + CONTENT_HEIGHT;
         if (y < CONTENT_TOP) {
             height -= CONTENT_TOP - y;
             y = CONTENT_TOP;
@@ -545,6 +545,7 @@ static void touch_mark_handled(void) {
 /// True when the current gesture began inside the scrollable results viewport.
 /// Dragging there always scrolls the list; it can never reach a chip or button.
 static bool touch_started_in_list(void) {
+    if(gallery_live && !g_workspace_view)return g_touch_start_y>=128&&g_touch_start_y<640;
     return g_touch_start_x >= CONTENT_X && g_touch_start_x < DETAIL_X - 8 &&
            g_touch_start_y >= CONTENT_TOP &&
            g_touch_start_y < CONTENT_TOP + CONTENT_HEIGHT;
@@ -3619,6 +3620,7 @@ static void draw_usb_tab(Ui* ui, int x, int y, int width) {
             10, RGBA8(120, 134, 168, 255));
 }
 
+#include "gallery.inc"
 static void draw_shop_content(Ui* ui) {
     if (!ui)
         return;
@@ -3637,6 +3639,8 @@ static void draw_shop_content(Ui* ui) {
                 icon_for(package);
         }
     }
+    gallery_live=!g_show_transfer_panel&&!g_list_view&&!gallery_details&&!g_sidebar_focus;
+    if(gallery_live){gallery(ui,visible,first);save_nav_state_throttled();return;}
     draw_sidebar(ui);
     ui_fill_gradient(ui, SIDEBAR_WIDTH, 0, UI_WIDTH - SIDEBAR_WIDTH, CONTENT_TOP, 0,
                      COLOR_PANEL, COLOR_BACKGROUND);
@@ -3691,6 +3695,7 @@ static void draw_shop_content(Ui* ui) {
         if (search_focused)
             ui_rect_rounded_outline(ui, search_x - 2, 36, search_width + 4, 44, 22, 2, COLOR_ACCENT);
         touch_add(search_x, 38, search_width, 40, TCH_FOOTER_FIND, 0);
+        gallery_button(ui,1080,16,165,"Gallery",TCH_LAYOUT,0,false);
     }
 
     if (g_show_transfer_panel) {
@@ -8228,6 +8233,10 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
     const int page_size = view_page_size();
     const int visible = visible_count();
     switch (region->kind) {
+        case TCH_LAYOUT:
+            if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
+            gallery_details=gallery_live;g_sidebar_focus=false;g_list_view=false;
+            g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;draw_shop(g_ui);return true;
         case TCH_WORKSPACE: workspace_open(4);return true;
         case TCH_CATEGORY:
             g_show_transfer_panel = false;
@@ -8245,7 +8254,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             if (region->index < FILTER_ALL || region->index >= FILTER_COUNT)
                 return true;
             g_show_transfer_panel = false;
-            sidebar_set_focus(region->index); /* FILTER_* aligns with SIDEBAR_NAV_* */
+            if(!gallery_live)sidebar_set_focus(region->index);
             g_filter = region->index;
             g_category = CAT_ALL;
             invalidate_visible();
