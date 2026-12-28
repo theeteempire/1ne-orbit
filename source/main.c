@@ -2486,7 +2486,7 @@ static void draw_pill_outline(Ui* ui, int x, int y, int width, int height,
                               const char* label, int font, u32 outline,
                               u32 text_color) {
     button6(ui,x,y,width,height,COLOR_CARD,COLOR_PANEL);
-    ui_rect_rounded_outline(ui, x, y, width, height, radius, 1, outline);
+    ui_rect_rounded_outline(ui, x, y, width, height, height<32?height/3:14, 1, outline);
     if (!label || !label[0])
         return;
     const int text_width = ui_text_width(ui, label, font);
