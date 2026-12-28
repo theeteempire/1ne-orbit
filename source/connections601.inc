@@ -3,7 +3,7 @@
 static TransferServerStatus cm_wifi;
 static TransferJobInfo cm_archive[TS_MAX_JOBS];
 static int cm_archive_count;
-static int cm_scroll[2][3],cm_section,cm_pending=-1,cm_wait=-1;
+static int cm_scroll[2][4],cm_section,cm_pending=-1,cm_wait=-1;
 static bool cm_expanded,cm_confirm;
 static int cm_max_scroll,cm_list_y;
 static char cm_logs[96][256];
@@ -30,7 +30,7 @@ static void cm_switch(int target){
         cm_wait=target;return;
     }
     if(cm_busy()){cm_wait=target;transfer_server_resume(g_transfer_server);return;}
-    cm_wait=-1;wifi_pending=false;startup_handled=true;
+    cm_wait=-1;wifi_pending=false;wifi_boot_retry=false;startup_handled=true;
     if(target==1){
         if(!mtp_server_running())toggle_usb_mode();
         if(mtp_server_running())g_transfer_tab=1;
@@ -118,8 +118,7 @@ static void cm_draw(Ui*u){
     memset(&cm_wifi,0,sizeof cm_wifi);if(g_transfer_server)transfer_server_get_status(g_transfer_server,&cm_wifi);
 
     char line[320];
-    ui_text(u,32,17,"Connection Manager",31,COLOR_TEXT);
-    cm_button(u,1080,12,168,"Back  B",23,0,false);
+    primary_header(u,1);
     cm_button(u,32,65,194,"Wi-Fi  7777",2,1,!usb);
     cm_button(u,238,65,194,"USB / MTP",7,2,usb);
     ui_circle(u,454,87,5,online?COLOR_GREEN:COLOR_MUTED);
@@ -133,23 +132,20 @@ static void cm_draw(Ui*u){
     cm_button(u,908,65,164,"Settings",6,4,false);
     cm_button(u,1084,65,164,cm_wait!=-1?"Cancel wait":online?"Stop":"Start",online?21:3,3,false);
     double rate=usb?(online?g_usb_meter.bps:0):(online?cm_wifi.speed_bps:0);
-    int top=124;
+    int top=117;
     if(!cm_expanded){
-        glass6(u,32,top,334,160,20,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,52,top+14,"LIVE TRANSFER SPEED",15,COLOR_MUTED);
+        glass6(u,32,top,1216,112,18,COLOR_CARD_HOVER,COLOR_PANEL);
+        ui_text(u,52,top+9,"LIVE TRANSFER SPEED",15,COLOR_MUTED);
         snprintf(line,sizeof line,"%.1f",rate/1048576.0);
-        ui_text(u,52,top+38,line,48,COLOR_TEXT);
-        ui_text(u,52+ui_text_width(u,line,48)+16,top+65,"MiB/s",16,COLOR_ACCENT);
+        ui_text(u,52,top+32,line,44,COLOR_TEXT);
+        ui_text(u,52+ui_text_width(u,line,44)+12,top+53,"MiB/s",16,COLOR_ACCENT);
         double avg=0,peak=0;int samples=usb?g_usb_meter.count:cm_wifi.hist_count;
         for(int i=0;i<samples;i++){double v=usb?g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-samples+i)%USB_HISTORY_SAMPLES]:1000.0*((uint64_t)cm_wifi.hist_up[i]+cm_wifi.hist_down[i]);avg+=v;if(v>peak)peak=v;}
         if(samples)avg/=samples;
         snprintf(line,sizeof line,"Avg %.1f  /  Peak %.1f MiB/s",avg/1048576.0,peak/1048576.0);
-        ui_text(u,52,top+110,line,15,COLOR_MUTED);
-        ui_text(u,52,top+132,online?(usb?(m->direction?"Transferring":"Ready"):(cm_wifi.active_transfers?"Transferring":"Listening")):"Stopped",15,online?COLOR_GREEN:COLOR_MUTED);
-        glass6(u,380,top,868,160,20,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,400,top+13,"Transfer performance",19,COLOR_TEXT);
-        ui_text(u,1118,top+15,online?"LIVE":"OFFLINE",14,online?COLOR_GREEN:COLOR_MUTED);
-        int gx=400,gy=top+43,gw=828,gh=89,slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
+        ui_text(u,52,top+85,line,14,COLOR_MUTED);
+        ui_text(u,1090,top+10,online?(usb?(m->direction?"Transferring":"Ready"):(cm_wifi.active_transfers?"Transferring":"Listening")):"Stopped",15,online?COLOR_GREEN:COLOR_MUTED);
+        int gx=355,gy=top+30,gw=873,gh=65,slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
         ui_rect_rounded(u,gx,gy,gw,gh,8,COLOR_BACKGROUND);
         for(int i=1;i<4;i++)ui_rect(u,gx,gy+gh*i/4,gw,1,RGBA8(155,182,222,22));
         double scale=peak>(usb?1048576.0:5120000.0)?peak:(usb?1048576.0:5120000.0);
@@ -161,24 +157,23 @@ static void cm_draw(Ui*u){
             if(hd>0)ui_fill_gradient(u,bx,gy+gh-4-hd,bw,hd,hd>3?2:0,usb?COLOR_ACCENT:COLOR_GREEN,usb?COLOR_ACCENT_ALT:COLOR_GREEN);
             if(hu>0)ui_fill_gradient(u,bx,gy+gh-4-hd-hu,bw,hu,hu>3?2:0,COLOR_ACCENT,COLOR_ACCENT_ALT);
         }
-        ui_text(u,400,top+138,usb?"USB throughput":"Receive / Send",12,COLOR_MUTED);
-        ui_text(u,1090,top+138,"Latest samples",12,COLOR_MUTED);
-        glass6(u,32,296,1216,93,17,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,52,307,"CURRENT TRANSFER",12,COLOR_MUTED);
+        glass6(u,32,239,1216,75,17,COLOR_CARD_HOVER,COLOR_PANEL);
+        ui_text(u,52,245,"CURRENT TRANSFER",12,COLOR_MUTED);
         bool moving=false;
-        if(usb&&online&&m->direction){cm_progress(u,52,327,1176,m->name,m->done,m->total,rate,m->direction==1?"To PC":m->direction==2?"To SD":"Copy");moving=true;}
-        if(!usb&&online)for(int i=0;i<cm_wifi.job_count;i++){TransferJobInfo*j=&cm_wifi.jobs[i];if(j->active){cm_progress(u,52,327,1176,j->path[0]?j->path:j->name,j->bytes_done,j->bytes_total,j->bps,j->direction?"To SD":"To PC");moving=true;break;}}
-        if(!moving)ui_text(u,52,338,"No file in progress",20,COLOR_TEXT);
+        if(usb&&online&&m->direction){cm_progress(u,52,262,1176,m->name,m->done,m->total,rate,m->direction==1?"To PC":m->direction==2?"To SD":"Copy");moving=true;}
+        if(!usb&&online)for(int i=0;i<cm_wifi.job_count;i++){TransferJobInfo*j=&cm_wifi.jobs[i];if(j->active){cm_progress(u,52,262,1176,j->path[0]?j->path:j->name,j->bytes_done,j->bytes_total,j->bps,j->direction?"To SD":"To PC");moving=true;break;}}
+        if(!moving)ui_text(u,52,273,"No file in progress",20,COLOR_TEXT);
     }
-    int ly=cm_expanded?124:401;
+    int ly=cm_expanded?117:325;
     glass6(u,32,ly,1216,666-ly,19,COLOR_CARD_HOVER,COLOR_PANEL);
     cm_button(u,48,ly+9,184,"Transfers",0,10,cm_section==0);
-    cm_button(u,243,ly+9,196,"Activity log",0,11,cm_section==1);
-    cm_button(u,450,ly+9,192,"Diagnostics",4,12,cm_section==2);
+    cm_button(u,243,ly+9,196,"Diagnostics",4,12,cm_section==2);
+    cm_button(u,450,ly+9,180,"USB",7,14,cm_section==3);
+    cm_button(u,642,ly+9,160,"Logs",0,11,cm_section==1);
     cm_button(u,1045,ly+9,187,cm_expanded?"Collapse":"Expand",22,13,false);
     cm_list_y=ly+62;
     int rows=(654-cm_list_y)/34;
-    if(usb||cm_section!=0)cm_load_logs(usb,cm_section);
+    if(usb||cm_section!=0)cm_load_logs(usb||cm_section==3,cm_section);
     int count=(!usb&&cm_section==0)?cm_wifi.job_count+cm_archive_count:cm_log_count;
     if(cm_section==2){
         if(usb)snprintf(line,sizeof line,"USB %s / state %d / %u files to PC / %u files to SD",mtp_server_link_label(m->link_mps),m->state,m->files_to_pc,m->files_to_switch);

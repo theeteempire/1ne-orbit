@@ -84,53 +84,38 @@ static void nav_draw601(Ui*u){
     /* Drawer is an overlay: the library never changes layout or page size. */
     touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,100));
     touch_add(0,0,1280,720,TCH_NAV_PICK,-1);
-    glass6(u,32,72,418,615,23,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_text(u,54,94,"Browse & shortcuts",25,COLOR_TEXT);
+    glass6(u,812,119,436,576,20,COLOR_CARD_HOVER,COLOR_PANEL);
+    ui_text(u,832,137,"Categories & filters",23,COLOR_TEXT);
     const char*filters[]={"All apps","Updates","Installed","Available","Favorites","Discover"};
-    int y=140;
+    int y=174;
     for(int i=0;i<6;i++){
-        int x=48+(i%2)*197,ry=y+i/2*49;
-        gallery_button(u,x,ry,188,filters[i],TCH_NAV_PICK,i,g_sidebar_selected==i);
+        int x=827+(i%2)*205,ry=y+i/2*49;
+        gallery_button(u,x,ry,195,filters[i],TCH_NAV_PICK,i,g_sidebar_selected==i);
     }
-    y=300;ui_text(u,54,y,"Categories",18,COLOR_MUTED);y+=32;
+    y=322;ui_text(u,834,y,"Categories",16,COLOR_MUTED);y+=24;
     for(int i=CAT_SYSTEM;i<CAT_COUNT;i++){
         int j=i-CAT_SYSTEM,idx=SIDEBAR_NAV_CATEGORY_FIRST+j;
-        gallery_button(u,48+j%2*197,y+j/2*49,188,kCategoryNames[i],TCH_NAV_PICK,idx,g_sidebar_selected==idx);
+        gallery_button(u,827+j%2*205,y+j/2*45,195,kCategoryNames[i],TCH_NAV_PICK,idx,g_sidebar_selected==idx);
     }
-    y=491;
+    y=506;
     const char*shortcuts[]={"Connections","Search","Change view","Settings","Workspace","Load icons"};
-    for(int i=0;i<6;i++)gallery_button(u,48+i%2*197,y+i/2*49,188,shortcuts[i],TCH_NAV_PICK,SIDEBAR_NAV_SYNC+i,g_sidebar_selected==SIDEBAR_NAV_SYNC+i);
-    ui_text(u,55,655,"A Select   B Close",14,COLOR_MUTED);
+    for(int i=0;i<6;i++)gallery_button(u,827+i%2*205,y+i/2*44,195,shortcuts[i],TCH_NAV_PICK,SIDEBAR_NAV_SYNC+i,g_sidebar_selected==SIDEBAR_NAV_SYNC+i);
+    ui_text(u,834,665,"A Select   B Close",14,COLOR_MUTED);
 }
 static void gallery(Ui*u,int total,int first){
     ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     char buf[128];
 
-    if(g_app_icon_pixels)ui_image_rounded(u,24,13,44,44,10,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
-    else ds_icon(u,29,18,20,COLOR_ACCENT);
-    ui_text(u,78,25,"AllNROStore",19,COLOR_TEXT);
-    gallery_button(u,212,14,58,"",TCH_LAYOUT,1,false);
-    gallery_button(u,283,14,146,"Workspace",TCH_WORKSPACE,0,false);
-    gallery_button(u,440,14,115,"Transfer",TCH_TRANSFER_TOGGLE,0,false);
-    gallery_button(u,566,14,106,"Settings",TCH_NAV_SETTINGS,0,false);
-    gallery_button(u,683,14,132,"Sync",TCH_LAYOUT,3,false);
-    gallery_button(u,826,14,122,gallery_details?"Hide info":"Details",TCH_LAYOUT,0,gallery_details);
-    gallery_button(u,959,14,113,library_list6()?"Grid":"List view",TCH_FOOTER_VIEW,0,g_list_view);
-    gallery_button(u,1083,14,168,g_search[0]?"Edit search":"Search",TCH_FOOTER_FIND,0,true);
-    ui_rect(u,28,69,1224,1,COLOR_OUTLINE);
-    const char* labels[]={"All apps","Installed","Updates","Favorites","Discover"};
-    int filters[]={FILTER_ALL,FILTER_INSTALLED,FILTER_UPDATES,FILTER_FAVORITES,FILTER_DISCOVER};
-    for(int i=0;i<5;i++){
-        int x=28+123*i;bool on=g_filter==filters[i]&&g_category==CAT_ALL;
-        ui_text(u,x,87,labels[i],17,on?COLOR_TEXT:COLOR_MUTED);
-        if(on)ui_rect_rounded(u,x,113,ui_text_width(u,labels[i],17),3,1,COLOR_ACCENT);
-        touch_add(x,73,118,46,TCH_FILTER,filters[i]);
-    }
-    snprintf(buf,sizeof buf,"%d apps   /   %s",total,sort_name());
-    ui_text_truncated(u,650,88,buf,14,COLOR_MUTED,160);
-    density6(u,818,76,library_list6()?LIST_VISIBLE_COUNT:rows6());
-    gallery_button(u,974,77,136,"Categories",TCH_LAYOUT,1,false);
-    gallery_button(u,1120,77,131,"Sort",TCH_LAYOUT,2,false);
+    primary_header(u,0);
+    /* One compact toolbar, no sync control in the touch-scroll viewport. */
+    gallery_button(u,28,74,175,kCategoryNames[g_category],TCH_LAYOUT,1,false);
+    gallery_button(u,210,74,138,library_list6()?"Grid":"List view",TCH_FOOTER_VIEW,0,g_list_view);
+    gallery_button(u,355,74,126,gallery_details?"Hide info":"Details",TCH_LAYOUT,0,gallery_details);
+    density6(u,488,73,library_list6()?LIST_VISIBLE_COUNT:rows6());
+    snprintf(buf,sizeof buf,"%d apps",total);
+    ui_text_truncated(u,649,88,buf,15,COLOR_MUTED,130);
+    gallery_button(u,796,74,280,sort_name(),TCH_LAYOUT,2,false);
+    gallery_button(u,1084,74,165,filter_name(),TCH_LAYOUT,1,true);
     int shift=(int)lroundf(g_scroll_pixels);
     if(library_list6()){
         int pitch=LIST_ROW_HEIGHT,size=LIST_VISIBLE_COUNT,w=gallery_details?782:1220;
@@ -209,6 +194,16 @@ static void gallery(Ui*u,int total,int first){
     if(total>size){int h=512*size/total;if(h<16)h=16;ui_rect_rounded(u,1263,128+first*(512-h)/(((total-1)/size)*size),5,h,2,COLOR_ACCENT);touch_add(1253,128,19,512,TCH_SCROLLBAR,0);}
     }
     if(library_list6()&&!total)ui_text(u,60,258,catalog_sync_active()?"Refreshing library...":"No results",23,COLOR_TEXT);
+    if(g_settings.navigation_layout==2){
+        glass6(u,18,650,1244,58,14,COLOR_CARD_HOVER,COLOR_PANEL);
+        primary_tabs(u,30,658,0);
+        primary_chip(u,550,658,138,"Settings",6,3,false);
+        primary_chip(u,696,658,136,"Updates",20,4,false);
+        gallery_button(u,840,658,132,"Menu",TCH_FOOTER_MENU,0,false);
+        gallery_button(u,980,658,123,"Mark",TCH_FOOTER_SELECT,0,false);
+        gallery_button(u,1111,658,137,"Delete",TCH_FOOTER_DELETE,0,false);
+        return;
+    }
     ui_text_truncated(u,28,671,g_status,15,COLOR_MUTED,440);
     gallery_button(u,480,656,126,"X  Menu",TCH_FOOTER_MENU,0,false);
     gallery_button(u,616,656,126,"Y  Mark",TCH_FOOTER_SELECT,0,false);

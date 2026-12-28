@@ -53,21 +53,26 @@ static void draw_settings(Ui* u){
     const char* info[]={g_settings.default_install_path,g_settings.download_proxy[0]?g_settings.download_proxy:"Direct",button_theme_name(g_settings.button_theme),"Dangerous if enabled","Interface motion","Refresh downloaded manifests",APP_VERSION,"Start or stop port 7777"};
     bool states[]={g_settings.wifi_auto,!ds_guest,g_settings.usb_auto,g_settings.ignore_sha,g_settings.animations,false,false,g_transfer_server!=NULL};
     ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
-    ds_icon(u,42,20,6,DS_BLUE);ui_text(u,88,17,ds_advanced?"Advanced settings":"Settings",32,DS_WHITE);
-    ds_right(u,1230,24,"v" APP_VERSION,18,DS_DIM);
+    primary_header(u,3);
     glass6(u,32,87,334,535,24,DS_HI,DS_TILE);
-    ui_text(u,56,112,"Update center",25,DS_WHITE);
-    ribbon6(u,54,177,280,g_setting_row,DS_BLUE);
-    ui_text(u,56,233,"AllNROStore  " APP_VERSION,20,DS_WHITE);
+    ui_text(u,56,107,"Appearance",25,DS_WHITE);
+    const char* nav_names[]={"C  Compact command bar","A  Top rail","B  Bottom dock"};
+    for(int i=0;i<3;i++){
+        int y=146+i*39;glass6(u,53,y,292,35,10,g_settings.navigation_layout==i?COLOR_ACCENT_DIM:DS_HI,DS_TILE);
+        ui_text_truncated(u,64,y+9,nav_names[i],15,DS_WHITE,245);
+        if(g_settings.navigation_layout==i)ui_circle(u,325,y+17,5,DS_BLUE);
+        touch_add(53,y,292,35,TCH_SETTING,12+i);
+    }
+    ui_text(u,56,274,"AllNROStore  " APP_VERSION,20,DS_WHITE);
     char summary[96];snprintf(summary,sizeof summary,"%d catalog entries",g_manifest.count);
-    ui_text(u,56,268,summary,16,DS_DIM);
+    ui_text(u,56,301,summary,16,DS_DIM);
     const char* actions[]={"Check store version","Refresh catalog","View app updates"};
     for(int j=0;j<3;j++){
-        int y=321+j*76;
+        int y=342+j*70;
         draw_pill(u,53,y,292,56,j?DS_HI:DS_BLUE,j?DS_TILE:DS_BLUE,actions[j],17,j?DS_WHITE:pill_text_color(DS_BLUE,DS_BLUE));
         touch_add(53,y,292,56,TCH_SETTING,j?9+j:6);
     }
-    ui_text(u,56,567,catalog_sync_active()?"Sync in progress":"Stable releases",16,DS_DIM);
+    ui_text(u,56,577,catalog_sync_active()?"Sync in progress":"Stable releases",16,DS_DIM);
     for(int i=0;i<8;i++){
         int x=389,y=83+i*68;
         bool active=g_setting_row==i;
@@ -79,8 +84,9 @@ static void draw_settings(Ui* u){
         if(!ds_advanced&&i==1&&ds_guest)note="Off / Anyone on your trusted subnet can manage files";
         ui_text_truncated(u,x+66,y+34,note,15,DS_DIM,680);
         if(ds_advanced?(i==3||i==4||i==7):i<3){
-            glass6(u,x+770,y+14,64,34,17,states[i]?DS_GREEN:DS_HI,states[i]?RGBA8(17,145,98,255):DS_TILE);
-            ui_circle(u,x+(states[i]?817:787),y+31,13,DS_WHITE);
+            bool on=ds_advanced?(i==3?g_settings.ignore_sha:i==4?g_settings.animations:g_transfer_server!=NULL):states[i];
+            glass6(u,x+770,y+14,64,34,17,on?DS_GREEN:DS_HI,on?RGBA8(17,145,98,255):DS_TILE);
+            ui_circle(u,x+(on?817:787),y+31,13,DS_WHITE);
         }else ui_text(u,x+803,y+14,">",24,DS_BLUE);
         touch_add(x,y,857,62,TCH_SETTING,i);
     }
@@ -91,5 +97,6 @@ static void draw_settings(Ui* u){
         button6(u,x,669,294,43,DS_HI,DS_TILE);ui_text(u,x+20,679,footer[i],17,DS_WHITE);
         touch_add(x,669,294,43,i==0?TCH_SETTING_BACK:i==1?TCH_SETTING_REPOS:TCH_SETTING,i+6);
     }
+    primary_popup(u);
     ui_end(u);
 }

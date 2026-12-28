@@ -13,6 +13,10 @@ int main(void) {
     assert(s.wifi_auto && !s.usb_auto && !s.wifi_password);
     assert(s.button_theme == BUTTON_THEME_LIGHT_BLUE);
     assert(s.gallery_rows==3 && s.list_rows==8);
+    assert(s.navigation_layout==0);
+    for(int i=0;i<3;i++){s.navigation_layout=i; s.last_sort=4;
+        assert(!settings_save(path,&s,err,sizeof err));
+        assert(!settings_load(path,&s,err,sizeof err)&&s.navigation_layout==i&&s.last_sort==4);}
     for(int r=2;r<=4;r++)for(int l=6;l<=10;l+=2){
         s.gallery_rows=r;s.list_rows=l;s.button_theme=BUTTON_THEME_CORAL;
         assert(settings_save(path,&s,err,sizeof err)==0);

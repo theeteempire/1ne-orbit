@@ -85,6 +85,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"downloadProxy\": ");
     write_json_string(file, settings->download_proxy);
     fprintf(file, ",\n  \"themePickerVersion\": 1,\n  \"lanPasswordVersion\": 1");
+    fprintf(file, ",\n  \"navigationLayout\": %d", settings->navigation_layout);
     fprintf(file, ",\n  \"galleryRows\": %d,\n  \"listRows\": %d", settings->gallery_rows, settings->list_rows);
     fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d,\n  \"wifiPassword\": %d", settings->wifi_auto, settings->usb_auto, settings->wifi_password);
     fprintf(file,
@@ -284,6 +285,8 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 settings->wifi_password = number != 0;
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
+            } else if(key_length==16&&!memcmp(key_text,"navigationLayout",16)){
+                if(number>=0&&number<=2)settings->navigation_layout=number;
             } else if(key_length==11&&!memcmp(key_text,"galleryRows",11)){
                 if(number>=2&&number<=4)settings->gallery_rows=number;
             } else if(key_length==8&&!memcmp(key_text,"listRows",8)){
@@ -295,7 +298,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 if (number >= 0 && number < 6)
                     settings->last_filter = number;
             } else if (key_length == 8 && memcmp(key_text, "lastSort", 8) == 0) {
-                if (number >= 0 && number < 4)
+                if (number >= 0 && number < 5)
                     settings->last_sort = number;
             } else if (key_length == 15 && memcmp(key_text, "lastSortReverse", 15) == 0) {
                 settings->last_sort_reverse = number != 0;

@@ -80,51 +80,32 @@ static void ds_home(Ui* u){
 static void ds_files(Ui* u){
     fm_limit();ui_clear(u,DS_BG);
     char text[1024];
-    ui_rect(u,0,0,1280,60,DS_BG);
-    ui_text(u,38,12,"<   Files",29,DS_WHITE);
-    ui_text(u,205,19,"SD storage",17,DS_DIM);
-    touch_add(24,0,270,61,TCH_WORKSPACE_ACTION,0);
-    draw_pill(u,337,6,239,48,DS_HI,DS_TILE,fm_split?"Single pane":"Split view",17,DS_WHITE);
-    touch_add(337,6,239,48,TCH_WORKSPACE_ACTION,36);
-    draw_pill(u,592,6,298,48,DS_HI,DS_TILE,"L3  Swap folders",17,DS_WHITE);
-    touch_add(592,6,298,48,TCH_WORKSPACE_ACTION,35);
-    ds_icon(u,1020,16,15,DS_BLUE);touch_add(1000,0,72,60,TCH_WORKSPACE_ACTION,24);
-    ds_icon(u,1090,16,17,DS_BLUE);touch_add(1071,0,72,60,TCH_WORKSPACE_ACTION,25);
-    ui_text(u,1155,17,"Select all",16,DS_DIM);touch_add(1142,0,124,60,TCH_WORKSPACE_ACTION,26);
-    ui_rect_rounded(u,32,63,1216,54,12,DS_TILE);
+    primary_header(u,2);
+    glass6(u,32,70,1216,42,12,DS_HI,DS_TILE);
     snprintf(text,sizeof text,"SD Card   /   %s",g_files.relative[0]?g_files.relative:"Root");
-    ui_text(u,54,78,"<   Parent",17,DS_BLUE);ui_text_truncated(u,227,78,text,17,DS_WHITE,985);
-    touch_add(32,63,1216,54,TCH_WORKSPACE_ACTION,4);
-    const char* labels[]={"New folder","Copy","Move","Paste",fm_reverse?"Sort Z-A":"Sort A-Z"};
-    int icons[]={14,10,11,12,13},actions[]={3,27,23,22,21};
-    for(int j=0;j<5;j++){
-        int x=280+j*193;
-        u32 tint=j==3?(fm_clip_count?DS_GREEN:DS_DIM):DS_BLUE;
-        button6(u,x,125,185,55,DS_HI,DS_TILE);
-        if(j==3&&fm_clip_count)ui_rect_rounded_outline(u,x,125,185,55,12,2,DS_GREEN);
-        ds_icon(u,x+13,137,icons[j],tint);
-        ui_text(u,x+52,144,labels[j],17,tint);
-        touch_add(x,118,185,69,TCH_WORKSPACE_ACTION,actions[j]);
+    ds_icon(u,44,75,23,DS_BLUE);ui_text(u,85,83,"Parent",15,DS_WHITE);
+    ui_text_truncated(u,196,83,text,16,DS_WHITE,575);
+    touch_add(32,70,760,42,TCH_WORKSPACE_ACTION,4);
+    draw_pill(u,804,73,137,36,DS_HI,DS_TILE,fm_split?"Single pane":"Split",15,DS_WHITE);
+    touch_add(804,73,137,36,TCH_WORKSPACE_ACTION,36);
+    draw_pill(u,951,73,127,36,DS_HI,DS_TILE,"Swap / L3",15,DS_WHITE);
+    touch_add(951,73,127,36,TCH_WORKSPACE_ACTION,35);
+    draw_pill(u,1088,73,150,36,DS_HI,DS_TILE,"Select all",15,DS_WHITE);
+    touch_add(1088,73,150,36,TCH_WORKSPACE_ACTION,26);
+    const char* labels[]={"New folder","Copy","Move","Paste",fm_reverse?"Sort Z-A":"Sort A-Z","Refresh","Grid / List"};
+    int icons[]={14,10,11,12,13,18,17},actions[]={3,27,23,22,21,34,25};
+    for(int j=0;j<7;j++){
+        int x=32+j*174;button6(u,x,120,166,43,DS_HI,DS_TILE);
+        ds_icon(u,x+8,125,icons[j],j==3&&fm_clip_count?DS_GREEN:DS_BLUE);
+        ui_text_truncated(u,x+48,133,labels[j],15,DS_WHITE,111);
+        touch_add(x,120,166,43,TCH_WORKSPACE_ACTION,actions[j]);
     }
-    ui_rect_rounded(u,32,125,230,497,16,DS_TILE);
-    ui_text(u,52,148,"Navigation",20,DS_WHITE);
-    const char* quick[]={"SD Card","Switch apps","Store files","Parent folder"};
-    int qi[]={9,1,1,13};
-    for(int j=0;j<4;j++){
-        int y=194+j*67;
-        button6(u,46,y,202,54,DS_HI,DS_BG);
-        ds_icon(u,56,y+11,qi[j],DS_BLUE);
-        ui_text(u,96,y+18,quick[j],15,DS_WHITE);
-        touch_add(46,y,202,54,TCH_WORKSPACE_ACTION,30+j);
-    }
-    ui_rect(u,52,471,190,1,DS_HI);
-    snprintf(text,sizeof text,"%d selected",fm_count);ui_text(u,52,492,text,17,DS_BLUE);
-    snprintf(text,sizeof text,"%d on clipboard",fm_clip_count);ui_text(u,52,527,text,15,DS_DIM);
-    ui_rect_rounded(u,46,560,202,48,10,DS_HI);ui_text(u,60,575,"Refresh folder",16,DS_WHITE);touch_add(46,560,202,48,TCH_WORKSPACE_ACTION,34);
-    int cols=fm_grid?2:1,w=fm_split?474:972/cols-8;
-    ui_clip_set(u,280,190,fm_split?474:968,432);
+    ui_text(u,44,173,"Name",14,DS_DIM);ui_text(u,880,173,"Size",14,DS_DIM);
+    /* Quick paths fit the footer; the full-width list remains unobstructed. */
+    int cols=fm_grid?2:1,w=fm_split?600:1216/cols-8;
+    ui_clip_set(u,32,190,fm_split?600:1216,432);
     for(int i=((int)fm_top/72)*cols;i<(int)g_files.count;i++){
-        int y=190+(i/cols)*72-(int)fm_top,x=280+i%cols*(w+8);
+        int y=190+(i/cols)*72-(int)fm_top,x=32+i%cols*(w+8);
         if(y>=622)break;
         FbEntry* e=&g_files.entries[i];
         bool selected=fm_mark[i]||i==g_workspace_selected;
@@ -149,17 +130,17 @@ static void ds_files(Ui* u){
     ui_clip_clear(u);
     if(fm_split){
         if(!fm_peer_valid){if(fb_scan(&fm_peer,"sdmc:/")!=0){fm_peer.relative[0]=0;fb_scan(&fm_peer,"sdmc:/");}fm_peer_valid=true;}
-        glass6(u,770,190,476,432,16,DS_TILE,DS_BG);
-        ds_icon(u,788,206,1,DS_GOLD);
-        ui_text_truncated(u,834,213,fm_peer.relative[0]?fm_peer.relative:"SD Card",18,DS_WHITE,388);
+        glass6(u,648,190,600,432,16,DS_TILE,DS_BG);
+        ds_icon(u,666,206,1,DS_GOLD);
+        ui_text_truncated(u,712,213,fm_peer.relative[0]?fm_peer.relative:"SD Card",18,DS_WHITE,388);
         for(int i=0;i<5&&i<(int)fm_peer.count;i++){
             int y=262+i*60;FbEntry*e=&fm_peer.entries[i];
-            ds_icon(u,788,y,e->dir?1:16,e->dir?DS_GOLD:DS_BLUE);
-            ui_text_truncated(u,834,y+7,e->name,17,DS_WHITE,389);
+            ds_icon(u,666,y,e->dir?1:16,e->dir?DS_GOLD:DS_BLUE);
+            ui_text_truncated(u,712,y+7,e->name,17,DS_WHITE,389);
         }
         snprintf(text,sizeof text,"%d items    /    Tap to switch folders",(int)fm_peer.count);
-        ui_text(u,792,576,text,16,DS_BLUE);
-        touch_add(770,190,476,432,TCH_WORKSPACE_ACTION,35);
+        ui_text(u,670,576,text,16,DS_BLUE);
+        touch_add(648,190,600,432,TCH_WORKSPACE_ACTION,35);
     }
     if(!g_files.count)ui_text(u,fm_split?310:510,344,"This folder is empty",21,DS_DIM);
     int height=((int)g_files.count+cols-1)/cols*72;
@@ -167,8 +148,9 @@ static void ds_files(Ui* u){
         ui_rect_rounded(u,1254,190+(int)(fm_top*(432-h)/(height-432)),5,h,2,DS_BLUE);}
     snprintf(text,sizeof text,"%d items%s    /    %d selected    /    %d on clipboard",(int)g_files.count,g_files.truncated?" (limited)":"",fm_count,fm_clip_count);
     ds_right(u,1238,640,text,16,DS_DIM);
-    ui_text(u,40,640,"B  Workspace   X  Actions   ZL  Parent   Y  Select",15,DS_DIM);
-    touch_add(32,628,178,42,TCH_WORKSPACE_ACTION,0);
+    draw_pill(u,32,629,132,34,DS_HI,DS_TILE,"SD root",14,DS_WHITE);touch_add(32,629,132,34,TCH_WORKSPACE_ACTION,30);
+    draw_pill(u,172,629,144,34,DS_HI,DS_TILE,"Switch apps",14,DS_WHITE);touch_add(172,629,144,34,TCH_WORKSPACE_ACTION,31);
+    draw_pill(u,324,629,144,34,DS_HI,DS_TILE,"Store files",14,DS_WHITE);touch_add(324,629,144,34,TCH_WORKSPACE_ACTION,32);
     ui_text_truncated(u,42,683,g_status,16,DS_BLUE,1170);
     if(fm_confirm && g_workspace_selected>=0 && g_workspace_selected<(int)g_files.count){
         touch_targets_clear();
