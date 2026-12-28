@@ -156,6 +156,28 @@ int http_github_archive_url(const char* url, const char* branch,
     return github_archive_url(url, branch, out, out_size);
 }
 
+/* Bound TCP connection attempts. The previous timeout constant was never
+ * used by connect(), so an offline endpoint could hold the shared HTTP lock. */
+static int connect_with_timeout(int fd, const struct sockaddr* address,
+                                socklen_t address_len, int timeout_ms) {
+    int flags=fcntl(fd,F_GETFL,0);
+    if(flags<0 || fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0) return -1;
+    int rc=connect(fd,address,address_len);
+    int saved=rc==0?0:errno;
+    if(rc<0 && (saved==EINPROGRESS || saved==EWOULDBLOCK)) {
+        struct pollfd pfd={.fd=fd,.events=POLLOUT};
+        int ready=poll(&pfd,1,timeout_ms);
+        if(ready>0) {
+            socklen_t n=sizeof saved;
+            if(getsockopt(fd,SOL_SOCKET,SO_ERROR,&saved,&n)<0) saved=errno;
+            rc=saved? -1:0;
+        } else {saved=ready==0?ETIMEDOUT:errno;rc=-1;}
+    }
+    if(fcntl(fd,F_SETFL,flags)<0 && rc==0){saved=errno;rc=-1;}
+    if(rc<0) errno=saved;
+    return rc;
+}
+
 static int connect_tcp(const char* host, int port, char* err, size_t err_size) {
     char service[8];
     snprintf(service, sizeof(service), "%d", port);
@@ -173,7 +195,12 @@ static int connect_tcp(const char* host, int port, char* err, size_t err_size) {
     int result = -1;
     int last_error = 0;
     char last_ip[INET6_ADDRSTRLEN] = "unknown";
+    const u64 deadline=armGetSystemTick()+armNsToTicks((u64)HTTP_CONNECT_TIMEOUT_MS*1000000ULL);
     for (struct addrinfo* address = addresses; address; address = address->ai_next) {
+        u64 now=armGetSystemTick();
+        if(now>=deadline){last_error=ETIMEDOUT;break;}
+        int remaining=(int)((deadline-now)*1000ULL/armGetSystemTickFreq());
+        if(remaining<1) remaining=1;
         if (address->ai_family == AF_INET) {
             inet_ntop(AF_INET, &((struct sockaddr_in*)address->ai_addr)->sin_addr,
                       last_ip, sizeof(last_ip));
@@ -189,7 +216,7 @@ static int connect_tcp(const char* host, int port, char* err, size_t err_size) {
         int socket_buffer = 512 * 1024;
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &socket_buffer, sizeof(socket_buffer));
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &socket_buffer, sizeof(socket_buffer));
-        if (connect(fd, address->ai_addr, address->ai_addrlen) == 0) {
+        if (connect_with_timeout(fd,address->ai_addr,address->ai_addrlen,remaining) == 0) {
             result = fd;
             break;
         }
@@ -732,3 +759,4 @@ const char* http_result_text(int result) {
 }
 
 bool http_sockets_ready(void) { return g_network_ready; }
+

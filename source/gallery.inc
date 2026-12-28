@@ -213,6 +213,6 @@ static void gallery(Ui*u,int total,int first){
     gallery_button(u,480,656,126,"X  Menu",TCH_FOOTER_MENU,0,false);
     gallery_button(u,616,656,126,"Y  Mark",TCH_FOOTER_SELECT,0,false);
     gallery_button(u,752,656,148,"ZR  Delete",TCH_FOOTER_DELETE,0,false);
-    gallery_button(u,910,656,164,"R  Update all",TCH_FOOTER_UPDATE_ALL,0,false);
+    gallery_button(u,910,656,164,g_update_all_pending?"Checking...":"R  Update all",TCH_FOOTER_UPDATE_ALL,0,false);
     gallery_button(u,1084,656,167,"Versions",TCH_FOOTER_VERSIONS,0,false);
 }

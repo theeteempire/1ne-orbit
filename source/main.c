@@ -311,7 +311,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.1"
+#define APP_VERSION "6.0.2"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -765,6 +765,10 @@ static void clamp_selection(void);
 static void draw_shop(Ui* ui);
 static void save_nav_state_throttled(void);
 static void catalog_sync_request(void);
+static bool catalog_sync_start(void);
+static bool catalog_sync_pending(void);
+static bool g_update_all_pending;
+static bool g_update_all_partial;
 
 static void canonical_repo_key(const char* url, char* out, size_t out_size) {
     size_t used = 0;
@@ -1424,6 +1428,20 @@ static unsigned long long package_published_timestamp(const HbPackage* package) 
 }
 
 static int ensure_installed_capacity(int needed);
+/* A catalog cache must not trigger a downgrade. A whole-archive checksum
+ * cannot be compared to the installed NRO; only direct assets or member digests. */
+static bool catalog_version_update(const HbPackage* package, const char* installed_version,
+                                   const char* installed_hash) {
+    if (version_is_newer(package->version,installed_version)) return true;
+    if (version_is_newer(installed_version,package->version)) return false;
+    bool comparable=package->member[0] || ends_with_ci(package->asset,".nro") ||
+                    ends_with_ci(package->asset,".nso");
+    if (!comparable || !package->sha256[0] || !installed_hash[0]) return false;
+    if (package->archive_sha256[0] && !strcasecmp(package->archive_sha256,installed_hash))
+        return false; /* historical archive hash, not the extracted member */
+    return strcasecmp(package->sha256,installed_hash)!=0;
+}
+
 static const InstalledState* package_state(const HbPackage* package) {
     const int index = (int)(package - g_manifest.items);
     if (index < 0 || index >= g_manifest.count)
@@ -1442,10 +1460,7 @@ static const InstalledState* package_state(const HbPackage* package) {
                            installed_hash, sizeof(installed_hash), NULL, 0,
                            &state->installed_at, &state->updated_at)) {
                 state->times_known = true;
-                if (version_is_newer(package->version, installed_version) ||
-                    (package->sha256[0] && installed_hash[0] &&
-                     strcasecmp(package->sha256, installed_hash) != 0))
-                    state->update = true;
+                state->update = catalog_version_update(package,installed_version,installed_hash);
                 /* Trust store state. External hash scan can false-positive when the
                    catalog hash refers to an archive/member different from the file on SD. */
             } else {
@@ -2166,7 +2181,6 @@ static void icon_prefetch_worker(void* user) {
          * never stop or wait for this worker. */
         svcSleepThread(100 * 1000 * 1000);
     }
-    g_icon_prefetch.running = false;
 }
 
 static void icon_prefetch_set_lazy(void) {
@@ -2187,7 +2201,7 @@ static void icon_prefetch_shutdown(void) {
 }
 
 static void icon_prefetch_start(bool full) {
-    if (!g_network_ready || !g_manifest.count || mtp_server_running())
+    if (!g_network_ready || !g_manifest.count || mtp_server_running() || catalog_sync_pending())
         return;
     g_icon_prefetch.full = full;
     g_icon_prefetch.complete = false;
@@ -3109,7 +3123,7 @@ static void draw_confirm(Ui* ui) {
         snprintf(line, sizeof(line), "%d app%s will be updated from the catalog.",
                  g_pending_update_count, g_pending_update_count == 1 ? "" : "s");
         ui_text(ui, card_x + 36, card_y + 126, line, 16, COLOR_MUTED);
-        ui_text(ui, card_x + 36, card_y + 154, "Installed to /switch. Running file is replaced.", 14, COLOR_MUTED);
+        ui_text(ui, card_x + 36, card_y + 154, g_update_all_partial ? "Some sources unavailable; only known versions will be used." : "Applications update one at a time; files verified.", 14, COLOR_MUTED);
     } else if (g_confirm_index >= 0 && g_confirm_index < g_repos.count) {
         ui_text_truncated(ui, card_x + 36, card_y + 126, g_repos.urls[g_confirm_index], 14,
                           COLOR_MUTED, card_w - 72);
@@ -3134,9 +3148,10 @@ static void draw_confirm(Ui* ui) {
 
 static void redraw_after_prompt(void);
 static void update_all_apps(PadState* pad);
+static void request_update_all(void);
 
 static bool update_check_failed;
-static void check_self_update(void) {
+static void check_self_update(bool use_api) {
     update_check_failed = false;
     if (!g_network_ready || g_self_update_available)
         return;
@@ -3158,6 +3173,7 @@ static void check_self_update(void) {
         g_self_update_available = true;
         break;
     }
+    if (!use_api) return; /* automatic checks use the fresh catalog; explicit check may query releases */
     ReleaseChoice choices[RELEASE_CHOICES_MAX];
     char err[128] = "";
     const int count = release_list_assets(SELF_UPDATE_REPO, ".nro",
@@ -3196,7 +3212,7 @@ static void manual_self_update_check(void) {
         draw_settings(g_ui);
         return;
     }
-    if(mtp_server_running()||catalog_sync_active()){set_status("Finish USB or catalog sync before checking for updates.");draw_settings(g_ui);return;}
+    if(store_busy()){set_status("Finish transfer or catalog sync before checking for updates.");draw_settings(g_ui);return;}
     set_status("Checking All NRO Store update... (current %s)", APP_VERSION);
     draw_settings(g_ui);
     g_self_update_available = false;
@@ -3204,7 +3220,7 @@ static void manual_self_update_check(void) {
     g_self_update_url[0] = '\0';
     g_self_update_asset[0] = '\0';
     g_self_update_sha[0] = '\0';
-    check_self_update();
+    check_self_update(true);
     if (g_self_update_available) {
         set_status("New version available: %s (installed %s). Press A to install.",
                    g_self_update_version, APP_VERSION);
@@ -5240,31 +5256,29 @@ static void install_selected_or_current(HbPackage* current, PadState* pad) {
     if (current) { install_package(current,pad,NULL); return; }
     if (!g_marked_count) return;
     const int total=g_marked_count;
-    PreparedPackage* prepared=calloc((size_t)total,sizeof *prepared);
-    if(!prepared){set_status("Out of memory preparing queue.");return;}
+    if(total>FAVORITES_MAX){set_status("Queue exceeds safe capacity.");draw_shop(g_ui);return;}
+    Favorites* snapshot=calloc(1,sizeof *snapshot);
+    PreparedPackage* prepared=calloc(1,sizeof *prepared);
+    if(!snapshot||!prepared){free(snapshot);free(prepared);set_status("Out of memory preparing queue.");return;}
+    snapshot->count=total;
+    for(int i=0;i<total;i++) snprintf(snapshot->names[i],FAVORITES_NAME,"%s",g_marked[i]);
     g_batch_active=true;g_batch_stop=false;g_batch_total=total;g_batch_completed=0;
-    for(int i=0;i<total&&!g_batch_stop;i++) {
-        HbPackage* p=queue_package(g_marked[i]);
-        g_batch_index=i+1;
-        if(!p) continue;
-        if(!batch_prepare(&prepared[i],p,i+1)) {
-            prepared[i].ok=false;
-            log_event("FAIL queue-prepare %s: %s",p->name,prepared[i].error);
-        }
-    }
     int success=0,failed=0;
     for(int i=0;i<total&&!g_batch_stop;i++) {
         g_batch_index=i+1;g_batch_completed=i;
-        if(prepared[i].ok&&batch_install(&prepared[i])) {
+        HbPackage* p=queue_package(snapshot->names[i]);
+        memset(prepared,0,sizeof *prepared);
+        if(p&&batch_prepare(prepared,p,i+1)&&!g_batch_stop&&batch_install(prepared)) {
             success++;
-            if(is_marked(prepared[i].package)) toggle_mark(prepared[i].package);
-        } else {
+            if(is_marked(p)) toggle_mark(p);
+        } else if(!g_batch_stop) {
             failed++;
-            if(prepared[i].package)log_event("FAIL queue-install %s",prepared[i].package->name);
+            if(p) log_event("FAIL queue %s: %s",p->name,prepared->error);
         }
-        g_batch_completed=i+1;
+        if(prepared->cache[0]) remove(prepared->cache);
+        if(!g_batch_stop) g_batch_completed=i+1;
     }
-    for(int i=0;i<total;i++)if(prepared[i].cache[0])remove(prepared[i].cache);
+    free(snapshot);
     bool stopped=g_batch_stop;
     g_batch_active=false;g_batch_stop=false;g_batch_index=0;g_batch_total=0;g_batch_completed=0;
     free(prepared);invalidate_visible();clamp_selection();
@@ -5272,7 +5286,21 @@ static void install_selected_or_current(HbPackage* current, PadState* pad) {
     draw_shop(g_ui);
 }
 
+static void request_update_all(void) {
+    if (g_update_all_pending) { set_status("Already checking for updates..."); return; }
+    if (g_marked_count || !g_queue_ready) { set_status("Run or clear the existing install queue first."); draw_shop(g_ui); return; }
+    if (mtp_server_running()) { set_status("Stop USB in Connection Manager before checking updates."); return; }
+    if (!g_network_ready) { set_status("Offline: connect to check for updates."); return; }
+    if (!catalog_sync_pending() && !catalog_sync_start()) {
+        set_status("Transfer busy or catalog unavailable. Try again when idle."); return;
+    }
+    g_update_all_pending = true;
+    set_status("Checking catalog for app updates...");
+    draw_shop(g_ui);
+}
+
 static void update_all_apps(PadState* pad) {
+    if (store_busy()) { set_status("Transfer or catalog busy. No updates queued."); draw_shop(g_ui); return; }
     const int count = mark_all_updates();
     if (count < 0) {set_status("Existing queue or unavailable storage; run or clear the queue first.");draw_shop(g_ui);return;}
     if (count == 0) {
@@ -5510,9 +5538,13 @@ static int validate_cache_file(const char* path, char* err, size_t err_size) {
     HbPackageList list = {0};
     CatalogStats stats;
     const int catalog_result = catalog_load(path, &list, &stats, err, err_size);
+    const int package_count=list.count;
     hb_list_free(&list);
-    if (catalog_result == 0)
-        return 0;
+    if (catalog_result == 0) {
+        if (package_count>0) return 0;
+        snprintf(err,err_size,"Empty catalog snapshot");
+        return -1;
+    }
     if (catalog_result == -1)
         return -1;
 
@@ -5543,37 +5575,38 @@ static int fill_cache(const char* url, const char* cache, bool fetch,
         if (!fetch)
             snprintf(err, err_size, "catalog cache was corrupt");
     }
-    if (!fetch && have_old)
-        return 0;
-    if (!g_network_ready)
+    if (!fetch) {
+        if (!have_old) snprintf(err, err_size, "No valid cached catalog");
         return have_old ? 0 : -1;
+    }
+    if (!g_network_ready) return have_old ? 1 : -1;
 
     char temporary[700];
     if (snprintf(temporary, sizeof(temporary), "%s.new", cache) >= 640) {
         snprintf(err, err_size, "catalog cache path too long");
-        return have_old ? 0 : -1;
+        return have_old ? 1 : -1;
     }
     char hash[65];
     int downloaded = -1;
-    for (int attempt = 0; attempt < (fetch ? 3 : 1); ++attempt) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
         downloaded = http_download(url, temporary, hash, err, err_size);
         if (downloaded == 0) break;
         remove(temporary);
         int status = 0;
         if (sscanf(err, "HTTP status %d", &status) == 1 &&
             status != 429 && (status < 500 || status > 599)) break;
-        if (fetch && attempt < 2) svcSleepThread(1000000000LL << attempt);
+        if (attempt == 0) svcSleepThread(1000000000LL);
     }
     if (downloaded != 0 || validate_cache_file(temporary, err, err_size) != 0) {
         remove(temporary);
-        return have_old ? 0 : -1;
+        return have_old ? 1 : -1;
     }
     /* A direct rename is atomic on filesystems supporting replacement.
      * Otherwise preserve the old cache instead of deleting it before rename. */
     if (rename(temporary, cache) != 0) {
         if (!have_old || update_swap(cache, temporary, rollback, hash, verify_update_file) != 0) {
             remove(temporary);
-            if (have_old && access(cache, F_OK) == 0) return 0;
+            if (have_old && access(cache, F_OK) == 0) return 1;
             return -1;
         }
         remove(rollback);
@@ -5597,12 +5630,19 @@ static int resolve_include(const char* base, const char* include,
     return written > 0 && (size_t)written < out_size ? 0 : -1;
 }
 
+static char g_catalog_loaded[64][640];
+static int g_catalog_loaded_count;
+
 static bool load_catalog_file(const char* path, const char* base, bool fetch,
                               int depth, int* failures, char* err, size_t err_size) {
-    if (depth > 8) {
-        snprintf(err, err_size, "include depth exceeded");
+    for (int i=0;i<g_catalog_loaded_count;i++)
+        if (!strcmp(base,g_catalog_loaded[i])) return true;
+    if (depth>8 || g_catalog_loaded_count>=64) {
+        snprintf(err,err_size,"catalog include budget exceeded");
+        (*failures)++;
         return false;
     }
+    snprintf(g_catalog_loaded[g_catalog_loaded_count++],640,"%s",base);
     HbPackageList catalog_list = {0};
     CatalogStats catalog_stats;
     const int catalog_result = catalog_load(path, &catalog_list, &catalog_stats,
@@ -5685,10 +5725,28 @@ static void refresh_catalogs(bool fetch) {
     int failures = 0;
     hb_list_free(&g_manifest);
     g_manifest_error[0] = '\0';
+    g_catalog_loaded_count=0;
     g_cache_corrupt = false;
     invalidate_visible();
     path_mkdirs(REPO_CACHE_DIR);
     g_catalog_log = fopen(CACHE_DIR "/catalog.log", "w");
+
+    for (int i = 0; i < g_repos.count; i++) {
+        if (!g_repos.enabled[i])
+            continue;
+        char cache[640];
+        repo_cache_path(g_repos.urls[i], cache, sizeof(cache));
+        if (fill_cache(g_repos.urls[i], cache, fetch, error, sizeof(error),
+                       &g_cache_corrupt) != 0) {
+            if (g_catalog_log)
+                fprintf(g_catalog_log, "FAIL repo %s: %s\n",
+                        g_repos.urls[i], error);
+            failures++;
+            continue;
+        }
+        load_catalog_file(cache, g_repos.urls[i], fetch, 0, &failures,
+                          error, sizeof(error));
+    }
 
     if (access(TEST_REPO_PATH, F_OK) == 0) {
         HbManifest* test = malloc(sizeof(*test));
@@ -5713,23 +5771,6 @@ static void refresh_catalogs(bool fetch) {
             failures++;
         }
         free(test);
-    }
-
-    for (int i = 0; i < g_repos.count; i++) {
-        if (!g_repos.enabled[i])
-            continue;
-        char cache[640];
-        repo_cache_path(g_repos.urls[i], cache, sizeof(cache));
-        if (fill_cache(g_repos.urls[i], cache, fetch, error, sizeof(error),
-                       &g_cache_corrupt) != 0) {
-            if (g_catalog_log)
-                fprintf(g_catalog_log, "FAIL repo %s: %s\n",
-                        g_repos.urls[i], error);
-            failures++;
-            continue;
-        }
-        load_catalog_file(cache, g_repos.urls[i], fetch, 0, &failures,
-                          error, sizeof(error));
     }
 
     /* SW2 Store: the GitHub catalog is authoritative. append_package() keeps
@@ -5886,31 +5927,57 @@ typedef struct {
     char caches[HBPKG_MAX_REPOS][640];
     bool enabled[HBPKG_MAX_REPOS];
     char error[256];
+    int visited_count;
+    char visited[64][640];
+    int fresh, cached, failed;
 } CatalogSync;
 
 static CatalogSync g_catalog_sync;
 
 static bool catalog_sync_active(void) { return g_catalog_sync.running && !atomic_load(&g_catalog_sync.done); }
 
-static void catalog_sync_worker(void* user) {
-    CatalogSync* sync = user;
-    int result = 0;
-    for (int i = 0; i < sync->count; i++) {
-        if (!sync->enabled[i])
-            continue;
-        bool corrupt = false;
-        if (fill_cache(sync->urls[i], sync->caches[i], true,
-                       sync->error, sizeof(sync->error), &corrupt) != 0) {
-            result = -1;
-            continue; /* one failed repository must not block other sources */
-        }
+static bool catalog_sync_pending(void) { return g_catalog_sync.running; }
+
+static void catalog_sync_source(CatalogSync* sync, const char* url, int depth) {
+    for (int i=0;i<sync->visited_count;i++) if (!strcmp(sync->visited[i],url)) return;
+    if (depth>8 || sync->visited_count>=64) { sync->failed++; return; }
+    snprintf(sync->visited[sync->visited_count++],640,"%s",url);
+    char cache[640], error[256]="";
+    repo_cache_path(url,cache,sizeof cache);
+    bool corrupt=false;
+    int rc=fill_cache(url,cache,true,error,sizeof error,&corrupt);
+    if (rc<0) sync->failed++;
+    else if (rc>0) sync->cached++;
+    else sync->fresh++;
+    if (rc!=0 && error[0]) snprintf(sync->error,sizeof sync->error,"%s",error);
+    if (rc<0) return;
+    HbManifest* manifest=malloc(sizeof *manifest);
+    if (!manifest) {sync->failed++;return;}
+    if (manifest_load(cache,manifest,error,sizeof error)!=0) {free(manifest);return;}
+    int n=manifest->include_count;
+    if (n<0 || n>HBPKG_MAX_INCLUDES) {free(manifest);sync->failed++;return;}
+    char (*includes)[256]=n?malloc((size_t)n*256):NULL;
+    if (n && !includes) {free(manifest);sync->failed++;return;}
+    if (n) memcpy(includes,manifest->includes,(size_t)n*256);
+    free(manifest);
+    for (int i=0;i<n;i++) {
+        char include_url[640];
+        if (resolve_include(url,includes[i],include_url,sizeof include_url)!=0) {sync->failed++;continue;}
+        if (!strncmp(include_url,"https://",8)) catalog_sync_source(sync,include_url,depth+1);
     }
-    sync->result = result;
-    atomic_store(&sync->done, true);
+    free(includes);
+}
+
+static void catalog_sync_worker(void* user) {
+    CatalogSync* sync=user;
+    for (int i=0;i<sync->count;i++) if(sync->enabled[i]) catalog_sync_source(sync,sync->urls[i],0);
+    sync->result=(sync->failed||sync->cached)?-1:0;
+    atomic_store(&sync->done,true);
 }
 
 static bool catalog_sync_start(void) {
-    if (g_catalog_sync.running || mtp_server_running() || !transfer_server_pause_for_store(g_transfer_server))
+    if (g_catalog_sync.running || !g_network_ready || mtp_server_running() ||
+        !transfer_server_pause_for_store(g_transfer_server))
         return false;
     memset(&g_catalog_sync, 0, sizeof(g_catalog_sync));
     atomic_init(&g_catalog_sync.done, false);
@@ -5946,12 +6013,15 @@ static bool catalog_sync_start(void) {
         g_catalog_sync.done = true;
         return false;
     }
+    g_icon_prefetch.stop = true; /* cancel icon network activity before catalog apply */
     g_auto_sync_next_tick = armGetSystemTick() + armNsToTicks((u64)AUTO_SYNC_INTERVAL_MS*1000000ULL);
     return true;
 }
 
 static void catalog_sync_request(void) {
-    if (!catalog_sync_start()) set_status("Catalog sync deferred: busy or offline.");
+    if (catalog_sync_start()) set_status("Refreshing catalog in background...");
+    else if (catalog_sync_pending()) set_status("Catalog refresh already running.");
+    else set_status("Catalog sync deferred: busy or offline.");
 }
 
 static bool catalog_sync_finish(int* result, char* error, size_t error_size) {
@@ -7043,7 +7113,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             }
             return true;
         case TCH_FOOTER_UPDATE_ALL:
-            update_all_apps(g_pad);
+            request_update_all();
             return true;
         case TCH_FOOTER_EXIT:
             g_quit = true;
@@ -7597,34 +7667,35 @@ int main(int argc, char** argv) {
             char sync_error[256] = "";
             if (!g_confirm_action && !g_context_menu && !g_versions_screen && !g_batch_active &&
                 !g_settings_screen && !g_repo_manager && !g_log_screen && !g_workspace_view &&
+                catalog_sync_pending() && !catalog_sync_active() && !mtp_server_running() &&
+                transfer_server_pause_for_store(g_transfer_server) &&
                 catalog_sync_finish(&sync_result, sync_error, sizeof(sync_error))) {
-                if (sync_result == 0) {
-                    refresh_catalogs_preserving_nav();
-                    set_status("Catalog refresh finished.");
-                    self_update_checked = !g_show_transfer_panel;
-                    /* After the catalog is fresh, offer the app update and any
-                     * package updates that appeared since the last launch. */
-                    if (self_update_checked) check_self_update();
-                    if (!g_show_transfer_panel && g_self_update_available && !self_update_prompt_seen_for(g_self_update_version)) {
-                        g_confirm_action = CONFIRM_SELF_UPDATE;
-                        g_confirm_yes = true;
-                        g_update_prompt_shown = true;
-                        mark_self_update_prompt_seen(g_self_update_version);
-                        draw_confirm(&ui);
-                    } else if (!g_show_transfer_panel && !g_update_prompt_shown) {
-                        g_update_prompt_shown = true;
-                        g_pending_update_count = available_update_count();
-                        if (g_pending_update_count > 0) {
-                            g_confirm_action = CONFIRM_UPDATE_ALL;
-                            g_confirm_yes = false;
-                            draw_confirm(&ui);
-                        }
-                    }
+                refresh_catalogs_preserving_nav();
+                self_update_checked=false; /* recheck catalog metadata without blocking HTTP */
+                self_update_check_at=armGetSystemTick();
+                int updates=available_update_count();
+                bool manual=g_update_all_pending;
+                g_update_all_pending=false;
+                if (sync_result==0) {
+                    set_status("Catalog refreshed: %d apps, %d updates.",g_manifest.count,updates);
                 } else {
-                    refresh_catalogs_preserving_nav();
-                    log_status_failure("catalog sync", sync_error);
-                    set_status("Some sources unavailable; retained cached entries. %s", sync_error);
-                    g_auto_sync_next_tick = armGetSystemTick() + armNsToTicks(300000000000ULL);
+                    log_status_failure("catalog sync",sync_error);
+                    set_status("Partial refresh: %d fresh / %d cached / %d unavailable; %d known updates.",
+                               g_catalog_sync.fresh,g_catalog_sync.cached,g_catalog_sync.failed,updates);
+                    g_auto_sync_next_tick=armGetSystemTick()+armNsToTicks(300000000000ULL);
+                }
+                /* Explicit R always checks a fresh snapshot first. On partial failure
+                   don't silently install based on stale data; offer existing known updates only by confirmation. */
+                if (!g_show_transfer_panel && (manual || (!g_update_prompt_shown && sync_result==0))) {
+                    g_update_prompt_shown=true;
+                    g_pending_update_count=updates;
+                    g_update_all_partial=sync_result!=0;
+                    if (updates>0 && (sync_result==0 || (manual && g_catalog_sync.fresh>0))) {
+                        g_confirm_action=CONFIRM_UPDATE_ALL;
+                        g_confirm_yes=false;
+                    } else if (manual && sync_result==0) {
+                        set_status(g_manifest.count?"Catalog refreshed. All installed apps are up to date.":"Catalog is empty. Check repository configuration.");
+                    }
                 }
                 if (g_confirm_action) draw_confirm(&ui); else draw_shop(&ui);
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
@@ -7653,7 +7724,7 @@ int main(int argc, char** argv) {
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
             !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
             self_update_checked = true;
-            check_self_update();
+            check_self_update(false);
             if (g_self_update_available && !self_update_prompt_seen_for(g_self_update_version)) {
                 g_confirm_action = CONFIRM_SELF_UPDATE;
                 g_confirm_yes = true;
@@ -8310,7 +8381,7 @@ int main(int argc, char** argv) {
             else open_transfer_panel(g_transfer_tab);
             changed = true;
         } else if (down & HidNpadButton_R) {
-            update_all_apps(&pad);
+            request_update_all();
             memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
             continue;
         } else if ((down & HidNpadButton_A) || key_accept) {
