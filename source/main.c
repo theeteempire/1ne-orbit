@@ -430,7 +430,7 @@ static u64 g_touch_last_tick;
 
 #define MAX_TOUCH_REGIONS 320
 typedef enum {
-    TCH_NONE = 0, TCH_LAYOUT, TCH_CONNECTION, TCH_NAV_PICK,
+    TCH_NONE = 0, TCH_LAYOUT, TCH_CONNECTION, TCH_NAV_PICK, TCH_PROGRESS_CANCEL,
     TCH_CATEGORY,
     TCH_FILTER,
     TCH_NAV_SETTINGS,
@@ -3018,6 +3018,39 @@ static void draw_log_screen(Ui* ui) {
     ui_end(ui);
 }
 
+/* One visual language for all long-running operations. Progress is supplied
+ * by the existing callers; unknown totals never masquerade as percentages. */
+static void operation601(Ui*u,const char*operation,const char*title,const char*step,const char*metric,int percent,uint64_t motion,int glyph,u32 accent,bool cancellable){
+    if(!u)return;
+    ui_begin(u);touch_targets_clear();
+    ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
+    if(g_app_icon_pixels)ui_image_rounded(u,32,22,58,58,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
+    else ds_icon(u,44,35,20,COLOR_ACCENT);
+    ui_text(u,104,26,"AllNROStore",28,COLOR_TEXT);
+    ui_text(u,105,58,"v" APP_VERSION,15,COLOR_MUTED);
+    if(g_batch_active){char batch[64];snprintf(batch,sizeof batch,"Queue  %d / %d",g_batch_index,g_batch_total);draw_pill(u,1030,28,218,44,COLOR_CARD_HOVER,COLOR_PANEL,batch,16,COLOR_TEXT);}
+    const int x=136,y=125,w=1008,h=476;
+    ui_rect_rounded(u,x+4,y+9,w,h,28,RGBA8(0,0,0,90));
+    glass6(u,x,y,w,h,28,COLOR_CARD_HOVER,COLOR_PANEL);
+    glass6(u,x+34,y+33,80,80,21,COLOR_ACCENT_DIM,COLOR_BACKGROUND);
+    ds_icon(u,x+58,y+57,glyph,accent);
+    ui_text(u,x+132,y+38,operation,17,accent);
+    ui_text_truncated(u,x+132,y+68,title?title:"Package",30,COLOR_TEXT,w-170);
+    ui_text_truncated(u,x+36,y+146,step?step:"Working",19,COLOR_TEXT,w-72);
+    char text[96];
+    if(percent>=0){if(percent>100)percent=100;snprintf(text,sizeof text,"%d%%",percent);}
+    else snprintf(text,sizeof text,"In progress");
+    ui_text(u,x+36,y+198,text,percent>=0?54:31,COLOR_TEXT);
+    if(metric&&metric[0])ui_text_truncated(u,x+356,y+228,metric,17,COLOR_MUTED,w-392);
+    int bx=x+36,by=y+277,bw=w-72,bh=24;
+    ui_rect_rounded(u,bx,by,bw,bh,12,COLOR_BACKGROUND);
+    int fill=percent>=0?(bw*percent/100):bw/5;
+    int offset=percent>=0?0:(int)((motion/32768u)%(uint64_t)(bw-fill+1));
+    if(fill>0){int r=fill<bh?fill/2:12;ui_fill_gradient(u,bx+offset,by,fill,bh,r,lighten_color(accent,25),accent);if(fill>24)ui_rect_rounded(u,bx+offset+8,by+3,fill-16,3,1,RGBA8(255,255,255,50));}
+    ui_text(u,x+36,y+324,cancellable?"You may cancel the current download.":"Keep the console on until the operation finishes.",16,COLOR_MUTED);
+    if(cancellable){draw_pill(u,x+36,y+376,208,52,COLOR_CARD_HOVER,COLOR_BACKGROUND,"B  Cancel",18,COLOR_TEXT);touch_add(x+36,y+376,208,52,TCH_PROGRESS_CANCEL,0);}
+    ui_end(u);
+}
 static void draw_confirm(Ui* ui) {
     if (!ui)
         return;
@@ -3054,9 +3087,9 @@ static void draw_confirm(Ui* ui) {
     const int card_h = 360;
     ui_rect_rounded(ui, card_x + 6, card_y + 10, card_w, card_h, 30, RGBA8(0, 0, 0, 80));
     glass6(ui,card_x,card_y,card_w,card_h,30,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_rect_rounded_outline(ui, card_x, card_y, card_w, card_h, 30, 1, COLOR_OUTLINE);
+    
     ui_fill_gradient(ui, card_x + 28, card_y + 28, 52, 52, 16, COLOR_ACCENT, COLOR_ACCENT_ALT);
-    ui_text(ui, card_x + 46, card_y + 42, "?", 24, RGBA8(12, 14, 24, 255));
+    ds_icon(ui,card_x+38,card_y+38,g_confirm_action==CONFIRM_DELETE_APP?19:g_confirm_action==CONFIRM_SELF_UPDATE||g_confirm_action==CONFIRM_UPDATE_ALL?20:21,pill_text_color(COLOR_ACCENT,COLOR_ACCENT_ALT));
     ui_text(ui, card_x + 94, card_y + 34, subtitle[0] ? subtitle : "Confirm", 13, COLOR_ACCENT);
     ui_text_truncated(ui, card_x + 94, card_y + 56, message, 24, COLOR_TEXT, card_w - 130);
 
@@ -3085,12 +3118,13 @@ static void draw_confirm(Ui* ui) {
     const int yes_x = card_x + card_w - 36 - 150 - 12 - 150;
     const int no_x = card_x + card_w - 36 - 150;
     const int btn_y = card_y + card_h - 74;
+    const char*yes_label=g_confirm_action==CONFIRM_DELETE_APP||g_confirm_action==CONFIRM_DELETE_LOG?"Delete":g_confirm_action==CONFIRM_SELF_UPDATE||g_confirm_action==CONFIRM_UPDATE_ALL?"Update":g_confirm_action==CONFIRM_RESTART_SELF_UPDATE?"Restart":"Confirm";
     if (g_confirm_yes) {
-        draw_pill(ui, yes_x, btn_y, 150, 44, COLOR_ACCENT, COLOR_ACCENT_ALT, "Yes", 16, RGBA8(255,255,255,255));
-        draw_pill_outline(ui, no_x, btn_y, 150, 44, "No", 16, COLOR_OUTLINE, COLOR_MUTED);
+        draw_pill(ui, yes_x, btn_y, 150, 44, COLOR_ACCENT, COLOR_ACCENT_ALT, yes_label, 16, RGBA8(255,255,255,255));
+        draw_pill_outline(ui, no_x, btn_y, 150, 44, "Cancel", 16, COLOR_OUTLINE, COLOR_MUTED);
     } else {
-        draw_pill_outline(ui, yes_x, btn_y, 150, 44, "Yes", 16, COLOR_OUTLINE, COLOR_MUTED);
-        draw_pill(ui, no_x, btn_y, 150, 44, COLOR_ACCENT, COLOR_ACCENT_ALT, "No", 16, RGBA8(255,255,255,255));
+        draw_pill_outline(ui, yes_x, btn_y, 150, 44, yes_label, 16, COLOR_OUTLINE, COLOR_MUTED);
+        draw_pill(ui, no_x, btn_y, 150, 44, COLOR_ACCENT, COLOR_ACCENT_ALT, "Cancel", 16, RGBA8(255,255,255,255));
     }
     touch_add(yes_x, btn_y, 150, 44, TCH_CONFIRM_YES, 0);
     touch_add(no_x, btn_y, 150, 44, TCH_CONFIRM_NO, 0);
@@ -3202,57 +3236,15 @@ static void manual_self_update_check(void) {
     draw_settings(g_ui);
 }
 
-static void draw_self_update_progress(const char* state_text) {
-    Ui* ui = g_ui;
-    if (!ui)
-        return;
-    const u64 freq = armGetSystemTickFreq();
-    const u64 elapsed_ticks = g_su_start_tick ? svcGetSystemTick() - g_su_start_tick : 0;
-    const unsigned long long elapsed_ds = freq ? (unsigned long long)(elapsed_ticks * 10 / freq) : 0;
-    int percent = 0;
-    if (g_su_total > 0) {
-        percent = (int)(g_su_received * 100 / g_su_total);
-        if (percent > 100)
-            percent = 100;
-    }
-    ui_begin(ui);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND, COLOR_BACKGROUND_ALT);
-    const int panel_w = 760;
-    const int panel_h = 330;
-    const int panel_x = (UI_WIDTH - panel_w) / 2;
-    const int panel_y = (UI_HEIGHT - panel_h) / 2;
-    ui_rect_rounded(ui, panel_x + 6, panel_y + 10, panel_w, panel_h, 24, RGBA8(0, 0, 0, 80));
-    ui_fill_gradient(ui, panel_x, panel_y, panel_w, panel_h, 24,
-                     COLOR_CARD_HOVER, COLOR_PANEL);
-    ui_rect_rounded_outline(ui, panel_x, panel_y, panel_w, panel_h, 24, 1, COLOR_OUTLINE);
-    const char* title = "Updating All NRO Store";
-    const int title_w = ui_text_width(ui, title, 24);
-    ui_text(ui, panel_x + (panel_w - title_w) / 2, panel_y + 30, title, 24, COLOR_TEXT);
-    char line[192];
-    snprintf(line, sizeof(line), "Version %s", g_self_update_version);
-    const int version_w = ui_text_width(ui, line, 15);
-    ui_text(ui, panel_x + (panel_w - version_w) / 2, panel_y + 72, line, 15, COLOR_MUTED);
-    const int bar_x = panel_x + 60;
-    const int bar_y = panel_y + 118;
-    const int bar_w = panel_w - 120;
-    const int bar_h = 26;
-    ui_rect_rounded(ui, bar_x, bar_y, bar_w, bar_h, 13, RGBA8(10, 12, 24, 255));
-    const int fill_w = g_su_total > 0 ? bar_w * percent / 100 : bar_w / 2;
-    if (fill_w > 0)
-        ui_rect_rounded(ui, bar_x, bar_y, fill_w, bar_h, 13, COLOR_ACCENT);
-    if (g_su_total > 0)
-        snprintf(line, sizeof(line), "%d%%   %.1f MB / %.1f MB", percent,
-                 (double)g_su_received / 1048576.0, (double)g_su_total / 1048576.0);
-    else
-        snprintf(line, sizeof(line), "%.1f MB downloaded", (double)g_su_received / 1048576.0);
-    const int info_w = ui_text_width(ui, line, 16);
-    ui_text(ui, panel_x + (panel_w - info_w) / 2, bar_y + 42, line, 16, COLOR_TEXT);
-    snprintf(line, sizeof(line), "Elapsed %llu.%llus", elapsed_ds / 10, elapsed_ds % 10);
-    const int elapsed_w = ui_text_width(ui, line, 14);
-    ui_text(ui, panel_x + (panel_w - elapsed_w) / 2, bar_y + 70, line, 14, COLOR_MUTED);
-    const int state_w = ui_text_width(ui, state_text, 17);
-    ui_text(ui, panel_x + (panel_w - state_w) / 2, panel_y + panel_h - 48, state_text, 17, COLOR_ACCENT);
-    ui_end(ui);
+static void draw_self_update_progress(const char*state_text){
+    const u64 freq=armGetSystemTickFreq();
+    const u64 elapsed=g_su_start_tick?svcGetSystemTick()-g_su_start_tick:0;
+    char title[128],metric[192];
+    snprintf(title,sizeof title,"Update to %s",g_self_update_version);
+    int pct=g_su_total?(int)(100.0*(double)g_su_received/(double)g_su_total):-1;
+    if(g_su_total)snprintf(metric,sizeof metric,"%.1f / %.1f MiB   |   %.1f s",(double)g_su_received/1048576.0,(double)g_su_total/1048576.0,freq?(double)elapsed/freq:0.0);
+    else snprintf(metric,sizeof metric,"%.1f MiB   |   %.1f s",(double)g_su_received/1048576.0,freq?(double)elapsed/freq:0.0);
+    operation601(g_ui,"SYSTEM UPDATE",title,state_text,metric,pct,g_su_received,18,COLOR_ACCENT,false);
 }
 
 static void self_update_progress(unsigned long long received, unsigned long long total, void* user) {
@@ -3835,67 +3827,12 @@ static void progress_gif_begin(void) {
         g_progress_gif_loaded = true;
 }
 
-static void draw_download_progress(Ui* ui, const char* title,
-                                   unsigned long long received,
-                                   unsigned long long total) {
-    if (!ui)
-        return;
-    ui_begin(ui);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND, COLOR_BACKGROUND_ALT);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, 140, 0, COLOR_ACCENT_DIM, COLOR_BACKGROUND);
-
-    ui_fill_gradient(ui, 28, 28, 56, 56, 16, COLOR_ACCENT, COLOR_ACCENT_ALT);
-    for(int i=0;i<3;i++)ui_rect_rounded(ui,41+i*11,39+(2-i)*6,7,18+i*6,3,COLOR_BACKGROUND);
-    ui_text(ui, 98, 34, APP_BRAND, 18, COLOR_TEXT);
-    ui_text(ui, 98, 58, "Downloading package", 12, COLOR_MUTED);
-
-    if (g_batch_active) {
-        char batch[64];
-        snprintf(batch, sizeof(batch), "Batch %d / %d", g_batch_index, g_batch_total);
-        draw_pill_outline(ui, UI_WIDTH - 188, 40, 160, 34, batch, 12, COLOR_OUTLINE, COLOR_ACCENT);
-    }
-
-    const int card_x = 72;
-    const int card_y = 150;
-    const int card_w = UI_WIDTH - 144;
-    const int card_h = 360;
-    ui_rect_rounded(ui, card_x + 4, card_y + 8, card_w, card_h, 28, RGBA8(0, 0, 0, 70));
-    glass6(ui,card_x,card_y,card_w,card_h,28,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_rect_rounded_outline(ui, card_x, card_y, card_w, card_h, 28, 1, COLOR_OUTLINE);
-
-    ui_text(ui, card_x + 36, card_y + 34, "TRANSFER", 11, RGBA8(104, 116, 146, 255));
-    ui_text_truncated(ui, card_x + 36, card_y + 64, title ? title : "Package", 28, COLOR_TEXT, card_w - 72);
-    ui_text(ui, card_x + 36, card_y + 108, "Keep the console on. You can cancel with B.", 14, COLOR_MUTED);
-
-    const int bar_x = card_x + 36;
-    const int bar_y = card_y + 190;
-    const int bar_width = card_w - 72;
-    const int bar_height = 20;
-    ui_rect_rounded(ui, bar_x, bar_y, bar_width, bar_height, 10, RGBA8(255, 255, 255, 14));
-    if (total) {
-        unsigned long long percent = received * 100 / total;
-        if (percent > 100) percent = 100;
-        const int filled = (int)((unsigned long long)bar_width * percent / 100);
-        if (filled > 0)
-            ui_fill_gradient(ui, bar_x, bar_y, filled, bar_height, 10, COLOR_ACCENT, COLOR_ACCENT_ALT);
-        char line[128];
-        snprintf(line, sizeof(line), "%llu%%", percent);
-        ui_text(ui, bar_x, bar_y - 34, line, 24, COLOR_TEXT);
-        snprintf(line, sizeof(line), "%.1f / %.1f MB", (double)received / (1024.0 * 1024.0), (double)total / (1024.0 * 1024.0));
-        ui_text(ui, bar_x + 86, bar_y - 28, line, 14, COLOR_MUTED);
-    } else {
-        const int filled = bar_width / 4;
-        const int travel = bar_width - filled;
-        const int offset = (int)((received / 32768) % (unsigned long long)(travel + 1));
-        ui_fill_gradient(ui, bar_x + offset, bar_y, filled, bar_height, 10, COLOR_ACCENT, COLOR_ACCENT_ALT);
-        char line[96];
-        snprintf(line, sizeof(line), "%.1f MB downloaded", (double)received / (1024.0 * 1024.0));
-        ui_text(ui, bar_x, bar_y - 30, line, 16, COLOR_TEXT);
-    }
-
-    draw_pill_outline(ui, card_x + 36, card_y + 272, 150, 38, "B  Cancel", 13, COLOR_OUTLINE, COLOR_TEXT);
-    ui_text(ui, card_x + 210, card_y + 282, "Download continues in foreground for safety.", 12, COLOR_MUTED);
-    ui_end(ui);
+static void draw_download_progress(Ui*ui,const char*title,unsigned long long received,unsigned long long total){
+    char metric[128];
+    if(total)snprintf(metric,sizeof metric,"%.1f / %.1f MiB",(double)received/1048576.0,(double)total/1048576.0);
+    else snprintf(metric,sizeof metric,"%.1f MiB received",(double)received/1048576.0);
+    int pct=total?(int)(100.0*(double)received/(double)total):-1;
+    operation601(ui,"DOWNLOAD",title,"Receiving package",metric,pct,received,20,COLOR_ACCENT,true);
 }
 
 static void download_progress_callback(unsigned long long received,
@@ -3969,6 +3906,8 @@ static int run_download(DownloadJob* job, PadState* pad) {
             if (hidKeyboardStateGetKey(&keyboard, HidKeyboardKey_Escape))
                 g_quit = true;
         }
+        int tx,ty;
+        if(touch_poll(&tx,&ty)){const TouchRegion*r=touch_hit(tx,ty);if(r&&r->kind==TCH_PROGRESS_CANCEL)job->cancel=true;}
         const u64 now = svcGetSystemTick();
         if (!last_draw || now - last_draw >= frequency / 12) {
             draw_download_progress(g_ui, job->title, job->received, job->total);
@@ -3992,98 +3931,18 @@ static bool is_plain_github_repo(const char* url) {
            !strstr(url, ".txz") && !strstr(url, ".nro");
 }
 
-static void draw_install_progress(Ui* ui, const char* title, const char* step,
-                                  int percent) {
-    if (!ui)
-        return;
-    ui_begin(ui);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND, COLOR_BACKGROUND_ALT);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, 140, 0, RGBA8(22, 46, 40, 255), COLOR_BACKGROUND);
-
-    ui_fill_gradient(ui, 28, 28, 56, 56, 16, COLOR_GREEN, COLOR_REINSTALL);
-    ui_text(ui, 48, 44, "+", 28, RGBA8(10, 24, 24, 255));
-    ui_text(ui, 98, 34, APP_BRAND, 18, COLOR_TEXT);
-    ui_text(ui, 98, 58, "Installing / updating", 12, COLOR_MUTED);
-    if (g_batch_active) {
-        char batch[64];
-        snprintf(batch, sizeof(batch), "Batch %d / %d", g_batch_index, g_batch_total);
-        draw_pill_outline(ui, UI_WIDTH - 188, 40, 160, 34, batch, 12, COLOR_OUTLINE, COLOR_GREEN);
-    }
-
-    const int card_x = 72;
-    const int card_y = 150;
-    const int card_w = UI_WIDTH - 144;
-    const int card_h = 340;
-    ui_rect_rounded(ui, card_x + 4, card_y + 8, card_w, card_h, 28, RGBA8(0, 0, 0, 70));
-    glass6(ui,card_x,card_y,card_w,card_h,28,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_rect_rounded_outline(ui, card_x, card_y, card_w, card_h, 28, 1, RGBA8(60, 120, 110, 120));
-
-    ui_text(ui, card_x + 36, card_y + 34, "INSTALL", 11, RGBA8(104, 146, 136, 255));
-    ui_text_truncated(ui, card_x + 36, card_y + 64, title ? title : "Package", 28, COLOR_TEXT, card_w - 72);
-    ui_text_truncated(ui, card_x + 36, card_y + 110, step ? step : "Working...", 15, COLOR_MUTED, card_w - 72);
-
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    if (g_batch_active && g_batch_total > 0)
-        percent = (g_batch_completed * 100 + percent) / g_batch_total;
-    if (percent > 100) percent = 100;
-    const int bar_x = card_x + 36;
-    const int bar_y = card_y + 200;
-    const int bar_width = card_w - 72;
-    const int bar_height = 20;
-    ui_rect_rounded(ui, bar_x, bar_y, bar_width, bar_height, 10, RGBA8(255, 255, 255, 14));
-    ui_fill_gradient(ui, bar_x, bar_y, bar_width * percent / 100, bar_height, 10, COLOR_GREEN, COLOR_REINSTALL);
-    char line[64];
-    snprintf(line, sizeof(line), "%d%%", percent);
-    ui_text(ui, bar_x, bar_y - 34, line, 24, COLOR_TEXT);
-    ui_end(ui);
+static void draw_install_progress(Ui*ui,const char*title,const char*step,int percent){
+    if(percent<0)percent=0;if(percent>100)percent=100;
+    if(g_batch_active&&g_batch_total>0)percent=(g_batch_completed*100+percent)/g_batch_total;
+    operation601(ui,"INSTALL / UPDATE",title,step,"Writing application files",percent,0,21,COLOR_GREEN,false);
 }
 
-static void draw_uninstall_progress(Ui* ui, const char* title, int current, int total,
-                                    const char* path) {
-    if (!ui)
-        return;
-    ui_begin(ui);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, UI_HEIGHT, 0, COLOR_BACKGROUND, COLOR_BACKGROUND_ALT);
-    ui_fill_gradient(ui, 0, 0, UI_WIDTH, 140, 0, RGBA8(62, 28, 36, 255), COLOR_BACKGROUND);
-
-    ui_fill_gradient(ui, 28, 28, 56, 56, 16, COLOR_RED, RGBA8(255, 120, 140, 255));
-    ui_text(ui, 48, 42, "X", 24, RGBA8(30, 10, 14, 255));
-    ui_text(ui, 98, 34, APP_BRAND, 18, COLOR_TEXT);
-    ui_text(ui, 98, 58, "Removing files", 12, COLOR_MUTED);
-
-    const int card_x = 72;
-    const int card_y = 150;
-    const int card_w = UI_WIDTH - 144;
-    const int card_h = 320;
-    ui_rect_rounded(ui, card_x + 4, card_y + 8, card_w, card_h, 28, RGBA8(0, 0, 0, 70));
-    ui_fill_gradient(ui, card_x, card_y, card_w, card_h, 28, RGBA8(46, 28, 36, 255), RGBA8(26, 20, 28, 255));
-    ui_rect_rounded_outline(ui, card_x, card_y, card_w, card_h, 28, 1, RGBA8(120, 70, 80, 120));
-
-    ui_text(ui, card_x + 36, card_y + 34, "DELETE", 11, RGBA8(180, 120, 130, 255));
-    ui_text_truncated(ui, card_x + 36, card_y + 64, title ? title : "Package", 28, COLOR_TEXT, card_w - 72);
-    char step[320];
-    const char* base = path ? strrchr(path, '/') : NULL;
-    base = base ? base + 1 : path;
-    if (base && base[0])
-        snprintf(step, sizeof(step), "%d / %d  %s", current, total, base);
-    else
-        snprintf(step, sizeof(step), "%d / %d", current, total);
-    ui_text_truncated(ui, card_x + 36, card_y + 110, step, 14, COLOR_MUTED, card_w - 72);
-
-    const int bar_x = card_x + 36;
-    const int bar_y = card_y + 200;
-    const int bar_width = card_w - 72;
-    const int bar_height = 20;
-    ui_rect_rounded(ui, bar_x, bar_y, bar_width, bar_height, 10, RGBA8(255, 255, 255, 14));
-    int percent = total > 0 ? current * 100 / total : 0;
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    ui_fill_gradient(ui, bar_x, bar_y, bar_width * percent / 100, bar_height, 10, COLOR_RED, RGBA8(255, 150, 120, 255));
-    char line[64];
-    snprintf(line, sizeof(line), "%d%%", percent);
-    ui_text(ui, bar_x, bar_y - 34, line, 24, COLOR_TEXT);
-    ui_end(ui);
+static void draw_uninstall_progress(Ui*ui,const char*title,int current,int total,const char*path){
+    char metric[96];snprintf(metric,sizeof metric,"%d / %d entries",current,total);
+    const char*base=path?strrchr(path,'/'):NULL;base=base?base+1:path;
+    int percent=total>0?(int)(100.0*(double)current/total):0;
+    if(percent<0)percent=0;
+    operation601(ui,"REMOVE",title,base&&base[0]?base:"Removing application files",metric,percent,0,19,COLOR_RED,false);
 }
 
 typedef struct {
