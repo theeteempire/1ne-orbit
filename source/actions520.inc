@@ -44,7 +44,7 @@ static bool fm_action(int action){
             int i=0;while(i<(int)g_files.count&&!text_contains_nocase(g_files.entries[i].name,query))i++;
             if(i<(int)g_files.count){g_workspace_selected=i;fm_focus();}else set_status("No match in this folder.");
         }
-    }else if(action==25){fm_grid=!fm_grid;fm_focus();}
+    }else if(action==25){fm_split=false;fm_grid=!fm_grid;fm_focus();}
     else if(action==23||action==27){
         fm_move=action==23;fm_clip_count=0;
         snprintf(fm_source,sizeof fm_source,"%s",g_files.relative);

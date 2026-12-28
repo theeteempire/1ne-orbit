@@ -1,17 +1,25 @@
 /* Full-width library. All controls dispatch the original store actions. */
 static void gallery_button(Ui*u,int x,int y,int w,const char*label,TouchKind kind,int id,bool active){
-    ui_rect_rounded(u,x,y,w,42,13,active?COLOR_ACCENT:COLOR_PANEL);
-    ui_text(u,x+(w-ui_text_width(u,label,15))/2,y+12,label,15,active?pill_text_color(COLOR_ACCENT,COLOR_ACCENT):COLOR_TEXT);
+    button6(u,x,y,w,42,active?COLOR_ACCENT:COLOR_CARD_HOVER,active?COLOR_ACCENT:COLOR_PANEL);
+    int k=kind==TCH_WORKSPACE?17:kind==TCH_TRANSFER_TOGGLE?13:kind==TCH_NAV_SETTINGS?6:
+        kind==TCH_FOOTER_FIND?15:kind==TCH_FOOTER_DELETE?19:kind==TCH_FOOTER_SELECT?21:
+        kind==TCH_FOOTER_UPDATE_ALL?20:kind==TCH_FOOTER_VERSIONS?10:kind==TCH_LAYOUT?(id==3?18:id==2?13:id==1?17:22):0;
+    int font=ui_text_width(u,label,15)+46>w?13:15;
+    int left=x+(w-ui_text_width(u,label,font)-38)/2;
+    u32 ink=active?pill_text_color(COLOR_ACCENT,COLOR_ACCENT):COLOR_TEXT;
+    ds_icon(u,left,y+5,k,active?ink:kind==TCH_FOOTER_DELETE?COLOR_RED:COLOR_ACCENT);
+    ui_text(u,left+38,y+12,label,font,ink);
     touch_add(x,y,w,42,kind,id);
 }
 static void gallery(Ui*u,int total,int first){
-    ui_clear(u,COLOR_BACKGROUND);
+    ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     char buf[128];
     for(int j=0;j<3;j++)ui_rect_rounded(u,29+j*11,21+(2-j)*6,8,19+j*6,4,j==1?COLOR_ACCENT_ALT:COLOR_ACCENT);
     ui_text(u,76,21,"AllNROStore",25,COLOR_TEXT);
     gallery_button(u,283,14,146,"Workspace",TCH_WORKSPACE,0,false);
     gallery_button(u,440,14,115,"Transfer",TCH_TRANSFER_TOGGLE,0,false);
     gallery_button(u,566,14,106,"Settings",TCH_NAV_SETTINGS,0,false);
+    gallery_button(u,683,14,132,"Sync",TCH_LAYOUT,3,false);
     gallery_button(u,826,14,122,"Details",TCH_LAYOUT,0,false);
     gallery_button(u,959,14,113,"List view",TCH_FOOTER_VIEW,0,false);
     gallery_button(u,1083,14,168,g_search[0]?"Edit search":"Search",TCH_FOOTER_FIND,0,true);
@@ -40,10 +48,12 @@ static void gallery(Ui*u,int total,int first){
         ui_rect_rounded(u,x,y,398,242,22,COLOR_CARD);
         if(y+242<=128||y>=640)continue;
         ui_fill_gradient(u,x,y,398,128,21,focus?COLOR_ACCENT_DIM:COLOR_CARD_HOVER,COLOR_CARD);
+        ui_rect(u,x+23,y+2,352,1,RGBA8(255,255,255,62));
+        int phase=g_settings.animations&&focus?(int)(g_scroll_pixels*.08f):0;
         for(int j=0;j<11;j++){
             int last=0;
             for(int t=0;t<=38;t++){
-                int v=61+j*4+(int)(sinf(t*.14f+cat*.63f+j*.094f)*17);
+                int v=61+j*4+(int)(sinf(t*.14f+cat*.63f+phase*.1f+j*.094f)*17);
                 if(t)ui_line(u,x+122+(t-1)*7,y+last,x+122+t*7,y+v,1,j==5?tint:COLOR_OUTLINE);
                 last=v;
             }

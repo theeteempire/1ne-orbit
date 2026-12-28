@@ -122,8 +122,8 @@ jobs:
 
 
 
-  publish-gold:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v5.2.5-gold'
+  publish-v6:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v6.0.0'
     needs: [tests, build]
     runs-on: ubuntu-latest
     permissions:
@@ -142,17 +142,17 @@ jobs:
           grep -Fx "source_sha=$SOURCE_SHA" build-provenance.txt
           sha256sum -c SHA256SUMS.txt
           test -s allnrostore.nro
-      - name: Publish official v5.2.5
+      - name: Publish official v6.0.0
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -eu
-          if gh release view v5.2.5 >/dev/null 2>&1; then
-            echo "v5.2.5 already exists; refusing to replace it."
+          if gh release view v6.0.0 >/dev/null 2>&1; then
+            echo "v6.0.0 already exists; refusing to replace it."
             exit 1
           fi
-          gh release create v5.2.5 release/allnrostore.nro release/SHA256SUMS.txt release/build-provenance.txt \
-            --target "$SOURCE_SHA" --title "AllNROStore v5.2.5 — Gold" \
-            --notes "New LTR workspace, file manager and settings; safe versioned cache cleanup; integrated Windows USB ETW diagnostics; multi-source catalog refresh and preservation of existing store functionality. USB RX uses 8 MiB. Host CI passed; physical Switch 2 / Windows large-file throughput and touch appearance still require hardware validation."
+          gh release create v6.0.0 release/allnrostore.nro release/SHA256SUMS.txt release/build-provenance.txt \
+            --target "$SOURCE_SHA" --latest --title "AllNROStore v6.0.0 — Gallery" \
+            --notes "Full-width Gallery with classic details and list options, illustrated touch controls, Workspace, split folder preview and swap, queue paging, Settings update center and fewer legacy SD reads. Preserves native USB and Wi-Fi transfer engines and speed graphs. Wi-Fi defaults to open LAN for fresh installs. Devices on the same subnet can manage files. Enable password protection on shared networks. Built and checked in CI. Touch, throughput and startup timing require hardware validation."

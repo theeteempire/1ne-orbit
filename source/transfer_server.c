@@ -1128,7 +1128,7 @@ static void handle_index(int fd) {
      * without modifying its upload / download implementation. */
     static const char link[] = "<a href='/diagnostics/windows.cmd' download style='display:inline-flex;align-items:center;color:#8dc4ff;padding:9px 14px;text-decoration:none;font-weight:700'>USB Diagnostics (Windows)</a>";
     static const char old_version[] = "v4.0.2";
-    static const char new_version[] = "v5.3.0";
+    static const char new_version[] = "v6.0.0";
     const unsigned char* data = transfer_page_html;
     size_t len = transfer_page_html_size, offset = 0, version = len;
     const char* marker = "<span class=\"meta\" id=\"free\">";
