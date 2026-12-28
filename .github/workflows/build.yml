@@ -38,6 +38,8 @@ jobs:
           ./test_cache_cleanup
           cc -std=gnu11 -Itests/wifi_host -Isource tests/test_wifi.c source/web_guard.c source/transfer_page.c -pthread -o test_wifi
           timeout 10 ./test_wifi
+      - name: Native UI route regression
+        run: python3 tests/test_ui601.py
       - name: Large MTP boundary tests (host only)
         run: make -C tests mtp-large
 

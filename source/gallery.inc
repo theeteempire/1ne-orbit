@@ -98,8 +98,8 @@ static void nav_draw601(Ui*u){
         gallery_button(u,48+j%2*197,y+j/2*49,188,kCategoryNames[i],TCH_NAV_PICK,idx,g_sidebar_selected==idx);
     }
     y=491;
-    const char*shortcuts[]={"Connections","Search","Change view","Settings","Workspace"};
-    for(int i=0;i<5;i++)gallery_button(u,48+i%2*197,y+i/2*49,188,shortcuts[i],TCH_NAV_PICK,SIDEBAR_NAV_SYNC+i,g_sidebar_selected==SIDEBAR_NAV_SYNC+i);
+    const char*shortcuts[]={"Connections","Search","Change view","Settings","Workspace","Load icons"};
+    for(int i=0;i<6;i++)gallery_button(u,48+i%2*197,y+i/2*49,188,shortcuts[i],TCH_NAV_PICK,SIDEBAR_NAV_SYNC+i,g_sidebar_selected==SIDEBAR_NAV_SYNC+i);
     ui_text(u,55,655,"A Select   B Close",14,COLOR_MUTED);
 }
 static void gallery(Ui*u,int total,int first){
@@ -115,7 +115,7 @@ static void gallery(Ui*u,int total,int first){
     gallery_button(u,566,14,106,"Settings",TCH_NAV_SETTINGS,0,false);
     gallery_button(u,683,14,132,"Sync",TCH_LAYOUT,3,false);
     gallery_button(u,826,14,122,gallery_details?"Hide info":"Details",TCH_LAYOUT,0,gallery_details);
-    gallery_button(u,959,14,113,g_list_view?"Grid":"List view",TCH_FOOTER_VIEW,0,g_list_view);
+    gallery_button(u,959,14,113,library_list6()?"Grid":"List view",TCH_FOOTER_VIEW,0,g_list_view);
     gallery_button(u,1083,14,168,g_search[0]?"Edit search":"Search",TCH_FOOTER_FIND,0,true);
     ui_rect(u,28,69,1224,1,COLOR_OUTLINE);
     const char* labels[]={"All apps","Installed","Updates","Favorites","Discover"};
