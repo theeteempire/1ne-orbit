@@ -5,6 +5,7 @@ static TransferJobInfo cm_archive[TS_MAX_JOBS];
 static int cm_archive_count;
 static int cm_scroll[2][4],cm_section,cm_pending=-1,cm_wait=-1;
 static bool cm_expanded,cm_confirm;
+static bool cm_interrupt_wifi;
 static int cm_max_scroll,cm_list_y;
 static char cm_logs[96][256];
 static int cm_log_count,cm_loaded_tab=-1;
@@ -18,8 +19,15 @@ static void cm_save_wifi(void){
     memmove(cm_archive+n,cm_archive,keep*sizeof cm_archive[0]);
     memcpy(cm_archive,snap.jobs,n*sizeof cm_archive[0]);cm_archive_count=n+keep;
 }
+static bool cm_wifi_busy(void){
+    if(!g_transfer_server)return false;
+    transfer_server_get_status(g_transfer_server,&cm_wifi);
+    if(cm_wifi.active_transfers>0)return true;
+    for(int i=0;i<cm_wifi.job_count;i++)if(cm_wifi.jobs[i].active&&!cm_wifi.jobs[i].done&&!cm_wifi.jobs[i].failed)return true;
+    return false;
+}
 static bool cm_busy(void){
-    if(g_transfer_server){transfer_server_get_status(g_transfer_server,&cm_wifi);if(cm_wifi.active_transfers>0)return true;}
+    if(cm_wifi_busy())return true;
     if(mtp_server_running()){mtp_server_get_status(&g_mtp_status);return g_mtp_status.direction!=0||g_mtp_status.state==ST_TRANSFER;}
     return false;
 }
@@ -27,13 +35,22 @@ static void cm_switch(int target){
     if(catalog_sync_active()){cm_wait=target;set_status("Connection change queued after catalog sync.");return;}
     /* Atomically prevent new Wi-Fi requests before relinquishing its SD access. */
     if(g_transfer_server&&target!=0&&!transfer_server_pause_for_store(g_transfer_server)){
-        cm_wait=target;return;
+        if(target==1){cm_pending=target;cm_interrupt_wifi=true;cm_confirm=true;cm_wait=-1;}
+        else cm_wait=target;
+        return;
     }
-    if(cm_busy()){cm_wait=target;transfer_server_resume(g_transfer_server);return;}
+    if(cm_busy()){
+        transfer_server_resume(g_transfer_server);
+        if(target==1&&g_transfer_server){cm_pending=target;cm_interrupt_wifi=true;cm_confirm=true;cm_wait=-1;}
+        else cm_wait=target;
+        return;
+    }
     cm_wait=-1;wifi_pending=false;wifi_boot_retry=false;startup_handled=true;
     if(target==1){
         if(!mtp_server_running())toggle_usb_mode();
         if(mtp_server_running())g_transfer_tab=1;
+        else if(g_transfer_server)g_transfer_tab=0;
+        else g_transfer_tab=1; /* expose the actual startup error and retry button */
     }else{
         if(mtp_server_running()){
             g_wifi_paused_for_usb=false;g_transfer_enabled=false;toggle_usb_mode();
@@ -51,8 +68,26 @@ static void cm_request(int target){
         cm_wait=-1;g_transfer_tab=target;return;
     }
     if(cm_wait>=0||cm_wait==-2)cm_wait=-1;
-    if(cm_busy()){cm_pending=target;cm_confirm=true;return;}
+    if(cm_busy()){cm_pending=target;cm_interrupt_wifi=target==1&&g_transfer_server;cm_confirm=true;return;}
     cm_switch(target);
+}
+static void cm_accept_change(void){
+    if(cm_interrupt_wifi&&cm_pending==1&&g_transfer_server){
+        /* The user explicitly accepted interruption. Archive incomplete jobs
+         * as failed; shutdown and join every Wi-Fi worker before MTP starts.
+         * Do not auto-delete partial files (paired mode can overwrite files). */
+        cm_save_wifi();
+        for(int i=0;i<cm_archive_count;i++){
+            TransferJobInfo*j=&cm_archive[i];
+            if(j->active){j->active=0;j->done=0;j->failed=1;}
+        }
+        transfer_server_stop(g_transfer_server);g_transfer_server=NULL;
+        g_wifi_paused_for_usb=true;wifi_pending=false;wifi_boot_retry=false;
+        log_event("Wi-Fi stopped by explicit USB switch; incomplete files may remain");
+        cm_interrupt_wifi=false;cm_wait=-1;
+        cm_switch(1);return;
+    }
+    cm_interrupt_wifi=false;cm_wait=cm_pending;
 }
 static void cm_tick(void){
     static u64 tick;
@@ -67,8 +102,8 @@ static void cm_open(int tab,bool activate){
     else g_transfer_tab=mtp_server_running()?1:g_transfer_server?0:tab;
 }
 static void cm_button(Ui*u,int x,int y,int w,const char*label,int glyph,int action,bool selected){
-    u32 ink=selected?pill_text_color(COLOR_ACCENT,COLOR_ACCENT_ALT):COLOR_TEXT;
-    button6(u,x,y,w,42,selected?COLOR_ACCENT:COLOR_CARD_HOVER,selected?COLOR_ACCENT_ALT:COLOR_PANEL);
+    u32 ink=COLOR_TEXT;
+    command_surface6(u,x,y,w,42,selected);
     ds_icon(u,x+10,y+5,glyph,selected?ink:COLOR_ACCENT);
     ui_text_truncated(u,x+49,y+12,label,16,ink,w-56);
     touch_add(x,y,w,42,TCH_CONNECTION,action);
@@ -112,8 +147,9 @@ static void cm_progress(Ui*u,int x,int y,int w,const char*name,uint64_t done,uin
 }
 static void cm_draw(Ui*u){
     touch_targets_clear();ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
-    bool usb=g_transfer_tab==1,online=usb?mtp_server_running():g_transfer_server!=NULL;
+    bool usb=g_transfer_tab==1;
     mtp_server_get_status(&g_mtp_status);usb_meter_sample(&g_mtp_status);
+    bool online=usb?g_mtp_status.running:g_transfer_server!=NULL;
     const MtpServerStatus*m=&g_mtp_status;
     memset(&cm_wifi,0,sizeof cm_wifi);if(g_transfer_server)transfer_server_get_status(g_transfer_server,&cm_wifi);
 
@@ -128,13 +164,13 @@ static void cm_draw(Ui*u){
         if(R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))&&ip)snprintf(addr,sizeof addr,"%u.%u.%u.%u",ip&255,(ip>>8)&255,(ip>>16)&255,(ip>>24)&255);
         snprintf(line,sizeof line,"%s:%u  %s%s",addr,7777u,online?(ds_guest?"Open LAN":"Code "):"Offline",online&&!ds_guest?cm_wifi.pair_code:"");
     }
-    ui_text_truncated(u,466,79,line,17,COLOR_TEXT,425);
-    cm_button(u,908,65,164,"Settings",6,4,false);
+    ui_text_truncated(u,466,79,line,17,COLOR_TEXT,385);
+    cm_button(u,860,65,211,"Settings",6,4,false);
     cm_button(u,1084,65,164,cm_wait!=-1?"Cancel wait":online?"Stop":"Start",online?21:3,3,false);
     double rate=usb?(online?g_usb_meter.bps:0):(online?cm_wifi.speed_bps:0);
     int top=117;
     if(!cm_expanded){
-        glass6(u,32,top,1216,112,18,COLOR_CARD_HOVER,COLOR_PANEL);
+        glass6(u,24,top,1232,128,16,COLOR_CARD_HOVER,COLOR_PANEL);
         ui_text(u,52,top+9,"LIVE TRANSFER SPEED",15,COLOR_MUTED);
         snprintf(line,sizeof line,"%.1f",rate/1048576.0);
         ui_text(u,52,top+32,line,44,COLOR_TEXT);
@@ -145,7 +181,7 @@ static void cm_draw(Ui*u){
         snprintf(line,sizeof line,"Avg %.1f  /  Peak %.1f MiB/s",avg/1048576.0,peak/1048576.0);
         ui_text(u,52,top+85,line,14,COLOR_MUTED);
         ui_text(u,1090,top+10,online?(usb?(m->direction?"Transferring":"Ready"):(cm_wifi.active_transfers?"Transferring":"Listening")):"Stopped",15,online?COLOR_GREEN:COLOR_MUTED);
-        int gx=355,gy=top+30,gw=873,gh=65,slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
+        int gx=313,gy=top+29,gw=926,gh=83,slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
         ui_rect_rounded(u,gx,gy,gw,gh,8,COLOR_BACKGROUND);
         for(int i=1;i<4;i++)ui_rect(u,gx,gy+gh*i/4,gw,1,RGBA8(155,182,222,22));
         double scale=peak>(usb?1048576.0:5120000.0)?peak:(usb?1048576.0:5120000.0);
@@ -154,17 +190,22 @@ static void cm_draw(Ui*u){
             double down=usb?g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-samples+i)%USB_HISTORY_SAMPLES]:1000.0*cm_wifi.hist_down[i];
             double up=usb?0:1000.0*cm_wifi.hist_up[i];
             int hd=(int)(down/scale*(gh-8)),hu=(int)(up/scale*(gh-8));
-            if(hd>0)ui_fill_gradient(u,bx,gy+gh-4-hd,bw,hd,hd>3?2:0,usb?COLOR_ACCENT:COLOR_GREEN,usb?COLOR_ACCENT_ALT:COLOR_GREEN);
-            if(hu>0)ui_fill_gradient(u,bx,gy+gh-4-hd-hu,bw,hu,hu>3?2:0,COLOR_ACCENT,COLOR_ACCENT_ALT);
+            int t=slots>1?slot*100/(slots-1):0;
+            u32 lo=t<50?ux_mix(RGBA8(4,187,190,255),RGBA8(0,118,231,255),t*2):ux_mix(RGBA8(0,118,231,255),RGBA8(62,61,218,255),(t-50)*2);
+            u32 hi=t<50?ux_mix(RGBA8(46,251,238,255),RGBA8(43,211,255,255),t*2):ux_mix(RGBA8(43,211,255,255),RGBA8(152,160,255,255),(t-50)*2);
+            if(hd>0&&bw>0){ui_fill_gradient(u,bx,gy+gh-4-hd,bw,hd,hd>4&&bw>4?2:0,hi,lo);
+                if(hd>7&&bw>3)ui_rect(u,bx+1,gy+gh-4-hd+2,bw-2,1,ux_mix(hi,COLOR_TEXT,36));}
+            if(hu>0&&bw>0){ui_fill_gradient(u,bx,gy+gh-4-hd-hu,bw,hu,hu>4&&bw>4?2:0,ux_mix(hi,COLOR_TEXT,26),ux_mix(lo,hi,28));
+                if(hu>7&&bw>3)ui_rect(u,bx+1,gy+gh-4-hd-hu+2,bw-2,1,ux_mix(hi,COLOR_TEXT,52));}
         }
-        glass6(u,32,239,1216,75,17,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,52,245,"CURRENT TRANSFER",12,COLOR_MUTED);
+        glass6(u,24,255,1232,75,16,COLOR_CARD_HOVER,COLOR_PANEL);
+        ui_text(u,52,261,"CURRENT TRANSFER",12,COLOR_MUTED);
         bool moving=false;
-        if(usb&&online&&m->direction){cm_progress(u,52,262,1176,m->name,m->done,m->total,rate,m->direction==1?"To PC":m->direction==2?"To SD":"Copy");moving=true;}
-        if(!usb&&online)for(int i=0;i<cm_wifi.job_count;i++){TransferJobInfo*j=&cm_wifi.jobs[i];if(j->active){cm_progress(u,52,262,1176,j->path[0]?j->path:j->name,j->bytes_done,j->bytes_total,j->bps,j->direction?"To SD":"To PC");moving=true;break;}}
-        if(!moving)ui_text(u,52,273,"No file in progress",20,COLOR_TEXT);
+        if(usb&&online&&m->direction){cm_progress(u,52,278,1176,m->name,m->done,m->total,rate,m->direction==1?"To PC":m->direction==2?"To SD":"Copy");moving=true;}
+        if(!usb&&online)for(int i=0;i<cm_wifi.job_count;i++){TransferJobInfo*j=&cm_wifi.jobs[i];if(j->active){cm_progress(u,52,278,1176,j->path[0]?j->path:j->name,j->bytes_done,j->bytes_total,j->bps,j->direction?"To SD":"To PC");moving=true;break;}}
+        if(!moving)ui_text(u,52,289,"No file in progress",20,COLOR_TEXT);
     }
-    int ly=cm_expanded?117:325;
+    int ly=cm_expanded?117:341;
     glass6(u,32,ly,1216,666-ly,19,COLOR_CARD_HOVER,COLOR_PANEL);
     cm_button(u,48,ly+9,184,"Transfers",0,10,cm_section==0);
     cm_button(u,243,ly+9,196,"Diagnostics",4,12,cm_section==2);
@@ -173,7 +214,14 @@ static void cm_draw(Ui*u){
     cm_button(u,1045,ly+9,187,cm_expanded?"Collapse":"Expand",22,13,false);
     cm_list_y=ly+62;
     int rows=(654-cm_list_y)/34;
-    if(usb||cm_section!=0)cm_load_logs(usb||cm_section==3,cm_section);
+    /* Keep the last snapshot on screen during an active MTP file. The
+     * UI must not compete with the responder for SD reads. */
+    bool logs_deferred=m->running&&(m->direction||m->state==ST_TRANSFER);
+    if(usb||cm_section!=0){
+        int key=((usb||cm_section==3)?3:0)+cm_section;
+        if(!logs_deferred)cm_load_logs(usb||cm_section==3,cm_section);
+        else if(cm_loaded_tab!=key){cm_log_count=0;cm_loaded_tab=-1;}
+    }
     int count=(!usb&&cm_section==0)?cm_wifi.job_count+cm_archive_count:cm_log_count;
     if(cm_section==2){
         if(usb)snprintf(line,sizeof line,"USB %s / state %d / %u files to PC / %u files to SD",mtp_server_link_label(m->link_mps),m->state,m->files_to_pc,m->files_to_switch);
@@ -184,7 +232,7 @@ static void cm_draw(Ui*u){
     if(rows<1)rows=1;
     cm_max_scroll=count>rows?count-rows:0;
     int*pos=&cm_scroll[g_transfer_tab][cm_section];if(*pos<0)*pos=0;if(*pos>cm_max_scroll)*pos=cm_max_scroll;
-    if(!count)ui_text(u,52,cm_list_y+12,"No recorded events",17,COLOR_MUTED);
+    if(!count)ui_text(u,52,cm_list_y+12,logs_deferred?"Logs refresh after this transfer.":"No recorded events",17,COLOR_MUTED);
     for(int i=0;i<rows&&i+*pos<count;i++){
         int idx=i+*pos,y=cm_list_y+i*34;
         ui_rect_rounded(u,48,y,1128,31,7,i%2?COLOR_CARD:COLOR_PANEL);
@@ -212,9 +260,18 @@ static void cm_draw(Ui*u){
         touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,150));
         glass6(u,312,236,656,250,24,COLOR_CARD_HOVER,COLOR_PANEL);
         ui_text(u,342,262,"Transfer in progress",26,COLOR_TEXT);
-        ui_text(u,342,318,"Change connection after the active transfer finishes?",18,COLOR_TEXT);
-        ui_text(u,342,350,"The current file will not be interrupted.",16,COLOR_MUTED);
-        cm_button(u,342,404,270,"Keep connection",23,30,false);
-        cm_button(u,628,404,310,"Confirm change",21,31,true);
+        if(cm_interrupt_wifi){
+            ui_text(u,342,314,"Switch to USB and interrupt the Wi-Fi transfer?",18,COLOR_TEXT);
+            ui_text(u,342,345,"The current transfer will stop. Incomplete files may remain.",15,COLOR_MUTED);
+            cm_button(u,342,404,270,"Keep Wi-Fi  B",23,30,false);
+            button6(u,628,404,310,42,RGBA8(161,49,71,255),RGBA8(109,27,48,255));
+            ui_text(u,665,416,"Stop & switch  A",17,COLOR_TEXT);
+            touch_add(628,404,310,42,TCH_CONNECTION,31);
+        }else{
+            ui_text(u,342,318,"Change connection after the active transfer finishes?",18,COLOR_TEXT);
+            ui_text(u,342,350,"The current file will not be interrupted.",16,COLOR_MUTED);
+            cm_button(u,342,404,270,"Keep connection",23,30,false);
+            cm_button(u,628,404,310,"Confirm change",21,31,true);
+        }
     }
 }

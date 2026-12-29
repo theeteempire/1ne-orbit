@@ -40,6 +40,8 @@ jobs:
           timeout 10 ./test_wifi
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
+      - name: Connection handoff regression
+        run: python3 tests/test_connection602.py
       - name: Catalog refresh regression
         run: python3 tests/test_catalog602.py
       - name: Large MTP boundary tests (host only)

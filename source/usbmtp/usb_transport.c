@@ -67,8 +67,15 @@ static bool g_any_configured;   /* the host configured us at least once */
 static bool g_prefer_generic;   /* the libnx form is the one that enumerates here */
 static bool g_fallback_tried;   /* this session already fell back once */
 static uint64_t g_attached_since_ms; /* host attached but not configured since */
+/* One cold-start retry per explicit MTP session, not per transport reopen. */
+static bool g_cold_retry_pending;
+static uint64_t g_cold_detached_ms;
 
-void tp_set_stop_flag(_Atomic int *flag) { g_stop = flag; }
+void tp_set_stop_flag(_Atomic int *flag) {
+    g_stop = flag;
+    g_cold_retry_pending = flag != NULL;
+    g_cold_detached_ms = 0;
+}
 
 void tp_set_serial(const char *serial)
 {
@@ -816,9 +823,32 @@ int tp_wait_configured(uint32_t timeout_ms)
         if (R_SUCCEEDED(rc) && st == UsbState_Configured) {
             g_was_configured = true;
             g_any_configured = true;
+            g_cold_retry_pending = false; /* never reset an established session */
             g_detached_since_ms = 0;
             refresh_speed();
             return TP_OK;
+        }
+
+        /* When switching modes with a cable already plugged in, the host
+         * can stay Detached instead of requesting enumeration. Once per
+         * explicit start, re-advertise after 4 s continuously detached.
+         * No active URBs, no configured session, and no retry loop when
+         * there is genuinely no cable. close_link retains a 500 ms quiet
+         * interval before the next iteration reopens usb:ds. */
+        if (g_cold_retry_pending && !g_any_configured && g_up &&
+            !g_rd_posted && !g_wr_posted && R_SUCCEEDED(rc) &&
+            st == UsbState_Detached) {
+            uint64_t now = status_now_ms();
+            if (!g_cold_detached_ms) g_cold_detached_ms = now;
+            else if (now - g_cold_detached_ms >= 4000 && !tp_is_configured()) {
+                g_cold_retry_pending = false;
+                g_cold_detached_ms = 0;
+                status_log("USB: initial host enumeration stalled; re-advertising once");
+                tp_reset_link();
+                return TP_TIMEOUT;
+            }
+        } else {
+            g_cold_detached_ms = 0;
         }
 
         /* The console says a host is attached but it never configured us:
@@ -1010,3 +1040,4 @@ int tp_read_begin(void *buf, uint32_t size)        { g_io_step = "read_begin"; r
 int tp_write_begin(const void *buf, uint32_t size) { g_io_step = "write_begin"; return post(g_ep_in,  buf, size, &g_wr_urb, &g_wr_posted); }
 int tp_read_end(uint32_t *n, uint32_t timeout_ms)  { g_io_step = "read_end"; return complete(g_ep_out, g_rd_urb, &g_rd_posted, n, timeout_ms); }
 int tp_write_end(uint32_t *n, uint32_t timeout_ms) { g_io_step = "write_end"; return complete(g_ep_in,  g_wr_urb, &g_wr_posted, n, timeout_ms); }
+

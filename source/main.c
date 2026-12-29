@@ -47,7 +47,7 @@
 
 /* Public brand. The on-disk folder, catalog name and update repository stay
  * "allnrostore" is the canonical name. Legacy "sw2store" paths are migrated. */
-#define APP_BRAND "All NRO Store v" APP_VERSION
+#define APP_BRAND "AllNROStore v" APP_VERSION
 #define APP_BRAND_TOP "ALL NRO"
 #define APP_BRAND_BOTTOM "STORE"
 
@@ -162,7 +162,7 @@ typedef struct {
 
 static const UiThemePreset kUiThemes[] = {
     {"Aurora",      RGBA8(10,12,28,255),  RGBA8(28,18,52,255),  RGBA8(16,20,38,255), RGBA8(26,28,52,255), RGBA8(24,28,48,255), RGBA8(42,44,78,255), RGBA8(70,72,120,255), RGBA8(112,140,255,255), RGBA8(255,120,200,255), RGBA8(48,44,96,255),  RGBA8(156,160,196,255)},
-    {"Ocean",       RGBA8(6,14,26,255),   RGBA8(10,34,56,255),  RGBA8(10,22,38,255), RGBA8(14,34,56,255), RGBA8(14,30,50,255), RGBA8(22,52,82,255), RGBA8(40,90,130,255), RGBA8(80,200,255,255),  RGBA8(120,255,220,255), RGBA8(20,70,100,255), RGBA8(140,180,200,255)},
+    {"Ocean",       RGBA8(5,12,30,255), RGBA8(10,22,44,255), RGBA8(10,19,37,255), RGBA8(16,31,56,255), RGBA8(14,25,48,255), RGBA8(20,39,68,255), RGBA8(47,76,114,255), RGBA8(83,174,248,255), RGBA8(116,131,255,255), RGBA8(22,61,111,255), RGBA8(155,178,210,255)},
     {"Sunset",      RGBA8(30,10,18,255),  RGBA8(60,20,28,255),  RGBA8(40,16,24,255), RGBA8(58,24,34,255), RGBA8(52,22,32,255), RGBA8(82,34,46,255), RGBA8(120,60,70,255), RGBA8(255,140,100,255), RGBA8(255,210,120,255), RGBA8(100,44,40,255), RGBA8(210,160,150,255)},
     {"Forest",      RGBA8(8,18,12,255),   RGBA8(14,40,28,255),  RGBA8(12,26,20,255), RGBA8(18,38,30,255), RGBA8(18,36,28,255), RGBA8(30,60,46,255), RGBA8(50,96,74,255),  RGBA8(120,230,150,255), RGBA8(220,230,120,255), RGBA8(30,80,54,255),  RGBA8(150,185,160,255)},
     {"Candy",       RGBA8(26,10,28,255),  RGBA8(52,18,54,255),  RGBA8(38,16,42,255), RGBA8(56,24,60,255), RGBA8(52,22,56,255), RGBA8(78,34,82,255), RGBA8(120,58,126,255),RGBA8(255,120,210,255), RGBA8(120,210,255,255), RGBA8(90,40,100,255), RGBA8(210,160,210,255)},
@@ -2230,7 +2230,19 @@ static bool icon_prefetch_take_redraw(void) {
     return true;
 }
 
+static bool own_store_identity(const HbPackage* package) {
+    if(!package||(strcasecmp(package->name,"allnrostore")&&strcasecmp(package->name,"sw2store")))return false;
+    char owner[128],repo[128];
+    return github_repo_parts(package->url,owner,sizeof owner,repo,sizeof repo)==0 &&
+        !strcasecmp(owner,"theeteempire") && (!strcasecmp(repo,"allnrostore")||!strcasecmp(repo,"sw2store"));
+}
 static const CachedIcon* icon_for(const HbPackage* package) {
+    static CachedIcon own;
+    if(own_store_identity(package)){
+        if(!g_app_icon_pixels)return NULL;
+        own.pixels=g_app_icon_pixels;own.width=g_app_icon_w;own.height=g_app_icon_h;
+        return &own;
+    }
     if (!package)
         return NULL;
     /* Draw-only lookup: the background worker already downloaded and decoded
@@ -2248,6 +2260,7 @@ static const CachedIcon* icon_for(const HbPackage* package) {
 }
 
 static const char* display_version(const HbPackage* package) {
+    if(own_store_identity(package))return APP_VERSION;
     if (strcmp(package->version, "latest") == 0 ||
         strcmp(package->version, "test") == 0 ||
         strcmp(package->version, "unknown") == 0)
@@ -2329,7 +2342,15 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
     case 3: LN(18,1,4,18);LN(4,18,15,18);LN(15,18,12,31);LN(12,31,29,12);LN(29,12,18,12);LN(18,12,18,1);break;
     case 4: BOX(1,2,30,28);LN(2,18,9,18);LN(9,18,14,10);LN(14,10,19,23);LN(19,23,24,15);LN(24,15,30,15);break;
     case 5: BOX(4,9,20,20);BOX(10,2,8,9);BOX(22,15,8,8);break;
-    case 6: BOX(5,5,22,22);BOX(12,12,8,8);for(int i=0;i<4;i++){LN(1+10*i,15,4+9*i,15);LN(15,1+10*i,15,4+9*i);}break;
+    case 6: { /* gear: ring + eight short teeth */
+        for(int i=0;i<16;i++){
+            float a=(float)i*0.39269908f,b=a+0.39269908f;
+            ui_line(u,x+16+(int)lroundf(9*cosf(a)),y+16+(int)lroundf(9*sinf(a)),x+16+(int)lroundf(9*cosf(b)),y+16+(int)lroundf(9*sinf(b)),2,c);
+        }
+        for(int i=0;i<8;i++){float a=(float)i*0.78539816f;
+            ui_line(u,x+16+(int)lroundf(10*cosf(a)),y+16+(int)lroundf(10*sinf(a)),x+16+(int)lroundf(14*cosf(a)),y+16+(int)lroundf(14*sinf(a)),3,c);}
+        ui_circle(u,x+16,y+16,3,c);break;
+    }
     case 7: LN(16,30,16,2);LN(11,8,16,2);LN(16,2,21,8);LN(16,22,6,14);LN(6,14,6,9);LN(16,17,26,10);ui_circle(u,x+16,y+28,4,c);ui_circle(u,x+6,y+9,3,c);ui_rect(u,x+23,y+6,6,6,c);break;
     case 8: LN(3,6,16,2);LN(16,2,29,6);LN(29,6,26,21);LN(26,21,16,30);LN(16,30,6,21);LN(6,21,3,6);break;
     case 9: BOX(4,3,24,26);LN(5,20,27,20);ui_circle(u,x+10,y+24,2,c);break;
@@ -2338,7 +2359,16 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
     case 12: BOX(5,5,22,25);BOX(10,2,12,6);break;
     case 13: LN(10,3,10,28);LN(4,21,10,28);LN(10,28,16,21);LN(22,28,22,3);LN(16,10,22,3);LN(22,3,28,10);break;
     case 14: LN(16,3,16,29);LN(3,16,29,16);break;
-    case 15: BOX(2,2,19,19);LN(19,19,30,30);break;
+    case 15: { /* circular magnifying glass instead of square */
+        for(int i=0;i<18;i++){
+            float a=(float)i*0.34906585f,b=a+0.34906585f;
+            ui_line(u,x+13+(int)lroundf(9*cosf(a)),y+13+(int)lroundf(9*sinf(a)),x+13+(int)lroundf(9*cosf(b)),y+13+(int)lroundf(9*sinf(b)),2,c);
+        }
+        ui_line(u,x+20,y+20,x+28,y+28,3,c);break;
+    }
+    case 27: for(int i=0;i<3;i++)ui_circle(u,x+7+9*i,y+16,2,c);break;
+    case 28: BOX(3,3,11,11);BOX(18,3,11,11);BOX(3,18,11,11);BOX(18,18,11,11);break;
+    case 29: LN(5,8,27,8);LN(5,16,27,16);LN(5,24,27,24);break;
     case 16: LN(10,7,2,16);LN(2,16,10,25);LN(22,7,30,16);LN(30,16,22,25);LN(19,5,13,27);break;
     case 18: LN(4,11,10,5);LN(10,5,26,5);LN(26,5,26,1);LN(26,5,21,10);LN(28,21,22,27);LN(22,27,6,27);LN(6,27,6,31);LN(6,27,11,22);break;
     case 19: BOX(7,8,18,21);LN(3,6,29,6);LN(12,2,20,2);LN(13,13,13,23);LN(19,13,19,23);break;
@@ -2354,10 +2384,16 @@ static void ds_icon(Ui* u,int x,int y,int k,u32 c){
 #undef BOX
 #undef LN
 }
+static u32 ux_mix(u32 a,u32 b,int n){
+    if(n<0)n=0;if(n>100)n=100;
+    return RGBA8(((a&255)*(100-n)+(b&255)*n)/100,(((a>>8)&255)*(100-n)+((b>>8)&255)*n)/100,(((a>>16)&255)*(100-n)+((b>>16)&255)*n)/100,255);
+}
 static void glass6(Ui*u,int x,int y,int w,int h,int r,u32 top,u32 bottom){
+    if(w<=0||h<=0)return;
+    if(r>h/2)r=h/2;if(r>w/2)r=w/2;
     ui_fill_gradient(u,x,y,w,h,r,top,bottom);
-    ui_rect_rounded_outline(u,x,y,w,h,r,1,RGBA8(196,225,255,22));
-    if(w>2*r+4)ui_rect_rounded(u,x+r,y+2,w-2*r,2,1,RGBA8(255,255,255,32));
+    ui_rect_rounded_outline(u,x,y,w,h,r,1,ux_mix(COLOR_OUTLINE,top,27));
+    if(w>2*r+4)ui_rect(u,x+r,y+1,w-2*r,1,ux_mix(top,COLOR_ACCENT,20));
 }
 static bool pressed6(int x,int y,int w,int h){
     return g_settings.animations&&g_touch_down&&!g_touch_moved&&!g_touch_multi&&
@@ -2366,18 +2402,20 @@ static bool pressed6(int x,int y,int w,int h){
 /* Rounded bevel, clipped reflection and a low shadow. Touch bounds stay fixed. */
 static void button6(Ui*u,int x,int y,int w,int h,u32 top,u32 bottom){
     bool down=pressed6(x,y,w,h);
-    int r=h<32?h/3:14;
-    if(!down)ui_rect_rounded(u,x,y+2,w,h,r,RGBA8(0,0,0,100));
-    else{x+=2;y+=2;w-=4;h-=4;}
-    glass6(u,x,y,w,h,r,down?bottom:lighten_color(top,12),down?top:bottom);
+    int r=h<32?h/3:10;
+    if(!down)ui_rect_rounded(u,x,y+2,w,h,r,RGBA8(0,0,0,76));
+    else{x+=1;y+=1;w-=2;h-=2;}
+    glass6(u,x,y,w,h,r,down?bottom:ux_mix(top,COLOR_TEXT,5),down?top:bottom);
     if(w>2*r+6&&h>=24){
-        int n=h/3;
-        for(int j=0;j<n;j++){
-            int inset=3+(r-3)*(n-j)*(n-j)/(n*n);
-            ui_rect(u,x+inset,y+2+j,w-2*inset,1,RGBA8(255,255,255,(down?9:44)*(n-j)/n));
-        }
-        ui_rect(u,x+r,y+h-3,w-2*r,1,RGBA8(0,0,0,38));
+        ui_rect_rounded(u,x+r,y+2,w-2*r,2,1,ux_mix(top,COLOR_TEXT,20));
+        ui_rect(u,x+r,y+h-2,w-2*r,1,ux_mix(bottom,COLOR_BACKGROUND,35));
     }
+}
+static void command_surface6(Ui*u,int x,int y,int w,int h,bool active){
+    u32 hi=active?ux_mix(COLOR_ACCENT_DIM,COLOR_ACCENT,30):COLOR_CARD_HOVER;
+    u32 lo=active?ux_mix(COLOR_ACCENT_DIM,COLOR_BACKGROUND,14):COLOR_PANEL;
+    button6(u,x,y,w,h,hi,lo);
+    if(active)ui_rect_rounded_outline(u,x,y,w,h,10,1,ux_mix(COLOR_ACCENT,COLOR_OUTLINE,20));
 }
 static void ribbon6(Ui*u,int x,int y,int w,int phase,u32 color){
     for(int j=0;j<8;j++){
@@ -2550,6 +2588,7 @@ static bool package_is_installed(const HbPackage* package) {
 }
 
 static const char* package_action_label(const HbPackage* package) {
+    if(own_store_identity(package))return "Running";
     if (!package_touch_installable(package))
         return "Local";
     const InstalledState* state = package_state(package);
@@ -2850,15 +2889,15 @@ static void toggle_usb_mode(void) {
 static bool primary_menu;
 static int primary_menu_choice;
 static void primary_chip(Ui*u,int x,int y,int w,const char*title,int icon,int action,bool active){
-    glass6(u,x,y,w,42,12,active?COLOR_ACCENT_DIM:COLOR_CARD_HOVER,active?COLOR_ACCENT:COLOR_PANEL);
+    command_surface6(u,x,y,w,42,active);
     u32 ink=active?COLOR_TEXT:COLOR_ACCENT;
-    ds_icon(u,x+9,y+5,icon,ink);
-    if(title[0])ui_text_truncated(u,x+48,y+13,title,15,COLOR_TEXT,w-53);
+    ds_icon(u,title[0]?x+9:x+(w-32)/2,y+5,icon,ink);
+    if(title[0])ui_text_truncated(u,x+46,y+13,title,15,COLOR_TEXT,w-51);
     touch_add(x,y,w,42,TCH_PRIMARY,action);
 }
 static void primary_tabs(Ui*u,int x,int y,int active){
     const char* names[]={"Library","Connections","File Manager"};
-    int widths[]={135,181,182},icons[]={17,2,1};
+    int widths[]={135,167,166},icons[]={28,2,1};
     for(int i=0;i<3;i++){primary_chip(u,x,y,widths[i],names[i],icons[i],i,active==i);x+=widths[i]+7;}
 }
 static void primary_header(Ui*u,int active){
@@ -2867,12 +2906,16 @@ static void primary_header(Ui*u,int active){
     else ds_icon(u,31,19,17,COLOR_ACCENT);
     ui_text(u,78,26,"AllNROStore",20,COLOR_TEXT);
     if(active==0&&g_settings.navigation_layout==1){
-        primary_tabs(u,259,14,active);
-        primary_chip(u,785,14,135,"Settings",6,3,false);
-        primary_chip(u,927,14,140,"Updates",20,4,false);
-    }else if(active!=0||g_settings.navigation_layout!=2)primary_tabs(u,378,14,active);
-    primary_chip(u,1121,14,52,"",15,5,false);
-    primary_chip(u,1183,14,65,"",0,6,primary_menu);
+        primary_tabs(u,239,14,active);
+        primary_chip(u,738,14,146,"Settings",6,3,false);
+        primary_chip(u,891,14,138,"Updates",20,4,false);
+        primary_chip(u,1036,14,142,"Search",15,5,g_search[0]!=0);
+    }else{
+        if(active!=0||g_settings.navigation_layout!=2)primary_tabs(u,304,14,active);
+        primary_chip(u,827,14,142,"Search",15,5,g_search[0]!=0);
+        primary_chip(u,977,14,201,"Settings",6,3,active==3);
+    }
+    primary_chip(u,1186,14,64,"",27,6,primary_menu);
 }
 static void primary_popup(Ui*u){
     if(!primary_menu)return;
@@ -3255,7 +3298,7 @@ static void manual_self_update_check(void) {
         return;
     }
     if(store_busy()){set_status("Finish transfer or catalog sync before checking for updates.");draw_settings(g_ui);return;}
-    set_status("Checking All NRO Store update... (current %s)", APP_VERSION);
+    set_status("Checking AllNROStore update... (current %s)", APP_VERSION);
     draw_settings(g_ui);
     g_self_update_available = false;
     g_self_update_version[0] = '\0';
@@ -3394,7 +3437,7 @@ static void perform_self_update(void) {
     if (g_su_total > 0)
         g_su_received = g_su_total;
     draw_self_update_progress("Download successful");
-    set_status("Download successful. All NRO Store updated to %s.", g_self_update_version);
+    set_status("Download successful. AllNROStore updated to %s.", g_self_update_version);
     g_confirm_action = CONFIRM_RESTART_SELF_UPDATE;
     g_confirm_yes = true;
     draw_confirm(g_ui);
@@ -5513,6 +5556,11 @@ static void sort_picker_apply(void) {
 }
 
 static bool append_package(HbPackage package) {
+    if(own_store_identity(&package)){
+        snprintf(package.title,sizeof package.title,"AllNROStore");
+        package.protected_entry=true;
+        /* Leave published version, release URL and SHA-256 intact for self-update. */
+    }
     if (g_manifest.count >= HB_PACKAGES_SANITY_MAX) {
         snprintf(g_manifest_error, sizeof(g_manifest_error),
                  "catalogue exceeds %d packages", HB_PACKAGES_SANITY_MAX);
@@ -7108,7 +7156,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         case TCH_CONNECTION:{
             int action=region->index,*pos=&cm_scroll[g_transfer_tab][cm_section];
             if(cm_confirm&&action!=30&&action!=31)return true;
-            if(action==30||action==31){cm_confirm=false;if(action==31){cm_wait=cm_pending;cm_tick();}}
+            if(action==30||action==31){cm_confirm=false;if(action==31)cm_accept_change();}
             else if(action==0){g_show_transfer_panel=false;cm_confirm=false;cm_wait=-1;}
             else if(action==1||action==2)cm_request(action-1);
             else if(action==3){if(cm_wait!=-1){cm_wait=-1;set_status("Connection change cancelled.");}else cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);}
@@ -7539,7 +7587,7 @@ int main(int argc, char** argv) {
     clean_stale_cache();
     path_mkdirs(REPO_CACHE_DIR);
     path_mkdirs(README_DIR);
-    log_event("START SW2 Store %s", APP_VERSION);
+    log_event("START AllNROStore %s", APP_VERSION);
     ensure_app_icon_loaded();
 
     if (settings_load(SETTINGS_PATH, &g_settings, error, sizeof(error)) != 0)
@@ -7698,6 +7746,8 @@ int main(int argc, char** argv) {
         if(touch_region && !remote_tap6 && g_touch_start_valid &&
             (touch_region->kind!=g_touch_start_region.kind || touch_region->index!=g_touch_start_region.index))
             touch_region=NULL;
+        TouchRegion tap_snapshot;
+        if(touch_region){tap_snapshot=*touch_region;touch_region=&tap_snapshot;}
         if (touch_tap)
             touch_mark_handled();
 
@@ -8175,7 +8225,7 @@ int main(int argc, char** argv) {
         if (g_show_transfer_panel) {
             bool tchanged=false;
             if(cm_confirm){
-                if((down&HidNpadButton_A)||key_accept){cm_confirm=false;cm_wait=cm_pending;cm_tick();draw_shop(&ui);}
+                if((down&HidNpadButton_A)||key_accept){cm_confirm=false;cm_accept_change();draw_shop(&ui);}
                 else if(b_down||key_exit){cm_confirm=false;draw_shop(&ui);}
                 memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);svcSleepThread(16000000ULL);continue;
             }
@@ -8512,7 +8562,7 @@ int main(int argc, char** argv) {
     if (nifm_ready)
         nifmExit();
     http_global_exit();
-    log_event("STOP SW2 Store %s", APP_VERSION);
+    log_event("STOP AllNROStore %s", APP_VERSION);
     log_close();
     ui_exit(&ui);
     return 0;

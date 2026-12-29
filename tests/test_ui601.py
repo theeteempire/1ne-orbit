@@ -8,7 +8,16 @@ for symbol in ("draw_sidebar","draw_sidebar_item","draw_sidebar_action","draw_li
 assert "if(g_show_transfer_panel){cm_draw(ui);if(!cm_confirm)primary_popup(ui);return;}" in main
 assert "if(g_sidebar_focus)nav_draw601(ui);" in main
 assert "if(library_list6())" in gallery and "details601(u,visible_package(g_selected))" in gallery
-assert "if(cm_busy()){cm_pending=target;cm_confirm=true;return;}" in connections
+assert "if(cm_busy()){cm_pending=target;cm_interrupt_wifi=target==1&&g_transfer_server;cm_confirm=true;return;}" in connections
+assert "Switch to USB and interrupt the Wi-Fi transfer?" in connections
+assert connections.index("transfer_server_stop(g_transfer_server);g_transfer_server=NULL;",connections.index("static void cm_accept_change")) < connections.index("cm_switch(1);return;",connections.index("static void cm_accept_change"))
+assert "cm_confirm=false;if(action==31)cm_accept_change();" in main
+assert "own_store_identity" in main and "if(own_store_identity(package))return APP_VERSION;" in main
+transport=Path("source/usbmtp/usb_transport.c").read_text()
+assert "g_cold_retry_pending = false; /* never reset an established session */" in transport
+assert "!g_rd_posted && !g_wr_posted" in transport
+assert "now - g_cold_detached_ms >= 4000 && !tp_is_configured()" in transport
+assert "g_reopen_at_ms = status_now_ms() + 500;" in transport
 assert "transfer_server_pause_for_store" in connections
 assert "g_usb_meter.history" in connections and "cm_wifi.hist_up" in connections
 assert "cm_scroll[2][4]" in connections and "cm_archive" in connections
