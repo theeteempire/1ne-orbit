@@ -59,6 +59,7 @@ void ui_rect_rounded(Ui* ui, int x, int y, int width, int height, int radius,
 void ui_rect_rounded_outline(Ui* ui, int x, int y, int width, int height,
                              int radius, int thickness, u32 color);
 /// Vertical gradient, optionally rounded.
+void ui_orbit_art(Ui*ui,int x,int y,int w,int h,int radius,float phase,u32 top,u32 bottom);
 void ui_fill_gradient(Ui* ui, int x, int y, int width, int height, int radius,
                       u32 top, u32 bottom);
 /// Soft drop shadow behind a rounded rectangle.

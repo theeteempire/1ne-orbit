@@ -1,0 +1,70 @@
+/* Orbit Compact — approved layout coordinates and palette, 1280x720 logical canvas. */
+#define ORBIT_W RGBA8(245,249,255,255)
+#define ORBIT_M RGBA8(162,181,209,255)
+#define ORBIT_B RGBA8(104,208,255,255)
+#define ORBIT_G RGBA8(89,238,188,255)
+#define ORBIT_D RGBA8(11,21,40,255)
+#define ORBIT_E RGBA8(161,202,255,42)
+static void orbit_icon(Ui*u,int x,int y,int k,u32 c){
+#define a(p,q,r,s) ui_line(u,x+p,y+q,x+r,y+s,2,c)
+#define o(p,q,w,h,r) ui_rect_rounded_outline(u,x+p,y+q,w,h,r,1,c)
+    switch(k){
+    case 0:for(int i=0;i<4;i++)ui_rect_rounded(u,x+i%2*14,y+i/2*14,10,10,3,c);break;
+    case 1:a(2,7,21,7);a(16,2,21,7);a(16,12,21,7);a(21,17,2,17);a(2,17,7,12);a(2,17,7,22);break;
+    case 2:o(0,5,24,17,4);a(1,7,1,3);a(1,3,9,3);a(9,3,12,6);a(1,10,22,10);break;
+    case 3:a(12,1,12,16);a(6,10,12,16);a(12,16,18,10);a(2,17,2,22);a(2,22,22,22);a(22,22,22,17);break;
+    case 4:for(int i=0;i<3;i++){int h=i*8+4,m=i==1?16:7;a(1,h,m-3,h);a(m+3,h,23,h);ui_circle(u,x+m,y+h,3,c);}break;
+    case 5:o(1,1,17,17,9);a(16,16,22,22);break;
+    case 6:o(0,1,24,22,5);a(2,15,7,15);a(7,15,10,8);a(10,8,14,18);a(14,18,17,12);a(17,12,22,12);break;
+    case 7:a(1,7,12,3);a(12,3,23,7);a(5,12,12,9);a(12,9,19,12);ui_circle(u,x+12,y+18,3,c);break;
+    case 8:o(2,2,20,20,4);o(7,4,10,6,1);a(8,17,16,17);break;
+    case 10:a(3,14,9,20);a(9,20,22,4);break;
+    case 11:a(9,5,16,12);a(16,12,9,19);break;
+    case 13:a(5,8,12,15);a(12,15,19,8);break;
+    }
+#undef a
+#undef o
+}
+static void orbit_button(Ui*u,int x,int y,int w,const char*s,bool active){
+    if(active)ui_fill_gradient(u,x,y,w,42,21,RGBA8(139,236,255,255),RGBA8(67,182,255,255));
+    else ui_rect_rounded(u,x,y,w,42,21,RGBA8(152,195,255,22));
+    ui_rect_rounded_outline(u,x,y,w,42,21,1,active?RGBA8(182,241,255,255):ORBIT_E);
+    ui_text(u,x+(w-ui_text_width(u,s,18))/2,y+11,s,18,active?ORBIT_D:ORBIT_W);
+}
+static void orbit_hint(Ui*u,int x,const char*k,const char*label){
+    ui_circle(u,x,686,11,RGBA8(195,211,233,255));
+    ui_text(u,x-5,678,k,15,ORBIT_D);ui_text(u,x+19,676,label,18,ORBIT_M);
+}
+static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
+    ui_orbit_art(u,0,0,1280,720,0,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
+    ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
+    if(g_app_icon_pixels)ui_image_rounded(u,17,20,56,56,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
+    else orbit_icon(u,33,35,0,ORBIT_B);
+    const int ys[]={149,225,301,377,584,508},glyphs[]={0,1,2,3,4,6},actions[]={0,1,2,4,3,10};
+    for(int i=0;i<6;i++){
+        int y=ys[i];
+        if(i==active){
+            ui_rect_rounded(u,0,y-3,4,31,2,ORBIT_B);
+            ui_fill_gradient(u,17,y-15,56,55,17,RGBA8(31,111,200,255),RGBA8(18,56,115,255));
+            ui_rect_rounded_outline(u,17,y-15,56,55,17,1,RGBA8(109,211,255,139));
+        }
+        orbit_icon(u,33,y,glyphs[i],i==active?ORBIT_W:ORBIT_M);
+        touch_add(14,y-15,62,55,TCH_PRIMARY,actions[i]);
+    }
+    ui_text(u,126,21,title,36,ORBIT_W);ui_text_truncated(u,128,63,sub,16,ORBIT_M,754);
+    orbit_icon(u,912,35,5,ORBIT_M);touch_add(898,22,52,48,TCH_PRIMARY,5);
+    ui_rect(u,964,30,1,32,ORBIT_E);
+    orbit_icon(u,993,35,7,g_network_ready?ORBIT_W:ORBIT_M);
+    /* Actual system time; do not invent battery percentages if unavailable. */
+    time_t now=time(NULL);struct tm tmv;char clock[16]="";
+    if(localtime_r(&now,&tmv))strftime(clock,sizeof clock,"%H:%M",&tmv);
+    ui_text(u,1161,33,clock,21,ORBIT_W);
+    ui_rect(u,124,656,1118,1,ORBIT_E);ui_text(u,126,675,"AllNROStore",20,ORBIT_W);
+    ui_circle(u,274,687,4,g_network_ready?ORBIT_G:ORBIT_M);
+    ui_text(u,286,676,g_network_ready?"Online":"Offline",17,ORBIT_M);
+    orbit_hint(u,851,"X","Options");orbit_hint(u,994,"B","Back");orbit_hint(u,1110,"A","Select");
+}
+static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
+    ui_fill_gradient(u,x,y,w,h,radius,focus?RGBA8(22,59,100,255):RGBA8(22,39,65,255),focus?RGBA8(11,37,75,255):RGBA8(12,24,44,255));
+    ui_rect_rounded_outline(u,x,y,w,h,radius,focus?2:1,focus?ORBIT_B:ORBIT_E);
+}

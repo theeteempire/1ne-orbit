@@ -6,6 +6,9 @@
 
 #include "stb_image.h"
 #include "stb_truetype.h"
+#include "orbit_art.inc"
+static unsigned char *orbit_pixels[2];
+static int orbit_w[2],orbit_h[2];
 
 #include <math.h>
 #include <stdio.h>
@@ -482,6 +485,7 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
 }
 
 void ui_exit(Ui* ui) {
+    for(int i=0;i<2;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
     if (ui->framebuffer_open) {
         framebufferClose(&ui->framebuffer);
         ui->framebuffer_open = false;
@@ -940,4 +944,15 @@ int ui_load_image(const char* path, u32** pixels, int* width, int* height) {
     *width = image_width;
     *height = image_height;
     return 0;
+}
+
+/* Static original Orbit shader artwork — exact geometry on the framebuffer path. */
+void ui_orbit_art(Ui*ui,int x,int y,int w,int h,int radius,float phase,u32 top,u32 bottom){
+    int hero=phase>=0.5f;
+    if(!orbit_pixels[hero]){
+        int n;
+        orbit_pixels[hero]=stbi_load_from_memory(hero?orbit_hero_jpg:orbit_bg_jpg,hero?sizeof orbit_hero_jpg:sizeof orbit_bg_jpg,&orbit_w[hero],&orbit_h[hero],&n,4);
+    }
+    if(orbit_pixels[hero])ui_image_rounded(ui,x,y,w,h,radius,(const u32*)orbit_pixels[hero],orbit_w[hero],orbit_h[hero]);
+    else ui_fill_gradient(ui,x,y,w,h,radius,top,bottom);
 }

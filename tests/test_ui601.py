@@ -32,10 +32,14 @@ assert "g_touch_moved && drag_dy" in main
 assert "!touch_tap && !g_touch_down && !g_scroll_settling" in main
 assert "now_tick>=g_tap_suppress_until_tick" in main
 assert "wifi_boot_retry" in main and "if(g_settings.wifi_auto && !g_settings.usb_auto)" in main
-for label in ("Transfers","Diagnostics","USB","Logs"):
+for label in ("File history","Diagnostics","USB","Logs"):
     assert f'"{label}"' in connections
 assert "usb||cm_section==3" in connections
 assert "if(a==5&&g_workspace_view==2){workspace_action(24)" in main
 assert "workspace_open(5)" in main
 assert "g_workspace_view==5" in main
 print("PASS: persisted navigation variants, common header/search, gesture and auto-sync guards, 4 transfer tabs, updates routing")
+
+assert "orbit_library_header(u,total)" in gallery and "ORBIT_GRID_TOP 278" in main
+assert "orbit_icon(u,1199,237,4,ORBIT_B)" in gallery
+print("PASS: approved Orbit Compact grid coordinates and original action routing")

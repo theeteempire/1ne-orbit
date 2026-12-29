@@ -95,6 +95,9 @@ static const char* const kProgressAssets[PROGRESS_ASSET_COUNT] = {
 #define VERSION_VISIBLE_ROWS 8
 #define CONTENT_TOP 112
 #define CONTENT_HEIGHT 512
+#define ORBIT_GRID_TOP 278
+#define ORBIT_GRID_BOTTOM 646
+#define ORBIT_GRID_HEIGHT (ORBIT_GRID_BOTTOM-ORBIT_GRID_TOP)
 #define LIST_ROW_HEIGHT (512/LIST_VISIBLE_COUNT)
 #define CARD_ROW_HEIGHT 264
 #define CARD_HEIGHT 248
@@ -551,7 +554,7 @@ static void touch_mark_handled(void) {
 /// True when the current gesture began inside the scrollable results viewport.
 /// Dragging there always scrolls the list; it can never reach a chip or button.
 static bool touch_started_in_list(void) {
-    return !g_workspace_view&&!g_show_transfer_panel&&!g_sidebar_focus&&g_touch_start_y>=128&&g_touch_start_y<640&&(!gallery_details||g_touch_start_x<812);
+    return !g_workspace_view&&!g_show_transfer_panel&&!g_sidebar_focus&&(g_list_view||gallery_details ? (g_touch_start_y>=128&&g_touch_start_y<640&&(!gallery_details||g_touch_start_x<812)) : (g_touch_start_x>=124&&g_touch_start_y>=ORBIT_GRID_TOP&&g_touch_start_y<ORBIT_GRID_BOTTOM));
 }
 
 static bool touch_poll(int* x, int* y) {
@@ -714,7 +717,7 @@ static int view_page_size(void){
     return library_list6()?LIST_VISIBLE_COUNT:rows6()*3;
 }
 static int scroll_row_height(void){
-    return library_list6()?LIST_ROW_HEIGHT:(rows6()==2?264:512/rows6());
+    return library_list6()?LIST_ROW_HEIGHT:ORBIT_GRID_HEIGHT/rows6();
 }
 static int scroll_page_height(void){
     return scroll_row_height()*(library_list6()?LIST_VISIBLE_COUNT:rows6());
@@ -2928,6 +2931,7 @@ static void primary_popup(Ui*u){
     primary_chip(u,936,272,300,"Navigation layout",22,9,primary_menu_choice==4);
 }
 
+#include "orbit_shell.inc"
 #include "connections601.inc"
 
 #include "gallery.inc"
@@ -6867,6 +6871,7 @@ static bool handle_primary_touch(const TouchRegion*region){
     if(a==4){workspace_open(5);return true;}
     if(a==7){workspace_open(4);return true;}
     if(a==8){catalog_sync_request();draw_shop(g_ui);return true;}
+    if(a==10){workspace_open(3);return true;}
     if(a==5){edit_search();return true;}
     draw_shop(g_ui);return true;
 }
@@ -7025,6 +7030,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
     const int visible = visible_count();
     switch (region->kind) {
         case TCH_LAYOUT:
+            if(region->index==7){g_sidebar_focus=true;g_sidebar_selected=SIDEBAR_NAV_VIEW;draw_shop(g_ui);return true;}
             if(region->index==4||region->index==5){
                 int delta=region->index==4?-1:1;
                 if(library_list6()){int n=LIST_VISIBLE_COUNT+delta*2;g_settings.list_rows=n<6?6:n>10?10:n;}
@@ -7099,7 +7105,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         case TCH_SCROLLBAR: {
             int pages = visible > 0 ? (visible - 1) / page_size : 0;
             if (pages > 0) {
-                int page = (y - 128) * (pages + 1) / 512;
+                int page = (y - (library_list6()?128:ORBIT_GRID_TOP)) * (pages + 1) / (library_list6()?512:ORBIT_GRID_HEIGHT);
                 if (page < 0)
                     page = 0;
                 if (page > pages)

@@ -184,7 +184,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->download_proxy[0] = '\0';
     settings->button_theme = DEFAULT_BUTTON_THEME;
     settings->list_view = 0;
-    settings->gallery_rows=3;settings->list_rows=8;
+    settings->gallery_rows=4;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;
     settings->wifi_auto = true;
