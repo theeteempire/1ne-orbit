@@ -1,3 +1,4 @@
+#include "transfer_history.h"
 /* Shared connection screen. UI snapshots only; the MTP and HTTP engines
  * remain responsible for their own I/O, counters and failure recovery. */
 static TransferServerStatus cm_wifi;
@@ -207,7 +208,7 @@ static void cm_draw(Ui*u){
     }
     int ly=cm_expanded?117:341;
     glass6(u,32,ly,1216,666-ly,19,COLOR_CARD_HOVER,COLOR_PANEL);
-    cm_button(u,48,ly+9,184,"Transfers",0,10,cm_section==0);
+    cm_button(u,48,ly+9,184,"File history",0,10,cm_section==0);
     cm_button(u,243,ly+9,196,"Diagnostics",4,12,cm_section==2);
     cm_button(u,450,ly+9,180,"USB",7,14,cm_section==3);
     cm_button(u,642,ly+9,160,"Logs",0,11,cm_section==1);
@@ -238,13 +239,18 @@ static void cm_draw(Ui*u){
         ui_rect_rounded(u,48,y,1128,31,7,i%2?COLOR_CARD:COLOR_PANEL);
         if(!usb&&cm_section==0){
             const TransferJobInfo*j=idx<cm_wifi.job_count?&cm_wifi.jobs[idx]:&cm_archive[idx-cm_wifi.job_count];
-            ui_text(u,61,y+8,j->direction?"Receive":"Send",13,COLOR_ACCENT);
-            ui_text_truncated(u,153,y+6,j->path[0]?j->path:j->name,16,COLOR_TEXT,592);
+            int direction=history_wifi_direction(j->direction);
+            ui_text(u,61,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:COLOR_GREEN);
+            ui_text_truncated(u,225,y+6,j->path[0]?j->path:j->name,16,COLOR_TEXT,530);
             char size[48];format_byte_size(j->bytes_done,size,sizeof size);
             ui_text(u,770,y+8,size,14,COLOR_MUTED);
             if(j->active)snprintf(line,sizeof line,"%.1f MiB/s",(double)j->bps/1048576.0);
             else snprintf(line,sizeof line,"%s",j->failed?"Failed":j->done?"Completed":"Waiting");
             ui_text(u,951,y+8,line,14,j->failed?COLOR_RED:j->done?COLOR_GREEN:COLOR_TEXT);
+        }else if(usb&&cm_section==0){
+            const char* event=cm_logs[count-1-idx];int direction=history_usb_direction(event);
+            ui_text(u,61,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:direction==HISTORY_TO_PC?COLOR_GREEN:COLOR_MUTED);
+            ui_text_truncated(u,225,y+7,event,14,COLOR_TEXT,935);
         }else ui_text_truncated(u,61,y+7,cm_logs[count-1-idx],14,COLOR_TEXT,1090);
     }
     int track_y=cm_list_y+36,track_h=654-cm_list_y-72;if(track_h<10)track_h=10;
