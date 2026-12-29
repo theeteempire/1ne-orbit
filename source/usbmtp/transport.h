@@ -56,6 +56,7 @@ void     tp_reset_link(void);
 #ifdef __SWITCH__
 /* Console-only extras (usb_transport.c). */
 void     tp_set_stop_flag(_Atomic int *flag);
+void     tp_note_upload_error(void);       /* next SuperSpeed enumeration: conservative burst after data phase error */
 void     tp_set_serial(const char *serial);   /* call before tp_init */
 uint32_t tp_last_result(void);                /* libnx Result of the last failure */
 const char *tp_last_step(void);               /* setup step that failed ("" if none) */
@@ -79,3 +80,4 @@ static inline int tp_write(const void *buf, uint32_t size, uint32_t timeout_ms)
 }
 
 #endif
+

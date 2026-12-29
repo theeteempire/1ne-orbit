@@ -97,6 +97,12 @@ int tp_read_end(uint32_t *transferred, uint32_t timeout_ms)
             int r = read_full(h, 4, timeout_ms);
             if (r) return r;
             g_pend_len = (uint32_t)h[0] | h[1] << 8 | h[2] << 16 | (uint32_t)h[3] << 24;
+            /* Opt-in test frame injects a real transport failure without
+             * confusing it with invalid MTP metadata or a disk error. */
+            if (g_pend_len == UINT32_MAX && getenv("MTP_TEST_FAULT_FRAME")) {
+                *transferred = 0;
+                return TP_ERROR;
+            }
             free(g_pend);
             g_pend = malloc(g_pend_len ? g_pend_len : 1);
             if (g_pend_len && (r = read_full(g_pend, g_pend_len, timeout_ms))) return r;

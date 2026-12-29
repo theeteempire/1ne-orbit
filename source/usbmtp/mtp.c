@@ -501,7 +501,10 @@ typedef struct {
     uint32_t posts;      /* completed reads                    */
     bool     complete;   /* got == length announced by header   */
     bool     sink_failed;
+    bool     transport_failed; /* actual transport API error, not bad MTP metadata */
 } rx_result_t;
+
+static bool g_upload_transport_failed;
 
 /*
  * Receives one data container. `hint` is the payload size we expect (from
@@ -550,6 +553,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
                hint < chunk - 12 ? round_up((uint32_t)hint + 12, mps) : chunk;
         if ((r = tp_read_begin(g_buf[cur], post))) {
             if (track) status_log("!! rx: post %u failed r=%d (before any data)", post, r);
+            res->transport_failed = true;
             return r;
         }
     }
@@ -570,6 +574,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
             if (track) status_log("rx totals elapsed=%llu ms SD=%llu ms",
                                   (unsigned long long)(status_now_ms()-t0),
                                   (unsigned long long)t_sink);
+            res->transport_failed = true;
             return r;
         }
         res->last_n = n;
@@ -584,6 +589,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
             if (n == 0 && hdr_have == 0) {           /* stray ZLP: ignore */
                 if ((r = tp_read_begin(b, post))) {
                     if (track) status_log("!! rx: re-post after ZLP failed r=%d", r);
+                    res->transport_failed = true;
                     return r;
                 }
                 continue;
@@ -653,6 +659,7 @@ static int rx_stream(uint64_t hint, sink_fn sink, void *ctx, rx_result_t *res, b
             if ((r = tp_read_begin(g_buf[cur ^ 1], next))) {
                 if (track) status_log("!! rx: post %u failed r=%d after %llu MiB", next, r,
                                       (unsigned long long)(res->got >> 20));
+                res->transport_failed = true;
                 return r;
             }
             post = next;
@@ -1375,6 +1382,7 @@ static int op_send_object(const req_t *rq, resp_t *rs)
     uint64_t t_xfer = status_now_ms();
     rx_result_t res;
     int r = rx_stream(hint, (slot >= 0) ? mtp_sf_sink : NULL, &f, &res, true, rq->tid);
+    g_upload_transport_failed = res.transport_failed;
 
     if (verify > 0) {
         unsigned char digest[VERIFY_SHA_LEN];
@@ -1425,6 +1433,12 @@ static int op_send_object(const req_t *rq, resp_t *rs)
         status_log("!! usb  step=%s rc=0x%08X",
                    tp_last_step()[0] ? tp_last_step() : "-",
                    (unsigned)tp_last_result());
+#endif
+#ifdef __SWITCH__
+        /* Only a real USB transport failure after payload arrived can select
+         * the conservative profile. Never downgrade for SD errors or stop. */
+        if (r == TP_ERROR && res.transport_failed && res.got > 0 && !f.err && !res.sink_failed)
+            tp_note_upload_error();
 #endif
         return r;
     }
@@ -2278,6 +2292,7 @@ void mtp_run(void)
         resp_t rs;
         memset(&rs, 0, sizeof(rs));
         op_fn fn = lookup_op(rq.code);
+        g_upload_transport_failed = false;
 
         if (!fn) {
             rs.code = RC_OperationNotSupported;
@@ -2304,7 +2319,7 @@ void mtp_run(void)
                        tp_last_step()[0] ? tp_last_step() : "-",
                        (unsigned)tp_last_result());
 #endif
-            if (r == TP_TIMEOUT || !tp_is_configured()) {
+            if (r == TP_TIMEOUT || (r == TP_ERROR && rq.code == OP_SendObject && g_upload_transport_failed) || !tp_is_configured()) {
                 /* Do not interpret stale trailing file bytes as commands.
                  * Reset the device and require a new OpenSession. */
                 tp_reset_link();
@@ -2316,3 +2331,4 @@ void mtp_run(void)
     }
     if (g_session_open) close_session();
 }
+

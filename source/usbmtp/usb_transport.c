@@ -70,11 +70,23 @@ static uint64_t g_attached_since_ms; /* host attached but not configured since *
 /* One cold-start retry per explicit MTP session, not per transport reopen. */
 static bool g_cold_retry_pending;
 static uint64_t g_cold_detached_ms;
+/* Selected only after a failed, non-empty SuperSpeed upload.
+ * Kept for subsequent enumerations in this USB activation. */
+static u8 g_bulk_max_burst = 15;
 
 void tp_set_stop_flag(_Atomic int *flag) {
     g_stop = flag;
     g_cold_retry_pending = flag != NULL;
     g_cold_detached_ms = 0;
+    g_bulk_max_burst = 15;
+}
+
+void tp_note_upload_error(void)
+{
+    if (g_mps >= 1024 && g_bulk_max_burst == 15) {
+        g_bulk_max_burst = 3;
+        status_log("USB: failed upload; next SuperSpeed link uses 4-packet recovery bursts");
+    }
 }
 
 void tp_set_serial(const char *serial)
@@ -92,10 +104,10 @@ void tp_setup_info(char *out, size_t size)
 {
     if (!out || !size) return;
     snprintf(out, size,
-             "%s transport cmd=%u%s%s serial=%s mps=%u",
+             "%s transport cmd=%u%s%s serial=%s mps=%u burst=%u",
              g_generic_mode ? "libnx" : "switch2",
              (unsigned)g_plan_cmd, g_plan_full ? " usb1" : "",
-             g_plan_super ? " usb3" : "", g_serial, (unsigned)g_mps);
+             g_plan_super ? " usb3" : "", g_serial, (unsigned)g_mps, (unsigned)g_bulk_max_burst+1);
 }
 
 static bool stopping(void) { return g_stop && *g_stop; }
@@ -299,12 +311,14 @@ static Result append_raw(const usb_plan_t *p, UsbDeviceSpeed speed, const void *
 static Result append_config(const usb_plan_t *p, UsbDeviceSpeed speed, mtp_descs_t *d, u16 bulk_mps)
 {
     const bool ss = speed == UsbDeviceSpeed_Super;
+    struct usb_ss_endpoint_companion_descriptor comp_bulk = k_comp_bulk;
+    comp_bulk.bMaxBurst = g_bulk_max_burst;
     const struct { const void *p; size_t n; bool ss_only; } parts[] = {
         { &d->intf, USB_DT_INTERFACE_SIZE, false },
         { &d->in, USB_DT_ENDPOINT_SIZE, false },
-        { &k_comp_bulk, USB_DT_SS_ENDPOINT_COMPANION_SIZE, true },
+        { &comp_bulk, USB_DT_SS_ENDPOINT_COMPANION_SIZE, true },
         { &d->out, USB_DT_ENDPOINT_SIZE, false },
-        { &k_comp_bulk, USB_DT_SS_ENDPOINT_COMPANION_SIZE, true },
+        { &comp_bulk, USB_DT_SS_ENDPOINT_COMPANION_SIZE, true },
         { &d->irq, USB_DT_ENDPOINT_SIZE, false },
         { &k_comp_irq, USB_DT_SS_ENDPOINT_COMPANION_SIZE, true },
     };
@@ -504,8 +518,8 @@ static int setup_device_generic(bool quiet)
 
     eps[0].wMaxPacketSize = eps[1].wMaxPacketSize = 0x0400;
     struct usb_ss_endpoint_companion_descriptor comp[3] = {
-        { sizeof(comp[0]), USB_DT_SS_ENDPOINT_COMPANION, 0x0F, 0, 0 },    /* 16-packet SuperSpeed bursts */
-        { sizeof(comp[0]), USB_DT_SS_ENDPOINT_COMPANION, 0x0F, 0, 0 },
+        { sizeof(comp[0]), USB_DT_SS_ENDPOINT_COMPANION, g_bulk_max_burst, 0, 0 },    /* Turbo or recovery bursts */
+        { sizeof(comp[0]), USB_DT_SS_ENDPOINT_COMPANION, g_bulk_max_burst, 0, 0 },
         { sizeof(comp[0]), USB_DT_SS_ENDPOINT_COMPANION, 0x00, 0, 0x1C },
     };
     TRY("USB 3 config", append_speed_config(UsbDeviceSpeed_Super, &intf, eps, comp));
@@ -804,9 +818,9 @@ static void refresh_speed(void)
     g_mps = sp == UsbDeviceSpeed_Super ? 1024 : sp == UsbDeviceSpeed_Full ? 64 : 512;
     if ((u32)sp != g_logged_speed) {
         g_logged_speed = (u32)sp;
-        status_log("USB: %s (mps=%u)",
+        status_log("USB: %s (mps=%u, burst=%u)",
                    g_mps >= 1024 ? "USB 3.0 SuperSpeed" : g_mps >= 512 ? "USB 2.0 High-Speed" : "USB 1.1 Full-Speed",
-                   (unsigned)g_mps);
+                   (unsigned)g_mps, (unsigned)g_bulk_max_burst+1);
     }
 }
 
