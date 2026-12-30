@@ -18,14 +18,19 @@ static void orbit_layout(int mode){
         g_settings.file_layout=old;set_status("Layout not saved: %s",err);
     }
 }
-static const char*orbit_theme(int i){return i?button_theme_name(i):"Orbit Blue";}
+static const unsigned char ds_theme_ids[]={0,12,3,1,4,6,2,5,7,8,9,10,11,13,14};
+static int ds_theme_slot(int id){
+    for(int i=0;i<BUTTON_THEME_COUNT;i++)if(ds_theme_ids[i]==id)return i;
+    return 0;
+}
 static void ds_draw_themes(Ui*u){
     orbit_shell(u,4,"Settings","Appearance   /   Color theme");
     touch_add(124,48,380,42,TCH_SETTING_BACK,0);
     int first=ds_theme_focus/6*6;
     for(int i=first;i<first+6&&i<BUTTON_THEME_COUNT;i++){
         int j=i-first,x=124+j%3*378,y=108+j/3*270;
-        const UiThemePreset*p=&kUiThemes[theme_palette(i)];
+        int id=ds_theme_ids[i];
+        const UiThemePreset*p=&kUiThemes[theme_palette(id)];
         orbit_panel(u,x,y,362,247,18,i==ds_theme_focus);
         ui_fill_gradient(u,x+16,y+16,330,160,14,p->accent,p->bg);
         ui_rect_rounded(u,x+34,y+33,293,124,11,RGBA8(6,15,32,205));
@@ -36,9 +41,9 @@ static void ds_draw_themes(Ui*u){
             ui_rect(u,xx+37,yy+14,35,3,ORBIT_W);
             ui_rect(u,xx+37,yy+24,24,3,ORBIT_M);
         }
-        ui_text_truncated(u,x+22,y+196,orbit_theme(i),23,ORBIT_W,288);
-        if(i==g_settings.button_theme)orbit_icon(u,x+309,y+196,10,ORBIT_G);
-        touch_add(x,y,362,247,TCH_SETTING,100+i);
+        ui_text_truncated(u,x+22,y+196,button_theme_name(id),23,ORBIT_W,288);
+        if(id==g_settings.button_theme)orbit_icon(u,x+309,y+196,10,ORBIT_G);
+        touch_add(x,y,362,247,TCH_SETTING,100+id);
     }
     orbit_control(u,507,663,96,"Prev",false,TCH_SETTING,90);
     orbit_control(u,616,663,96,"Next",false,TCH_SETTING,91);
@@ -54,11 +59,11 @@ static void draw_settings(Ui*u){
         int y=127+i*65;
         if(i==ds_section)ui_rect_rounded(u,140,y,322,61,13,RGBA8(22,67,118,255));
         orbit_icon(u,164,y+18,icons[i],i==ds_section?ORBIT_B:ORBIT_M);
-        ui_text(u,210,y+18,ds_titles[i],21,ORBIT_W);
+        orbit_title(u,210,y+18,ds_titles[i],21,ORBIT_W);
         touch_add(140,y,322,61,TCH_SETTING,20+i);
     }
     ui_orbit_art(u,503,104,739,157,20,1,COLOR_ACCENT_DIM,COLOR_PANEL);
-    ui_text_truncated(u,529,137,ds_section?ds_titles[ds_section]:orbit_theme(g_settings.button_theme),32,ORBIT_W,415);
+    orbit_label(u,529,137,ds_section?ds_titles[ds_section]:button_theme_name(g_settings.button_theme),32,ORBIT_W,415);
     orbit_control(u,530,194,163,"Change theme",ds_inside&&!g_setting_row,TCH_SETTING,30);
     char density[48];
     snprintf(density,sizeof density,"3 × %d",rows6());
@@ -77,7 +82,7 @@ static void draw_settings(Ui*u){
         else if(ds_section==3&&!i)value=APP_VERSION;
         else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
         orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);
-        ui_text(u,531,y+20,ds_labels[ds_section][i],21,ORBIT_W);
+        orbit_title(u,531,y+20,ds_labels[ds_section][i],21,ORBIT_W);
         if(toggle>=0){
             ui_rect_rounded(u,1147,y+17,63,32,16,toggle?ORBIT_B:RGBA8(53,71,99,255));
             ui_circle(u,toggle?1193:1163,y+33,12,ORBIT_W);

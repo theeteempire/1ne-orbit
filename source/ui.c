@@ -7,8 +7,9 @@
 #include "stb_image.h"
 #include "stb_truetype.h"
 #include "orbit_art.inc"
-static unsigned char *orbit_pixels[2];
-static int orbit_w[2],orbit_h[2];
+#include "orbit_settings_art.inc"
+static unsigned char *orbit_pixels[3];
+static int orbit_w[3],orbit_h[3];
 
 #include <math.h>
 #include <stdio.h>
@@ -521,7 +522,7 @@ void ui_orbit_tick(Ui*ui){
 
 void ui_exit(Ui* ui) {
     free(motion.image);motion.image=NULL;motion.playing=false;
-    for(int i=0;i<2;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
+    for(int i=0;i<3;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
     if (ui->framebuffer_open) {
         framebufferClose(&ui->framebuffer);
         ui->framebuffer_open = false;
@@ -914,51 +915,6 @@ void ui_image_rounded(Ui* ui, int x, int y, int width, int height, int radius,
     }
 }
 
-int ui_gif_load_memory(const unsigned char* data, size_t size, UiGif* out) {
-    memset(out, 0, sizeof(*out));
-    if (!data || !size || size > 16 * 1024 * 1024)
-        return -1;
-    int* delays = NULL;
-    int width = 0;
-    int height = 0;
-    int frames = 0;
-    int channels = 0;
-    unsigned char* decoded = stbi_load_gif_from_memory(
-        data, (int)size, &delays, &width, &height, &frames, &channels, 4);
-    if (!decoded || !delays || width <= 0 || height <= 0 || frames <= 0 ||
-        width > 640 || height > 640 || frames > 512) {
-        stbi_image_free(decoded);
-        free(delays);
-        return -1;
-    }
-    const size_t count = (size_t)width * (size_t)height * (size_t)frames;
-    u32* pixels = malloc(count * sizeof(u32));
-    if (!pixels) {
-        stbi_image_free(decoded);
-        free(delays);
-        return -1;
-    }
-    for (size_t i = 0; i < count; i++) {
-        pixels[i] = RGBA8(decoded[i * 4 + 0], decoded[i * 4 + 1],
-                          decoded[i * 4 + 2], decoded[i * 4 + 3]);
-    }
-    stbi_image_free(decoded);
-    out->pixels = pixels;
-    out->delays = delays;
-    out->width = width;
-    out->height = height;
-    out->frame_count = frames;
-    return 0;
-}
-
-void ui_gif_free(UiGif* gif) {
-    if (!gif)
-        return;
-    free(gif->pixels);
-    free(gif->delays);
-    memset(gif, 0, sizeof(*gif));
-}
-
 int ui_load_image(const char* path, u32** pixels, int* width, int* height) {
     *pixels = NULL;
     *width = 0;
@@ -995,10 +951,12 @@ int ui_load_image(const char* path, u32** pixels, int* width, int* height) {
 
 /* Static original Orbit shader artwork — exact geometry on the framebuffer path. */
 void ui_orbit_art(Ui*ui,int x,int y,int w,int h,int radius,float phase,u32 top,u32 bottom){
-    int hero=phase>=0.5f;
+    int hero=phase<.5f?0:w==739&&h==157?2:1;
     if(!orbit_pixels[hero]){
         int n;
-        orbit_pixels[hero]=stbi_load_from_memory(hero?orbit_hero_jpg:orbit_bg_jpg,hero?sizeof orbit_hero_jpg:sizeof orbit_bg_jpg,&orbit_w[hero],&orbit_h[hero],&n,4);
+        const unsigned char*art=hero==2?orbit_settings_jpg:hero?orbit_hero_jpg:orbit_bg_jpg;
+        int length=hero==2?sizeof orbit_settings_jpg:hero?sizeof orbit_hero_jpg:sizeof orbit_bg_jpg;
+        orbit_pixels[hero]=stbi_load_from_memory(art,length,&orbit_w[hero],&orbit_h[hero],&n,4);
     }
     if(orbit_pixels[hero])ui_image_rounded(ui,x,y,w,h,radius,(const u32*)orbit_pixels[hero],orbit_w[hero],orbit_h[hero]);
     else ui_fill_gradient(ui,x,y,w,h,radius,top,bottom);

@@ -85,13 +85,15 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp=Path(tmp);(tmp/"test.c").write_text(c)
     subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-I"+str(source),str(tmp/"test.c"),str(source/"version.c"),str(source/"text_util.c"),"-o",str(tmp/"test")],check=True)
     subprocess.run([str(tmp/"test")],cwd=tmp,check=True)
-assert "case TCH_FOOTER_UPDATE_ALL:\n            request_update_all();" in src
+assert 'TCH_FOOTER_UPDATE_ALL' not in src
+assert 'TCH_SECTION_ACTION,marked?1:count?52:51' in Path("source/orbit_downloads.inc").read_text()
+assert 'if(action==52){if(g_marked_count){section_open(1);return;}request_update_all();draw_shop(g_ui);return;}' in src
 assert "request_update_all();" in src
 assert "catalog_sync_pending() && !catalog_sync_active() && !mtp_server_running()" in src
 assert "if (store_busy()) { set_status(\"Transfer or catalog busy. No updates queued." in src
 assert "if (!fetch)" in extract("fill_cache")
 assert "batch_prepare(prepared,p,i+1)&&!g_batch_stop&&batch_install(prepared)" in src
-print("PASS: R refresh first; no batch queue mutation while busy; exclusive apply; sequential queue")
+print("PASS: Downloads refresh first; no batch queue mutation while busy; exclusive apply; sequential queue")
 http=Path("source/http.c").read_text()
 start=http.index("static int connect_with_timeout(")
 end=http.index("\nstatic int connect_tcp(",start)

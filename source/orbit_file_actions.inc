@@ -2,10 +2,10 @@ static bool fm_action(int action){
     fm_menu=false;fm_velocity=0;
     if(action>=4000){
         int i=action-4000;
-        if(i<(int)g_files.count||!g_files.count){g_workspace_selected=i;fm_choice=g_files.count?0:5;fm_menu=true;}
+        if(i<(int)g_files.count||!g_files.count){g_section_selected=i;fm_choice=g_files.count?0:5;fm_menu=true;}
     }else if(action>=2000){
         int i=action-2000;
-        if(i<(int)g_files.count){fm_mark[i]=!fm_mark[i];fm_count+=fm_mark[i]?1:-1;g_workspace_selected=i;}
+        if(i<(int)g_files.count){fm_mark[i]=!fm_mark[i];fm_count+=fm_mark[i]?1:-1;g_section_selected=i;}
     }else if(action>=30&&action<=33){
         if(action==33) { if(!fb_parent(&g_files,"sdmc:/"))fm_reset(); }
         else {
@@ -20,7 +20,7 @@ static bool fm_action(int action){
             FbEntry e=g_files.entries[i];g_files.entries[i]=g_files.entries[j];g_files.entries[j]=e;
             bool b=fm_mark[i];fm_mark[i]=fm_mark[j];fm_mark[j]=b;
         }
-        fm_reverse=!fm_reverse;fm_top=0;g_workspace_selected=0;
+        fm_reverse=!fm_reverse;fm_top=0;g_section_selected=0;
     }else if(action==26){
         bool on=fm_count!=(int)g_files.count;
         for(size_t i=0;i<g_files.count;i++)fm_mark[i]=on;
@@ -29,13 +29,13 @@ static bool fm_action(int action){
         char query[96]="";
         if(prompt_text("Find in folder","Part of a file or folder name","",query,sizeof query)){
             int i=0;while(i<(int)g_files.count&&!text_contains_nocase(g_files.entries[i].name,query))i++;
-            if(i<(int)g_files.count){g_workspace_selected=i;fm_focus();}else set_status("No match in this folder.");
+            if(i<(int)g_files.count){g_section_selected=i;fm_focus();}else set_status("No match in this folder.");
         }
     }else if(action>=60&&action<64){orbit_layout(action-60);fm_focus();}
     else if(action==23||action==27){
         fm_move=action==23;fm_clip_count=0;
         snprintf(fm_source,sizeof fm_source,"%s",g_files.relative);
-        for(int i=0;i<(int)g_files.count;i++)if(fm_count?fm_mark[i]:i==g_workspace_selected){
+        for(int i=0;i<(int)g_files.count;i++)if(fm_count?fm_mark[i]:i==g_section_selected){
             if(!fm_move&&g_files.entries[i].dir)continue;
             snprintf(fm_clip[fm_clip_count++],256,"%s",g_files.entries[i].name);
         }

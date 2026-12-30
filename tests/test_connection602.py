@@ -1,7 +1,7 @@
 """Compile and exercise actual connection-manager logic with fake service transitions."""
 from pathlib import Path
 import tempfile, subprocess
-source=Path("source/connections601.inc").read_text()
+source=Path("source/orbit_connections.inc").read_text()
 logic=source[source.index("static void cm_save_wifi"):source.index("static void cm_tick")]
 program=r'''
 #include <stdbool.h>

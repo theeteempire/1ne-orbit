@@ -1,16 +1,4 @@
 /* Full-width library. All controls dispatch the original store actions. */
-static void gallery_button(Ui*u,int x,int y,int w,const char*label,TouchKind kind,int id,bool active){
-    command_surface6(u,x,y,w,42,active);
-    int k=kind==TCH_WORKSPACE?17:kind==TCH_TRANSFER_TOGGLE?13:kind==TCH_NAV_SETTINGS?6:
-        kind==TCH_FOOTER_FIND?15:kind==TCH_FOOTER_DELETE?19:kind==TCH_FOOTER_SELECT?21:
-        kind==TCH_FOOTER_UPDATE_ALL?20:kind==TCH_FOOTER_VERSIONS?10:kind==TCH_FOOTER_VIEW?28:kind==TCH_LAYOUT?(id==3?18:id==2?13:id==1?29:22):0;
-    int font=ui_text_width(u,label,15)+46>w?13:15;
-    int left=x+(w-ui_text_width(u,label,font)-38)/2;
-    u32 ink=COLOR_TEXT;
-    ds_icon(u,left,y+5,k,active?ink:kind==TCH_FOOTER_DELETE?COLOR_RED:COLOR_ACCENT);
-    ui_text_truncated(u,left+38,y+12,label,font,ink,x+w-left-40);
-    touch_add(x,y,w,42,kind,id);
-}
 static void density6(Ui*u,int x,int y,int n){
     for(int i=0;i<2;i++){
         int bx=x+98*i;
@@ -85,14 +73,14 @@ static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){
 static void nav_draw601(Ui*u){
     touch_targets_clear();
     touch_add(0,0,1280,720,TCH_NAV_PICK,-1);
-    int top=library_list6()?130:272;
+    int top=library_list6()?130:272,left=library_list6()?124:623;
     ui_rect(u,90,top,1190,656-top,RGBA8(2,7,17,118));
-    orbit_panel(u,623,top,619,379,20,false);
-    ui_fill_gradient(u,852,top,85,3,1,ORBIT_G,ORBIT_B);
+    orbit_panel(u,left,top,619,379,20,false);
+    ui_fill_gradient(u,left+(library_list6()?42:229),top,85,3,1,ORBIT_G,ORBIT_B);
     const char*names[]={"All apps","Updates","Installed","Available","Favorites","Discover"};
     const int icons[]={0,1,10,3,15,9,4,12,14,7,8,2};
-    for(int i=0;i<SIDEBAR_NAV_SYNC;i++){
-        int col=i%2,y=top+43+(i/2)*50+(i>=6?32:0),x=638+col*295;
+    for(int i=0;i<12;i++){
+        int col=i%2,y=top+43+(i/2)*50+(i>=6?32:0),x=left+15+col*295;
         bool selected=i==g_sidebar_selected;
         bool applied=i<6?(g_category==CAT_ALL&&g_filter==i):g_category==CAT_SYSTEM+i-6;
         if(!i||i==6)ui_text(u,x+13,y-26,i?"Categories":"Show",16,ORBIT_M);
@@ -152,7 +140,7 @@ static void gallery(Ui*u,int total,int first){
         orbit_library_header(u,total);
         ui_text(u,125,238,"Browse apps",23,ORBIT_W);
         ui_text(u,327,242,"GitHub stars    /    Downloads",16,ORBIT_M);
-        const char*category=g_category==CAT_ALL?"All categories":kCategoryNames[g_category];
+        const char*category=g_category==CAT_ALL?(g_filter==FILTER_ALL?"All categories":filter_name()):kCategoryNames[g_category];
         ui_text_truncated(u,826,240,category,18,ORBIT_M,125);
         orbit_icon(u,952,238,13,ORBIT_B);
         touch_add(813,229,169,43,TCH_LAYOUT,1);

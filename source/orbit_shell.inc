@@ -1,7 +1,7 @@
 /* Orbit Compact — approved layout coordinates and palette, 1280x720 logical canvas. */
 #define ORBIT_W RGBA8(245,249,255,255)
 #define ORBIT_M RGBA8(162,181,209,255)
-#define ORBIT_B RGBA8(104,208,255,255)
+#define ORBIT_B (g_settings.button_theme ? COLOR_ACCENT : RGBA8(104,208,255,255))
 #define ORBIT_G RGBA8(89,238,188,255)
 #define ORBIT_D RGBA8(11,21,40,255)
 #define ORBIT_E RGBA8(161,202,255,42)
@@ -29,11 +29,23 @@ static void orbit_icon(Ui*u,int x,int y,int k,u32 c){
 #undef a
 #undef o
 }
+/* Use the console font for all locales and reinforce major labels by a pixel. */
+static void orbit_title(Ui*u,int x,int y,const char*text,int size,u32 color){
+    ui_text(u,x,y,text,size,color);
+    ui_text(u,x+1,y,text,size,color);
+}
+static void orbit_label(Ui*u,int x,int y,const char*text,int size,u32 color,int width){
+    ui_text_truncated(u,x,y,text,size,color,width-1);
+    ui_text_truncated(u,x+1,y,text,size,color,width-1);
+}
 static void orbit_button(Ui*u,int x,int y,int w,const char*s,bool active){
-    if(active)ui_fill_gradient(u,x,y,w,42,21,RGBA8(139,236,255,255),RGBA8(67,182,255,255));
+    if(active)ui_fill_gradient(u,x,y,w,42,21,g_settings.button_theme?ux_mix(COLOR_ACCENT,ORBIT_W,36):RGBA8(139,236,255,255),g_settings.button_theme?COLOR_ACCENT:RGBA8(67,182,255,255));
     else ui_rect_rounded(u,x,y,w,42,21,RGBA8(152,195,255,22));
     ui_rect_rounded_outline(u,x,y,w,42,21,1,active?RGBA8(182,241,255,255):ORBIT_E);
-    ui_text(u,x+(w-ui_text_width(u,s,18))/2,y+11,s,18,active?ORBIT_D:ORBIT_W);
+    int size=ui_text_width(u,s,18)>w-13?15:18;
+    int tw=ui_text_width(u,s,size);
+    if(tw>w-12)tw=w-12;
+    orbit_label(u,x+(w-tw)/2,y+11,s,size,active?ORBIT_D:ORBIT_W,w-10);
 }
 static void orbit_hint(Ui*u,int x,const char*k,const char*label){
     ui_circle(u,x,686,11,RGBA8(195,211,233,255));
@@ -82,7 +94,7 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
         orbit_icon(u,33,y,glyphs[i],i==active?ORBIT_W:ORBIT_M);
         touch_add(14,y-15,62,55,TCH_PRIMARY,actions[i]);
     }
-    ui_text(u,126,21,title,36,ORBIT_W);ui_text_truncated(u,128,63,sub,16,ORBIT_M,754);
+    orbit_title(u,126,21,title,36,ORBIT_W);ui_text_truncated(u,128,63,sub,16,ORBIT_M,754);
     orbit_icon(u,912,35,5,ORBIT_M);touch_add(898,22,52,48,TCH_PRIMARY,5);
     ui_rect(u,964,30,1,32,ORBIT_E);
     orbit_icon(u,993,35,7,g_network_ready?ORBIT_W:ORBIT_M);
@@ -90,17 +102,21 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     /* Actual system time. */
     time_t now=time(NULL);struct tm tmv;char clock[16]="";
     if(localtime_r(&now,&tmv))strftime(clock,sizeof clock,"%H:%M",&tmv);
-    ui_text(u,1161,33,clock,21,ORBIT_W);
-    ui_rect(u,124,656,1118,1,ORBIT_E);ui_text(u,126,675,"AllNROStore",20,ORBIT_W);
+    orbit_title(u,1161,33,clock,21,ORBIT_W);
+    ui_rect(u,124,656,1118,1,ORBIT_E);orbit_title(u,126,675,"AllNROStore",20,ORBIT_W);
     ui_circle(u,274,687,4,g_network_ready?ORBIT_G:ORBIT_M);
     ui_text(u,286,676,g_network_ready?"Online":"Offline",17,ORBIT_M);
     touch_add(824,662,136,51,TCH_PRIMARY,11);
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);
-    orbit_hint(u,851,"X","Options");orbit_hint(u,994,"B","Back");orbit_hint(u,1110,"A","Select");
+    bool log_page=!strcmp(title,"Activity log");
+    orbit_hint(u,851,"X",log_page?"Up":"Options");
+    orbit_hint(u,994,"B","Back");
+    orbit_hint(u,1110,"A",log_page?"Down":"Select");
 }
 static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
-    ui_fill_gradient(u,x,y,w,h,radius,focus?RGBA8(22,59,100,255):RGBA8(22,39,65,255),focus?RGBA8(11,37,75,255):RGBA8(12,24,44,255));
+    if(g_settings.button_theme)ui_fill_gradient(u,x,y,w,h,radius,focus?ux_mix(COLOR_CARD_HOVER,COLOR_ACCENT,25):COLOR_CARD_HOVER,focus?COLOR_ACCENT_DIM:COLOR_PANEL);
+    else ui_fill_gradient(u,x,y,w,h,radius,focus?RGBA8(22,59,100,255):RGBA8(22,39,65,255),focus?RGBA8(11,37,75,255):RGBA8(12,24,44,255));
     ui_rect_rounded_outline(u,x,y,w,h,radius,focus?2:1,focus?ORBIT_B:ORBIT_E);
 }
 
