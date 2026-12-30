@@ -134,8 +134,8 @@ jobs:
 
 
 
-  publish-package-preview:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/review/orbit-compact-web-history'
+  publish-orbit-compact:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/orbit-compact-native-604'
     needs: [tests, build]
     runs-on: ubuntu-latest
     permissions:
@@ -145,7 +145,7 @@ jobs:
         with:
           name: allnrostore-nro-candidate
           path: release
-      - name: Publish reviewed v6.0.3 preview (no automatic stable upgrade)
+      - name: Publish reviewed v6.0.4
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,11 +153,21 @@ jobs:
           cd release
           test -s allnrostore.nro
           sha256sum -c SHA256SUMS.txt
-          if gh release view v6.0.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v6.0.3 already exists; refusing to replace assets"
-            exit 0
+          grep -Fx "source_sha=$GITHUB_SHA" build-provenance.txt
+          if gh release view v6.0.4 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v6.0.4 already exists; refusing to replace assets"
+            exit 1
           fi
-          gh release create v6.0.3 allnrostore.nro SHA256SUMS.txt build-provenance.txt \
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("AllNROStore-v6.0.4-Orbit-Compact.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              z.write("allnrostore.nro", "switch/allnrostore/allnrostore.nro")
+          with zipfile.ZipFile("AllNROStore-v6.0.4-Orbit-Compact.zip") as z:
+              assert z.testzip() is None
+              assert z.read("switch/allnrostore/allnrostore.nro") == open("allnrostore.nro", "rb").read()
+          PY
+          sha256sum AllNROStore-v6.0.4-Orbit-Compact.zip > ZIP-SHA256.txt
+          gh release create v6.0.4 allnrostore.nro AllNROStore-v6.0.4-Orbit-Compact.zip SHA256SUMS.txt ZIP-SHA256.txt build-provenance.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "AllNROStore v6.0.3 — Orbit Compact package preview" \
-            --notes "Orbit Compact and Orbit LAN 7777 preserved. Adds verified NUPlay and IZ2S SD package installation with no overwrite of differing existing files. IZ2S still needs its official PC setup. CI and host archive tests passed; Switch 2 hardware, battery, remote control and live USB/Wi-Fi validation remain pending."
+            --title "AllNROStore v6.0.4 — Orbit Compact" \
+            --notes "Native Orbit Compact across all six sections, interactive rail and logo, app details and X filters, four file layouts, directional transfer history, battery and clock, downloads and diagnostics, settings and themes. Removes legacy UI and retired plug-in entries. Preserves Orbit LAN 7777 and USB/Wi-Fi transport code. CI native build, host navigation and storage tests, connection tests and large MTP boundary/hash tests passed. Homebrew package ZIP extracts to switch/allnrostore/allnrostore.nro. Native logical framebuffer is 1280x720. Hardware testing, actual 120 Hz/4K performance and live Remote View remain unverified. Published as a manual-install preview; stable automatic updates remain unchanged."
