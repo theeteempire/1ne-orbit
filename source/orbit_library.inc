@@ -2,7 +2,7 @@
 static void density6(Ui*u,int x,int y,int n){
     for(int i=0;i<2;i++){
         int bx=x+98*i;
-        button6(u,bx,y,48,44,COLOR_CARD_HOVER,COLOR_PANEL);
+        orbit_panel(u,bx,y,48,44,14,false);
         ui_rect_rounded(u,bx+13,y+20,22,4,2,COLOR_TEXT);
         if(i)ui_rect_rounded(u,bx+22,y+11,4,22,2,COLOR_TEXT);
         touch_add(bx,y,48,44,TCH_LAYOUT,4+i);
@@ -28,7 +28,10 @@ static void details601(Ui*u,HbPackage*p){
     ui_text_truncated(u,846,248,line,16,installed?COLOR_GREEN:COLOR_TEXT,380);
     snprintf(line,sizeof line,"%s / %s",p->source[0]?p->source:"Curated",p->sha256[0]?"SHA-256 supplied":"No catalog digest");
     ui_text_truncated(u,846,278,line,14,COLOR_MUTED,380);
-    snprintf(line,sizeof line,"Stars %s%llu  /  Downloads %s%llu",p->stars_known?"":"?",p->stars_known?p->stars:0ULL,p->downloads_known?"":"?",p->downloads_known?p->downloads:0ULL);
+    char stars[32]="–",downloads[32]="–";
+    if(p->stars_known)format_compact_count(p->stars,stars,sizeof stars);
+    if(p->downloads_known)format_compact_count(p->downloads,downloads,sizeof downloads);
+    snprintf(line,sizeof line,"%s stars    /    %s downloads",stars,downloads);
     ui_text_truncated(u,846,305,line,15,COLOR_TEXT,380);
     if(p->activity_known){snprintf(line,sizeof line,"Activity %u/100",p->activity_score);ui_text(u,846,330,line,14,COLOR_ACCENT);}
     else ui_text(u,846,330,"Activity: no metrics yet",14,COLOR_MUTED);
@@ -36,12 +39,10 @@ static void details601(Ui*u,HbPackage*p){
     ui_markdown_wrap(u,846,378,p->description,15,COLOR_TEXT,380,6,21);
     ui_text_truncated(u,846,518,p->target,13,COLOR_MUTED,380);
     if(package_touch_installable(p)){
-        draw_pill(u,846,548,380,42,COLOR_ACCENT,COLOR_ACCENT_ALT,package_action_label(p),18,pill_text_color(COLOR_ACCENT,COLOR_ACCENT_ALT));
-        touch_add(846,548,380,42,TCH_DETAIL_INSTALL,g_selected);
-    }else ui_text(u,846,561,"Local / protected",18,COLOR_MUTED);
-    if(installed){draw_pill(u,846,597,185,34,COLOR_CARD_HOVER,COLOR_PANEL,"Delete",15,COLOR_RED);touch_add(846,597,185,34,TCH_DETAIL_DELETE,g_selected);}
-    draw_pill(u,1041,597,185,34,COLOR_CARD_HOVER,COLOR_PANEL,"Versions",15,COLOR_TEXT);
-    touch_add(1041,597,185,34,TCH_FOOTER_VERSIONS,0);
+        orbit_control(u,846,542,380,package_action_label(p),true,TCH_DETAIL_INSTALL,g_selected);
+    }else ui_text(u,846,556,package_action_label(p),18,ORBIT_M);
+    if(installed)orbit_control(u,846,590,185,"Delete",false,TCH_DETAIL_DELETE,g_selected);
+    orbit_control(u,1041,590,185,"Versions",false,TCH_FOOTER_VERSIONS,0);
 }
 static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){
     int x=124;bool selected=id==g_selected,marked=is_marked(p);
@@ -63,11 +64,10 @@ static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){
     }else{ui_text_truncated(u,btn-114,y+8,display_version(p),13,COLOR_MUTED,105);if(p->stars_known){format_compact_count(p->stars,meta,sizeof meta);draw_small_star(u,btn-114,y+30,RGBA8(255,202,79,255));ui_text(u,btn-94,y+26,meta,13,COLOR_TEXT);}}
     if(marked)ui_circle(u,btn-12,y+h/2,4,COLOR_GREEN);
     int top=y<128?128:y,bot=y+h-4>640?640:y+h-4;if(bot>top)touch_add(x,top,w,bot-top,TCH_ITEM,id);
-    bool enabled=package_touch_installable(p),update=package_has_update(p);
-    u32 color=ux_mix(COLOR_ACCENT_DIM,COLOR_ACCENT,update?55:38);
-    draw_pill(u,btn,y+(h-40)/2-2,142,40,enabled?color:COLOR_CARD_HOVER,enabled?COLOR_ACCENT_DIM:COLOR_PANEL,package_action_label(p),15,enabled?COLOR_TEXT:COLOR_MUTED);
-    int by=y+(h-40)/2-2;
-    if(enabled&&by>=128&&by+40<=640)touch_add(btn,by,142,40,TCH_ITEM_ACTION,id);
+    int by=y+(h-42)/2-2;
+    bool enabled=package_touch_installable(p);
+    orbit_button(u,btn,by,142,package_action_label(p),enabled&&(selected||package_has_update(p)));
+    if(enabled&&by>=128&&by+42<=640)touch_add(btn,by,142,42,TCH_ITEM_ACTION,id);
 }
 /* Attached to the category control. Outside taps close without selecting the card beneath. */
 static void nav_draw601(Ui*u){

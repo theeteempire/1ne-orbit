@@ -80,31 +80,14 @@
 #define LEGACY_DEFAULT_REPO_URL_2 "https://raw.githubusercontent.com/theeteempire/allnrostore-catalog/refs/heads/main/catalog.json"
 #define LEGACY_DEFAULT_REPO_URL "https://raw.githubusercontent.com/HerXayah/brewstore-repo/main/catalog.json"
 #define VISIBLE_COLUMNS 3
-#define VISIBLE_ROWS 2
-#define VISIBLE_COUNT (VISIBLE_COLUMNS * VISIBLE_ROWS)
 #define LIST_VISIBLE_COUNT (g_settings.list_rows==6?6:g_settings.list_rows==10?10:8)
 #define REPO_VISIBLE_ROWS 10
 #define VERSION_VISIBLE_ROWS 8
 #define CONTENT_TOP 112
-#define CONTENT_HEIGHT 512
 #define ORBIT_GRID_TOP 278
 #define ORBIT_GRID_BOTTOM 646
 #define ORBIT_GRID_HEIGHT (ORBIT_GRID_BOTTOM-ORBIT_GRID_TOP)
 #define LIST_ROW_HEIGHT (512/LIST_VISIBLE_COUNT)
-#define CARD_ROW_HEIGHT 264
-#define CARD_HEIGHT 248
-/* V3 shop layout: a persistent navigation rail on the left, the package grid
- * in the middle and the detail column on the right. */
-#define SIDEBAR_WIDTH 168
-#define CONTENT_X SIDEBAR_WIDTH
-#define CONTENT_VIEW_WIDTH 740
-#define GRID_X (CONTENT_X + 14)
-#define CARD_WIDTH 232
-#define CARD_GAP 14
-#define GRID_PITCH (CARD_WIDTH + CARD_GAP)
-#define DETAIL_X 936
-#define DETAIL_WIDTH 312
-#define CARD_RADIUS 12
 /* Small catalogs load every icon behind a progress screen. Larger ones only
  * load the visible page plus one page ahead while scrolling. */
 #define ICON_LAZY_THRESHOLD 150
@@ -133,10 +116,6 @@ static u32 COLOR_TEXT = RGBA8(238, 242, 252, 255);
 static u32 COLOR_MUTED = RGBA8(146, 157, 182, 255);
 static u32 COLOR_GREEN = RGBA8(86, 222, 168, 255);
 static u32 COLOR_RED = RGBA8(255, 110, 116, 255);
-static u32 COLOR_UPDATE = RGBA8(255, 184, 76, 255);
-static u32 COLOR_UPDATE_DIM = RGBA8(90, 58, 16, 255);
-static u32 COLOR_REINSTALL = RGBA8(96, 200, 255, 255);
-static u32 COLOR_REINSTALL_DIM = RGBA8(28, 62, 96, 255);
 
 typedef struct {
     const char* name;
@@ -352,11 +331,10 @@ static bool g_transfer_enabled = false;
 /* Set while the HTTP server is paused so USB device mode gets the whole CPU. */
 static bool g_wifi_paused_for_usb;
 static bool g_show_transfer_panel = false;
-static int g_section_view; /* 1 queue, 2 files, 3 diagnostics */
+static int g_section_view; /* 1 queue, 2 files, 3 diagnostics, 5 updates */
 static int g_section_selected;
 static FileBrowser g_files;
 static MtpServerStatus g_mtp_status;
-static int g_transfer_scroll = 0;
 /* 0 = Wi-Fi (HTTP, port 7777), 1 = USB device mode (MTP). */
 static int g_transfer_tab = 0;
 /* USB link meter sampled from the MTP counters on every panel redraw. */
@@ -428,7 +406,6 @@ typedef enum {
     TCH_SCROLLBAR,
     TCH_DETAIL_INSTALL,
     TCH_DETAIL_DELETE,
-    TCH_DETAIL_INFO,
     TCH_CONFIRM_YES,
     TCH_CONFIRM_NO,
     TCH_CONTEXT,
@@ -557,6 +534,14 @@ static void orbit_focus_move(int dx,int dy){
 }
 static void orbit_focus_present(Ui*u){
     const TouchRegion*r=orbit_focus_active?orbit_focus_resolve():NULL;
+    if(g_settings.animations&&g_touch_down&&!g_touch_moved&&!g_touch_multi){
+        const TouchRegion*pressed=touch_hit(g_touch_start_x,g_touch_start_y);
+        if(pressed&&pressed->kind!=TCH_NONE&&pressed->width<UI_WIDTH){
+            int radius=pressed->height>42?14:pressed->height/2;
+            ui_rect_rounded(u,pressed->x,pressed->y,pressed->width,pressed->height,radius,RGBA8(115,216,255,42));
+            ui_rect_rounded_outline(u,pressed->x,pressed->y,pressed->width,pressed->height,radius,1,RGBA8(159,231,255,209));
+        }
+    }
     if(r)ui_rect_rounded_outline(u,r->x,r->y,r->width,r->height,9,2,RGBA8(115,230,255,255));
     if(armGetSystemTick()<orbit_status_until&&!g_confirm_action&&!g_context_menu&&!g_batch_active&&!g_icon_load_all_screen)
         ui_text_truncated(u,373,678,g_status,14,RGBA8(190,213,243,255),439);
@@ -651,8 +636,7 @@ static bool touch_poll(int* x, int* y) {
     const bool shop_drag = !g_show_transfer_panel && (g_section_view==2 || touch_started_in_list() ||
                            g_touch_start_kind == TCH_ITEM ||
                            g_touch_start_kind == TCH_ITEM_ACTION ||
-                           g_touch_start_kind == TCH_SCROLLBAR ||
-                           g_touch_start_kind == TCH_DETAIL_INFO);
+                           g_touch_start_kind == TCH_SCROLLBAR);
     if (g_touch_moved && shop_drag) {
         const u64 idle = svcGetSystemTick() - g_touch_last_tick;
         const float idle_ms = (float)idle * 1000.0f / (float)armGetSystemTickFreq();
@@ -1565,17 +1549,6 @@ static bool package_matches_search(const HbPackage* package) {
     return tokens > 0;
 }
 
-static int category_count(int category) {
-    int total = 0;
-    for (int i = 0; i < g_manifest.count; i++) {
-        const HbPackage* package = &g_manifest.items[i];
-        if ((category == CAT_ALL || package_category_index(package) == category) &&
-            package_matches_status(package) && package_matches_search(package))
-            total++;
-    }
-    return total;
-}
-
 static void cycle_category(int delta) {
     g_category += delta;
     if (g_category < CAT_ALL)
@@ -2323,85 +2296,9 @@ static void ensure_app_icon_loaded(void) {
 
 
 
-static void draw_pill(Ui* ui, int x, int y, int width, int height, u32 top, u32 bottom, const char* label, int font, u32 text_color);
-static void ds_icon(Ui* u,int x,int y,int k,u32 c){
-#define LN(a,b,d,e) ui_line(u,x+(a),y+(b),x+(d),y+(e),3,c)
-#define BOX(a,b,w,h) ui_rect_rounded_outline(u,x+(a),y+(b),w,h,4,2,c)
-    switch(k){
-    case 0: for(int i=0;i<3;i++){ui_circle(u,x+4,y+6+10*i,2,c);LN(11,6+10*i,30,6+10*i);}break;
-    case 1: BOX(2,8,28,21);LN(4,8,5,4);LN(5,4,13,4);LN(13,4,18,8);LN(3,14,29,14);break;
-    case 2: for(int i=0;i<3;i++){int a=i*4,b=10+i*6;LN(a,b,a+5,b-3);LN(a+5,b-3,16,b-5);LN(16,b-5,27-a,b-3);LN(27-a,b-3,32-a,b);}ui_circle(u,x+16,y+27,2,c);break;
-    case 3: LN(18,1,4,18);LN(4,18,15,18);LN(15,18,12,31);LN(12,31,29,12);LN(29,12,18,12);LN(18,12,18,1);break;
-    case 4: BOX(1,2,30,28);LN(2,18,9,18);LN(9,18,14,10);LN(14,10,19,23);LN(19,23,24,15);LN(24,15,30,15);break;
-    case 5: BOX(4,9,20,20);BOX(10,2,8,9);BOX(22,15,8,8);break;
-    case 6: { /* gear: ring + eight short teeth */
-        for(int i=0;i<16;i++){
-            float a=(float)i*0.39269908f,b=a+0.39269908f;
-            ui_line(u,x+16+(int)lroundf(9*cosf(a)),y+16+(int)lroundf(9*sinf(a)),x+16+(int)lroundf(9*cosf(b)),y+16+(int)lroundf(9*sinf(b)),2,c);
-        }
-        for(int i=0;i<8;i++){float a=(float)i*0.78539816f;
-            ui_line(u,x+16+(int)lroundf(10*cosf(a)),y+16+(int)lroundf(10*sinf(a)),x+16+(int)lroundf(14*cosf(a)),y+16+(int)lroundf(14*sinf(a)),3,c);}
-        ui_circle(u,x+16,y+16,3,c);break;
-    }
-    case 7: LN(16,30,16,2);LN(11,8,16,2);LN(16,2,21,8);LN(16,22,6,14);LN(6,14,6,9);LN(16,17,26,10);ui_circle(u,x+16,y+28,4,c);ui_circle(u,x+6,y+9,3,c);ui_rect(u,x+23,y+6,6,6,c);break;
-    case 8: LN(3,6,16,2);LN(16,2,29,6);LN(29,6,26,21);LN(26,21,16,30);LN(16,30,6,21);LN(6,21,3,6);break;
-    case 9: BOX(4,3,24,26);LN(5,20,27,20);ui_circle(u,x+10,y+24,2,c);break;
-    case 10: BOX(2,9,19,20);BOX(11,2,19,19);break;
-    case 11: BOX(4,20,8,8);BOX(20,20,8,8);LN(10,21,27,4);LN(22,21,5,4);break;
-    case 12: BOX(5,5,22,25);BOX(10,2,12,6);break;
-    case 13: LN(10,3,10,28);LN(4,21,10,28);LN(10,28,16,21);LN(22,28,22,3);LN(16,10,22,3);LN(22,3,28,10);break;
-    case 14: LN(16,3,16,29);LN(3,16,29,16);break;
-    case 15: { /* circular magnifying glass instead of square */
-        for(int i=0;i<18;i++){
-            float a=(float)i*0.34906585f,b=a+0.34906585f;
-            ui_line(u,x+13+(int)lroundf(9*cosf(a)),y+13+(int)lroundf(9*sinf(a)),x+13+(int)lroundf(9*cosf(b)),y+13+(int)lroundf(9*sinf(b)),2,c);
-        }
-        ui_line(u,x+20,y+20,x+28,y+28,3,c);break;
-    }
-    case 27: for(int i=0;i<3;i++)ui_circle(u,x+7+9*i,y+16,2,c);break;
-    case 28: BOX(3,3,11,11);BOX(18,3,11,11);BOX(3,18,11,11);BOX(18,18,11,11);break;
-    case 29: LN(5,8,27,8);LN(5,16,27,16);LN(5,24,27,24);break;
-    case 16: LN(10,7,2,16);LN(2,16,10,25);LN(22,7,30,16);LN(30,16,22,25);LN(19,5,13,27);break;
-    case 18: LN(4,11,10,5);LN(10,5,26,5);LN(26,5,26,1);LN(26,5,21,10);LN(28,21,22,27);LN(22,27,6,27);LN(6,27,6,31);LN(6,27,11,22);break;
-    case 19: BOX(7,8,18,21);LN(3,6,29,6);LN(12,2,20,2);LN(13,13,13,23);LN(19,13,19,23);break;
-    case 20: LN(16,3,16,21);LN(8,13,16,21);LN(16,21,24,13);LN(4,23,4,29);LN(4,29,28,29);LN(28,29,28,23);break;
-    case 21: BOX(3,3,26,26);LN(8,16,14,22);LN(14,22,24,10);break;
-    case 23: LN(21,4,9,16);LN(9,16,21,28);break;
-    case 24: LN(10,4,22,16);LN(22,16,10,28);break;
-    case 25: LN(4,21,16,9);LN(16,9,28,21);break;
-    case 26: LN(4,10,16,22);LN(16,22,28,10);break;
-    case 22: BOX(2,4,28,24);LN(16,4,16,28);break;
-    default: for(int i=0;i<4;i++)BOX((i%2)*17,(i/2)*17,12,12);
-    }
-#undef BOX
-#undef LN
-}
 static u32 ux_mix(u32 a,u32 b,int n){
     if(n<0)n=0;if(n>100)n=100;
     return RGBA8(((a&255)*(100-n)+(b&255)*n)/100,(((a>>8)&255)*(100-n)+((b>>8)&255)*n)/100,(((a>>16)&255)*(100-n)+((b>>16)&255)*n)/100,255);
-}
-static void glass6(Ui*u,int x,int y,int w,int h,int r,u32 top,u32 bottom){
-    if(w<=0||h<=0)return;
-    if(r>h/2)r=h/2;if(r>w/2)r=w/2;
-    ui_fill_gradient(u,x,y,w,h,r,top,bottom);
-    ui_rect_rounded_outline(u,x,y,w,h,r,1,ux_mix(COLOR_OUTLINE,top,27));
-    if(w>2*r+4)ui_rect(u,x+r,y+1,w-2*r,1,ux_mix(top,COLOR_ACCENT,20));
-}
-static bool pressed6(int x,int y,int w,int h){
-    return g_settings.animations&&g_touch_down&&!g_touch_moved&&!g_touch_multi&&
-        g_touch_start_x>=x&&g_touch_start_x<x+w&&g_touch_start_y>=y&&g_touch_start_y<y+h;
-}
-/* Rounded bevel, clipped reflection and a low shadow. Touch bounds stay fixed. */
-static void button6(Ui*u,int x,int y,int w,int h,u32 top,u32 bottom){
-    bool down=pressed6(x,y,w,h);
-    int r=h<32?h/3:10;
-    if(!down)ui_rect_rounded(u,x,y+2,w,h,r,RGBA8(0,0,0,76));
-    else{x+=1;y+=1;w-=2;h-=2;}
-    glass6(u,x,y,w,h,r,down?bottom:ux_mix(top,COLOR_TEXT,5),down?top:bottom);
-    if(w>2*r+6&&h>=24){
-        ui_rect_rounded(u,x+r,y+2,w-2*r,2,1,ux_mix(top,COLOR_TEXT,20));
-        ui_rect(u,x+r,y+h-2,w-2*r,1,ux_mix(bottom,COLOR_BACKGROUND,35));
-    }
 }
 #include "orbit_shell.inc"
 
@@ -2430,43 +2327,6 @@ static void draw_icon_loading(Ui*ui,int done,int total,const char*message){
     orbit_control(ui,163,411,172,"B   Skip",true,TCH_FOOTER_EXIT,0);
     ui_text(ui,363,422,"Icons continue loading in the background.",17,ORBIT_M);
     ui_end(ui);
-}
-
-/// Picks black or white text for the brightest end of a gradient.
-static u32 pill_text_color(u32 top, u32 bottom) {
-    unsigned brightest = 0;
-    const u32 samples[2] = {top, bottom};
-    for (int i = 0; i < 2; i++) {
-        const u32 c = samples[i];
-        const unsigned r = c & 0xff, g = (c >> 8) & 0xff, b = (c >> 16) & 0xff;
-        const unsigned luma = 299 * r + 587 * g + 114 * b;
-        if (luma > brightest)
-            brightest = luma;
-    }
-    return brightest > 170000 ? RGBA8(12, 14, 20, 255)
-                              : RGBA8(255, 255, 255, 255);
-}
-
-/// Filled gradient pill with a centred label.
-static void draw_pill(Ui* ui, int x, int y, int width, int height, u32 top,
-                      u32 bottom, const char* label, int font, u32 text_color) {
-    button6(ui,x,y,width,height,top,bottom);
-    if (!label || !label[0])
-        return;
-    const int text_width = ui_text_width(ui, label, font);
-    int glyph=-1;
-    if(height>=40&&width>=text_width+54){
-        if(strstr(label,"nstall")||strstr(label,"Update")||strstr(label,"updates"))glyph=20;
-        else if(strstr(label,"Refresh")||strstr(label,"Check")||strstr(label,"Swap"))glyph=18;
-        else if(strstr(label,"Delete"))glyph=19;
-        else if(strstr(label,"Split")||strstr(label,"Single pane"))glyph=22;
-        else if(strstr(label,"USB"))glyph=7;
-        else if(strstr(label,"Wi-Fi"))glyph=2;
-    }
-    int left=x+(width-text_width-(glyph>=0?40:0))/2;
-    if(glyph>=0)ds_icon(ui,left,y+(height-32)/2,glyph,text_color);
-    ui_text(ui, left+(glyph>=0?40:0), y + (height - font) / 2, label, font,
-            text_color);
 }
 
 static int g_sidebar_selected;
@@ -2508,11 +2368,6 @@ static const char* package_reference_label(const HbPackage* p){
 static bool package_has_update(const HbPackage* package) {
     const InstalledState* state = package_state(package);
     return state && state->installed && state->update;
-}
-
-static bool package_is_installed(const HbPackage* package) {
-    const InstalledState* state = package_state(package);
-    return state && state->installed;
 }
 
 static const char* package_action_label(const HbPackage* package) {
@@ -2939,7 +2794,8 @@ static void draw_confirm(Ui* ui) {
     orbit_panel(ui,card_x,card_y,card_w,card_h,24,false);
     
     ui_fill_gradient(ui, card_x + 28, card_y + 28, 52, 52, 16, COLOR_ACCENT, COLOR_ACCENT_ALT);
-    ds_icon(ui,card_x+38,card_y+38,g_confirm_action==CONFIRM_DELETE_APP?19:g_confirm_action==CONFIRM_SELF_UPDATE||g_confirm_action==CONFIRM_UPDATE_ALL?20:21,pill_text_color(COLOR_ACCENT,COLOR_ACCENT_ALT));
+    orbit_icon(ui,card_x+42,card_y+42,g_confirm_action==CONFIRM_DELETE_APP||g_confirm_action==CONFIRM_DELETE_LOG?18:
+               g_confirm_action==CONFIRM_SELF_UPDATE||g_confirm_action==CONFIRM_UPDATE_ALL?3:10,ORBIT_D);
     ui_text(ui, card_x + 94, card_y + 34, subtitle[0] ? subtitle : "Confirm", 13, COLOR_ACCENT);
     ui_text_truncated(ui, card_x + 94, card_y + 56, message, 24, COLOR_TEXT, card_w - 130);
 
@@ -5063,7 +4919,7 @@ static void draw_context(Ui* ui) {
             for(int j=0;j<2;j++){
                 int idx=i*2+j,x=panel_x+242+j*75;
                 orbit_panel(ui,x,y,66,43,12,idx==g_sort_picker_selected);
-                ds_icon(ui,x+17,y+5,(i==SORT_DOWNLOADS?!j:j)?26:25,COLOR_TEXT);
+                orbit_icon(ui,x+21,y+9,(i==SORT_DOWNLOADS?!j:j)?17:16,idx==sort_option_index()?ORBIT_B:ORBIT_W);
                 touch_add(x,y,66,43,TCH_CONTEXT,idx);
             }
             touch_add(panel_x+10,y,225,43,TCH_CONTEXT,i*2+(g_sort_reverse?1:0));
@@ -6322,7 +6178,7 @@ static void section_action(int action) {
 static bool handle_primary_touch(const TouchRegion*region){
     if(!region||region->kind!=TCH_PRIMARY)return false;
     int a=region->index;
-    if(a<0||a>10)return false;
+    if(a<0||(a>5&&a!=10))return false;
     orbit_focus_clear();
     g_log_screen=g_versions_screen=g_repo_manager=false;
     ds_inside=false;ds_section=0;
@@ -6337,10 +6193,9 @@ static bool handle_primary_touch(const TouchRegion*region){
     if(a==1){cm_open(g_transfer_tab,false);draw_shop(g_ui);return true;}
     if(a==2){if(g_section_view==2)section_action(34);else section_open(2);return true;}
     g_section_view=0;g_show_transfer_panel=false;
-    if(a==3||a==9){g_settings_screen=true;ds_advanced=false;g_setting_row=0;draw_settings(g_ui);return true;}
+    if(a==3){g_settings_screen=true;g_setting_row=0;draw_settings(g_ui);return true;}
     if(a==4){section_open(5);return true;}
 
-    if(a==8){catalog_sync_request();draw_shop(g_ui);return true;}
     if(a==10){section_open(3);return true;}
     if(a==5){edit_search();draw_shop(g_ui);return true;}
     draw_shop(g_ui);return true;
@@ -6476,6 +6331,7 @@ static void activate_sidebar_index(int index) {
 }
 
 static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
+    (void)x;
     if (!region)
         return false;
     const int page_size = view_page_size();
@@ -6533,13 +6389,6 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             }
             return true;
         }
-        case TCH_DETAIL_INFO:
-            if (visible) {
-                g_context_menu = true;
-                g_context_selected = 0;
-                draw_context(g_ui);
-            }
-            return true;
         case TCH_DETAIL_INSTALL: {
             HbPackage* package = visible ? visible_package(region->index) : NULL;
             if (package)
@@ -6559,7 +6408,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             else if(action==0){g_show_transfer_panel=false;cm_confirm=false;cm_wait=-1;}
             else if(action==1||action==2){if(g_transfer_tab!=action-1||(!g_transfer_server&&!mtp_server_running()))cm_request(action-1);}
             else if(action==3){if(cm_wait!=-1){cm_wait=-1;set_status("Connection change cancelled.");}else cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);}
-            else if(action==4){g_settings_screen=true;ds_advanced=false;g_setting_row=0;draw_settings(g_ui);return true;}
+            else if(action==4){g_settings_screen=true;g_setting_row=0;draw_settings(g_ui);return true;}
             else if(action>=10&&action<=12){cm_expanded=true;cm_section=action-10;}
             else if(action==14){cm_expanded=true;cm_section=3;}
             else if(action==13)cm_expanded=!cm_expanded;
@@ -6804,7 +6653,7 @@ static bool handle_repo_touch(const TouchRegion* region) {
         g_ignore_b = true;
         g_repo_manager = false;
         refresh_catalogs(false);
-        ds_advanced=false;g_settings_screen = true;
+        g_settings_screen = true;
         g_setting_row = 0;
         draw_settings(g_ui);
     }
@@ -6812,120 +6661,10 @@ static bool handle_repo_touch(const TouchRegion* region) {
 }
 
 
-#if defined(ALLNRO_HAVE_EGL) && __has_include(<EGL/egl.h>)
-#define ALLNRO_EGL_PROBE 1
-#include <EGL/egl.h>
-/* NS2xUSBDirect initializes its EGL dashboard before USB bring-up. Mirror
- * that order: initialize EGL (and keep the context) before tp_init. */
-static bool egl_try_open(NWindow *window, EGLDisplay *out_dpy,
-                         EGLSurface *out_surf, EGLContext *out_ctx) {
-    EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (dpy == EGL_NO_DISPLAY)
-        return false;
-    static const EGLint cfg_attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-                                       EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
-                                       EGL_BLUE_SIZE, 8, EGL_NONE};
-    static const EGLint ctx_attrs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-    EGLConfig cfg;
-    EGLint num = 0;
-    EGLSurface surf = EGL_NO_SURFACE;
-    EGLContext ctx = EGL_NO_CONTEXT;
-    bool ok = eglInitialize(dpy, NULL, NULL) &&
-              eglBindAPI(EGL_OPENGL_ES_API) &&
-              eglChooseConfig(dpy, cfg_attrs, &cfg, 1, &num) && num > 0;
-    if (ok) {
-        surf = eglCreateWindowSurface(dpy, cfg, window, NULL);
-        ok = surf != EGL_NO_SURFACE;
-    }
-    if (ok) {
-        ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
-        ok = ctx != EGL_NO_CONTEXT;
-    }
-    if (ok)
-        ok = eglMakeCurrent(dpy, surf, surf, ctx) == EGL_TRUE;
-    if (!ok) {
-        if (ctx != EGL_NO_CONTEXT)
-            eglDestroyContext(dpy, ctx);
-        if (surf != EGL_NO_SURFACE)
-            eglDestroySurface(dpy, surf);
-        eglTerminate(dpy);
-        return false;
-    }
-    *out_dpy = dpy;
-    *out_surf = surf;
-    *out_ctx = ctx;
-    return true;
-}
-
-static EGLDisplay g_egl_dpy = EGL_NO_DISPLAY;
-static EGLSurface g_egl_surf = EGL_NO_SURFACE;
-static EGLContext g_egl_ctx = EGL_NO_CONTEXT;
-static NWindow *g_egl_window;
-static uint32_t g_egl_prev_w, g_egl_prev_h;
-static bool g_egl_changed;
-
-static bool egl_probe_init(void) {
-    /* NS2xUSBDirect dashboard_open(): try mode dimensions first, fall back
-     * to plain open on failure. EGL stays alive through tp_init;
-     * egl_probe_shutdown() runs right after mtp_server_start in main. */
-    NWindow *window = nwindowGetDefault();
-    if (!window)
-        return false;
-    g_egl_window = window;
-    g_egl_changed = false;
-    if (R_SUCCEEDED(nwindowGetDimensions(window, &g_egl_prev_w, &g_egl_prev_h)) &&
-        g_egl_prev_w && g_egl_prev_h &&
-        R_SUCCEEDED(nwindowSetModeDimensions(window, 0, 0, 0, 0)))
-        g_egl_changed = true;
-
-    EGLDisplay dpy = EGL_NO_DISPLAY;
-    EGLSurface surf = EGL_NO_SURFACE;
-    EGLContext ctx = EGL_NO_CONTEXT;
-    bool ok = egl_try_open(window, &dpy, &surf, &ctx);
-    if (!ok && g_egl_changed) {
-        (void)nwindowSetDimensions(window, g_egl_prev_w, g_egl_prev_h);
-        g_egl_changed = false;
-        ok = egl_try_open(window, &dpy, &surf, &ctx);
-    }
-    if (!ok)
-        return false;
-    g_egl_dpy = dpy;
-    g_egl_surf = surf;
-    g_egl_ctx = ctx;
-    log_event("EGL init OK before USB (NS2x dashboard sequence, kept alive through tp_init)");
-    return true;
-}
-
-static void egl_probe_shutdown(void) {
-    if (g_egl_dpy != EGL_NO_DISPLAY) {
-        eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (g_egl_ctx != EGL_NO_CONTEXT)
-            eglDestroyContext(g_egl_dpy, g_egl_ctx);
-        if (g_egl_surf != EGL_NO_SURFACE)
-            eglDestroySurface(g_egl_dpy, g_egl_surf);
-        eglTerminate(g_egl_dpy);
-        g_egl_dpy = EGL_NO_DISPLAY;
-        g_egl_surf = EGL_NO_SURFACE;
-        g_egl_ctx = EGL_NO_CONTEXT;
-    }
-    if (g_egl_changed && g_egl_window) {
-        (void)nwindowSetDimensions(g_egl_window, g_egl_prev_w, g_egl_prev_h);
-        g_egl_changed = false;
-    }
-    log_event("EGL terminated after tp_init, window restored");
-}
-#else
-static bool egl_probe_init(void) { return false; }
-static void egl_probe_shutdown(void) {}
-#endif
-
 int main(int argc, char** argv) {
     Ui ui;
     char error[256] = {0};
 
-    /* USB is started manually from the USB tab (Y / panel). No auto-start:
-     * keeps USB independent and avoids tearing down the window before the
-     * legacy framebuffer UI is initialized. */
     g_keep_awake = R_SUCCEEDED(appletSetMediaPlaybackState(true));
 
     if (ui_init(&ui, error, sizeof(error)) != 0)
@@ -7401,14 +7140,12 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 bool picker_changed = false;
-                if ((down & HidNpadButton_Up) || key_up) {
-                    if (g_sort_picker_selected > 0)
-                        g_sort_picker_selected--;
-                    picker_changed = true;
-                } else if ((down & HidNpadButton_Down) || key_down) {
-                    if (g_sort_picker_selected < 9)
-                        g_sort_picker_selected++;
-                    picker_changed = true;
+                if((nav&HidNpadButton_Up)||key_up){
+                    g_sort_picker_selected=(g_sort_picker_selected+8)%10;picker_changed=true;
+                }else if((nav&HidNpadButton_Down)||key_down){
+                    g_sort_picker_selected=(g_sort_picker_selected+2)%10;picker_changed=true;
+                }else if((nav&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right){
+                    g_sort_picker_selected^=1;picker_changed=true;
                 } else if ((down & HidNpadButton_A) || key_accept) {
                     sort_picker_apply();
                 } else if ((down & HidNpadButton_B) || key_exit) {
@@ -7557,7 +7294,7 @@ int main(int argc, char** argv) {
                 g_ignore_b = true;
                 g_repo_manager = false;
                 refresh_catalogs(false);
-                ds_advanced=false;g_settings_screen = true;
+                g_settings_screen = true;
                 g_setting_row = 0;
                 draw_settings(&ui);
             } else if (((down & HidNpadButton_Up) || key_up) && g_repo_selected > 0) {
@@ -7608,7 +7345,7 @@ int main(int argc, char** argv) {
             const TouchKind drag_kind = touch_gesture_kind();
             if (!g_show_transfer_panel && !g_sidebar_focus && g_touch_moved && drag_dy && (touch_started_in_list() ||
                             drag_kind == TCH_ITEM || drag_kind == TCH_ITEM_ACTION ||
-                            drag_kind == TCH_SCROLLBAR || drag_kind == TCH_DETAIL_INFO)) {
+                            drag_kind == TCH_SCROLLBAR)) {
                 scroll_by_touch(drag_dy);
                 draw_shop(&ui);
                 touch_mark_handled();
@@ -7756,7 +7493,7 @@ int main(int argc, char** argv) {
         }
 
         if ((down & HidNpadButton_ZL) || key_settings) {
-            ds_advanced=false;g_settings_screen = true;
+            g_settings_screen = true;
             draw_settings(&ui);
             memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
             continue;

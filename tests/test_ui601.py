@@ -70,3 +70,71 @@ for obsolete in ('draw_theme_bar(', 'draw_panel_surface(', 'lisa_imai', 'progres
     assert obsolete not in main, obsolete
 assert not list(Path("assets").glob("lisa*.gif"))
 print("PASS: Orbit detail drawer, actions and retired layouts/assets")
+
+# Compile the production dispatcher with service and drawing boundaries stubbed.
+# Exercise every origin/destination pair, including secondary screen state.
+import subprocess
+import tempfile
+route = main[main.index('static bool handle_primary_touch('):main.index('static void section_input(')]
+connect = connections[connections.index('static void cm_open('):connections.index('static void cm_button(')]
+test = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "orbit_navigation.h"
+enum { TCH_PRIMARY=1, CAT_ALL=0, FILTER_ALL=0 };
+typedef struct { int kind,index; } TouchRegion;
+static int g_section_view, g_transfer_tab, g_setting_row, g_selected, g_scroll_page;
+static int ds_section,cm_section,g_category,g_filter,g_scroll_pixels,g_scroll_velocity;
+static int request, action, search;
+static bool g_settings_screen,g_show_transfer_panel,g_log_screen,g_versions_screen,g_repo_manager;
+static bool ds_inside,cm_expanded,gallery_details,ds_theme_picker,g_sidebar_focus,g_scroll_settling;
+static char g_search[4];
+static void *g_ui,*g_transfer_server;
+static void orbit_focus_clear(void){}
+static void invalidate_visible(void){}
+static void clamp_selection(void){}
+static void section_action(int n){action=n;}
+static void section_open(int n){g_section_view=n;g_show_transfer_panel=false;}
+static void edit_search(void){search++;}
+static void cm_request(int n){(void)n;request++;}
+static bool mtp_server_running(void){return false;}
+static void draw_shop(void*u){(void)u;}
+static void draw_settings(void*u){(void)u;}
+""" + connect + route + r"""
+static void go(int id){
+    TouchRegion r={TCH_PRIMARY,id};
+    assert(handle_primary_touch(&r));
+    assert(!g_log_screen&&!g_repo_manager&&!g_versions_screen&&!cm_expanded);
+    assert(g_settings_screen==(id==3));
+    assert(g_show_transfer_panel==(id==1));
+    assert(g_section_view==(id==2?2:id==4?5:id==10?3:0));
+    assert(!request);
+}
+int main(void){
+    const int pages[]={0,1,2,4,10,3};
+    for(int i=0;i<6;i++) for(int j=0;j<6;j++){
+        go(pages[i]);
+        g_repo_manager=g_versions_screen=g_log_screen=cm_expanded=true;
+        go(pages[j]);
+    }
+    go(2);
+    TouchRegion find={TCH_PRIMARY,5};
+    assert(handle_primary_touch(&find)&&action==24&&!search);
+    g_selected=g_filter=g_category=5;g_search[0]='X';
+    go(0);assert(!g_selected&&!g_category&&!g_filter&&!g_search[0]);
+    assert(handle_primary_touch(&find)&&search==1);
+    for(int i=0;i<12;i++){
+        assert(orbit_filter_move(orbit_filter_move(i,1,0),-1,0)==i);
+        assert(orbit_filter_move(orbit_filter_move(i,0,1),0,-1)==i);
+    }
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    path=Path(tmp)/"routes.c"
+    path.write_text(test)
+    binary=path.with_suffix("")
+    subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isource",str(path),"-o",str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)
+print("PASS: 36 native page routes, logo reset, search, 12 filters and no transfer start on navigation")

@@ -1,5 +1,5 @@
 /* Orbit preferences. Rail and page controls use the same hit regions as the controller. */
-static bool ds_advanced,ds_theme_picker,ds_inside;
+static bool ds_theme_picker,ds_inside;
 static int ds_theme_focus,ds_section;
 static const char*orbit_layouts[]={"Compact","Details","Grid","Split"};
 static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced"};

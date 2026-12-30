@@ -25,6 +25,9 @@ static void orbit_icon(Ui*u,int x,int y,int k,u32 c){
     case 10:a(3,14,9,20);a(9,20,22,4);break;
     case 11:a(9,5,16,12);a(16,12,9,19);break;
     case 13:a(5,8,12,15);a(12,15,19,8);break;
+    case 16:a(12,21,12,3);a(5,10,12,3);a(12,3,19,10);break;
+    case 17:a(12,3,12,21);a(5,14,12,21);a(12,21,19,14);break;
+    case 18:o(5,6,14,16,3);a(2,5,22,5);a(8,2,16,2);a(10,10,10,18);a(14,10,14,18);break;
     }
 #undef a
 #undef o

@@ -32,11 +32,6 @@ ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libounce/switch.specs $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
 
 LIBS	:=	-lminizip -lz -llzma -lounce_core -lm
-# Link EGL when available (harmless for this build).
-ifneq ($(wildcard $(DEVKITPRO)/portlibs/switch2/lib/libEGL.a),)
-LIBS := -lEGL $(LIBS)
-CFLAGS += -DALLNRO_HAVE_EGL=1
-endif
 CFLAGS += -I$(DEVKITPRO)/portlibs/switch2/include
 
 #---------------------------------------------------------------------------------
@@ -104,15 +99,8 @@ all	:	$(OUTPUT).nro
 $(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
 	@elf2nro $< $@ --nacp=$(OUTPUT).nacp --icon=$(TOPDIR)/icon.jpg
 
-EGL_LIBS :=
-EGL_CFLAGS :=
-ifneq ($(wildcard $(DEVKITPRO)/portlibs/switch2/lib/libEGL.a),)
-EGL_LIBS := -lEGL
-EGL_CFLAGS := -DALLNRO_HAVE_EGL=1
-endif
-
-$(OUTPUT).elf	:	$(wildcard $(TOPDIR)/source/*.c) $(wildcard $(TOPDIR)/source/usbmtp/*.c) $(OFILES_BIN)
-	$(PREFIX)gcc $(ARCH) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" $(EGL_CFLAGS) -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib $(EGL_LIBS) -lminizip -lz -llzma -lounce_core -lm -o $@
+$(OUTPUT).elf	:	$(wildcard $(TOPDIR)/source/*.c) $(wildcard $(TOPDIR)/source/usbmtp/*.c) $(wildcard $(TOPDIR)/source/*.inc $(TOPDIR)/source/*.h $(TOPDIR)/source/usbmtp/*.h) $(OFILES_BIN)
+	$(PREFIX)gcc $(ARCH) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib -lminizip -lz -llzma -lounce_core -lm -o $@
 
 #---------------------------------------------------------------------------------
 %.o: %.png
