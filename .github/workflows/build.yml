@@ -53,6 +53,8 @@ jobs:
         run: cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_game_library.c source/game_library.c -o test_games && ./test_games
       - name: Artwork API mock regression
         run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_game_cover_online.c source/game_cover_online.c source/game_library.c source/json_util.c -o test_art && ./test_art
+      - name: Box art exact match regression
+        run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_game_cover_box.c source/game_cover_box.c source/game_library.c source/json_util.c -o test_box && ./test_box
       - name: TorBox API mock regression
         run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_torbox.c source/torbox.c source/json_util.c -o test_torbox && ./test_torbox
       - name: Internal engine handoff protocol
@@ -67,46 +69,39 @@ jobs:
         run: make -C tests mtp-large
 
   game-engine:
-    runs-on: windows-2022
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.13.9'
-      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
-        id: msys2
-        with:
-          msystem: MSYS
-          update: false
-      - name: Fetch and verify pinned upstream sources and SDK
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Fetch pinned engine source and signed official Switch 2 SDK
         run: |
-          $upstream=Join-Path $env:RUNNER_TEMP 'orbit-upstream'
-          git init $upstream
-          git -C $upstream remote add origin https://github.com/davidkalil10/n-launcher.git
-          git -C $upstream fetch --depth 1 origin 675e2d155ed51bb65a3430c12ca799d0e36e9cfd
-          if($LASTEXITCODE -ne 0){throw 'Engine source fetch failed'}
-          git -C $upstream checkout --detach FETCH_HEAD
-          if($LASTEXITCODE -ne 0 -or (git -C $upstream rev-parse HEAD) -ne '675e2d155ed51bb65a3430c12ca799d0e36e9cfd'){throw 'Engine source pin mismatch'}
-          $scratch=Join-Path $env:RUNNER_TEMP 'sdk'
-          gh release download windows-sdk-20261125.1 --repo davidkalil10/n-launcher --pattern windows-sdk.tar.gz --dir $scratch
-          if($LASTEXITCODE -ne 0){throw 'SDK download failed'}
-          $archive=Join-Path $scratch 'windows-sdk.tar.gz'
-          if((Get-Item $archive).Length -ne 219718740 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne 'dd3f1a8503f1d68b6129159a6b07b40821ff96c62ced15eef24622ec7cca736b'){throw 'SDK integrity mismatch'}
-          tar -xzf $archive -C $scratch
-          if($LASTEXITCODE -ne 0){throw 'SDK extraction failed'}
-          "ORBIT_UPSTREAM=$upstream" >> $env:GITHUB_ENV
-          "ORBIT_SDK=$scratch/devkitpro" >> $env:GITHUB_ENV
+          set -eu
+          git init /tmp/orbit-upstream
+          git -C /tmp/orbit-upstream remote add origin https://github.com/davidkalil10/n-launcher.git
+          git -C /tmp/orbit-upstream fetch --depth 1 origin 675e2d155ed51bb65a3430c12ca799d0e36e9cfd
+          git -C /tmp/orbit-upstream checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/orbit-upstream rev-parse HEAD)" = 675e2d155ed51bb65a3430c12ca799d0e36e9cfd
+          git init /tmp/ounce-devkit
+          git -C /tmp/ounce-devkit remote add origin https://github.com/ouncebrew/ounce-devkit.git
+          git -C /tmp/ounce-devkit fetch --depth 1 origin 707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b
+          git -C /tmp/ounce-devkit checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/ounce-devkit rev-parse HEAD)" = 707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b
+          apt-get update -qq
+          apt-get install -y --no-install-recommends python3-venv glslang-tools curl ca-certificates
+          dkp-pacman -Sy --noconfirm devkitA64
+          sh /tmp/ounce-devkit/install.sh
+          mkdir -p engine-output
+          dkp-pacman -Q > engine-output/sdk-packages.txt
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ --version >> engine-output/sdk-packages.txt
+          test -f /opt/devkitpro/portlibs/switch2/lib/libkaihen.a
+          test -f /opt/devkitpro/portlibs/switch2/lib/libEGL.a
       - name: Build private engine and verify all Switch 2 runtime packages
-        shell: pwsh
         run: |
-          python -m pip install -r "$env:ORBIT_UPSTREAM/requirements-build.txt"
-          if($LASTEXITCODE -ne 0){throw 'Build dependency installation failed'}
-          python tools/integrate_game_engine.py $env:ORBIT_UPSTREAM --sdk $env:ORBIT_SDK --support '${{ steps.msys2.outputs.msys2-location }}/usr/bin' --output engine-output
-          if($LASTEXITCODE -ne 0){throw 'Engine build failed'}
-          Get-FileHash engine-output/orbit_engine.bin -Algorithm SHA256
+          set -eu
+          python3 -m venv /tmp/orbit-python
+          /tmp/orbit-python/bin/pip install -r /tmp/orbit-upstream/requirements-build.txt
+          /tmp/orbit-python/bin/python tools/integrate_game_engine.py /tmp/orbit-upstream --sdk /opt/devkitpro --support /opt/devkitpro/tools/bin --output engine-output
+          sha256sum engine-output/orbit_engine.bin
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-internal-engine

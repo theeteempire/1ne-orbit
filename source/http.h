@@ -46,3 +46,4 @@ int http_public_download(const char*url,const char*dest,char*err,size_t err_n,Ht
 
 /* Zero on successful bounded JSON response; HTTP status or -1 on failure. */
 int http_torbox_json(const char*path,const char*key,const char*form,char*out,size_t cap);
+int http_box_download(const char*url,const char*dest,char*err,size_t err_size);

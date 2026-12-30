@@ -128,9 +128,10 @@ static int scan(GameLibrary *lib,const char *root,const char *folder,unsigned de
  snprintf(g->title,sizeof g->title,"%s",e->d_name);char *dot=strrchr(g->title,'.');if(dot)*dot=0;
  char stem[GAME_PATH];strcpy(stem,p);dot=strrchr(stem,'.');if(dot)*dot=0;
  Reader r;if((type==1||type==2)&&reader_open(&r,p)){if(type==1)nro_metadata(&r,g);else nup_metadata(&r,g);}
+ if(g->title_id){char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,g->title_id);n=snprintf(covers,sizeof covers,"%s/covers/physical",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  if(cover_file(g,stem))continue;
  if(S_ISDIR(st.st_mode)&&formatted_cover(g,p,"cover"))continue;
- if(depth&&formatted_cover(g,folder,"cover"))continue;
+
  if(g->title_id){char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,g->title_id);n=snprintf(covers,sizeof covers,"%s/covers",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  }
  closedir(d);return 0;

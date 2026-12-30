@@ -101,18 +101,17 @@ static void game_launch(void){
 static void game_find_cover(void){
  if(!game_library.count)return;
  game_key_receive();
- if(!game_art_key[0]){game_key_edit();if(!game_art_key[0])return;}
  if(store_busy()){set_status("Wait for transfers to finish before fetching artwork");return;}
  GameEntry*g=&game_library.entries[g_section_selected];char err[128]={0},path[GAME_PATH];
  set_status("Looking up cover...");draw_shop(g_ui);
- if(!game_cover_fetch(g,g_settings.games_folder,game_art_key,path,sizeof path,err,sizeof err)){
-  snprintf(g->cover,sizeof g->cover,"%s",path);game_covers_clear();set_status("Cover saved");
+ bool box=game_cover_box_fetch(g,g_settings.games_folder,path,sizeof path,err,sizeof err)==0;
+ if(box||(game_art_key[0]&&!game_cover_fetch(g,g_settings.games_folder,game_art_key,path,sizeof path,err,sizeof err))){
+  snprintf(g->cover,sizeof g->cover,"%s",path);game_covers_clear();set_status(box?"Box-front art saved (LaunchBox)":"Community art saved (SteamGridDB)");
  }else set_status("Artwork: %s",err[0]?err:"Download failed");
  transfer_server_resume(g_transfer_server);
 }
 static void game_sync_missing(void){
  game_key_receive();
- if(!game_art_key[0]){game_key_edit();if(!game_art_key[0])return;}
  if(store_busy()){set_status("Wait for transfers to finish before fetching artwork");return;}
  unsigned tried=0,saved=0;
  /* Bounded, explicitly initiated sync, prioritizing Switch 2. Local physical
@@ -122,7 +121,7 @@ static void game_sync_missing(void){
    if(g->type==1||g->cover[0]||(games_platform(g)==2)!=(pass==0))continue;
    char err[128]={0},path[GAME_PATH];
    tried++;set_status("Artwork sync %u / 6",tried);draw_shop(g_ui);
-   if(!game_cover_fetch(g,g_settings.games_folder,game_art_key,path,sizeof path,err,sizeof err)){
+   if(!game_cover_box_fetch(g,g_settings.games_folder,path,sizeof path,err,sizeof err)||(game_art_key[0]&&!game_cover_fetch(g,g_settings.games_folder,game_art_key,path,sizeof path,err,sizeof err))){
      snprintf(g->cover,sizeof g->cover,"%s",path);saved++;
    }
  }

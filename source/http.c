@@ -21,6 +21,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include "public_download.h"
+#include "torbox.h"
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -816,7 +817,7 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
     mutexLock(&g_download_lock);
     if(tls_open(&tls,"api.torbox.app",443,true,err,sizeof err))goto end;
     char request[2048];
-    int n=snprintf(request,sizeof request,"%s %s HTTP/1.1\r\nHost: api.torbox.app\r\nAuthorization: Bearer %s\r\nUser-Agent: AllNROStore\r\nAccept: application/json\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",form?"POST":"GET",path,key,form?"Content-Type: application/x-www-form-urlencoded\r\n":"",form?strlen(form):0);
+    int n=snprintf(request,sizeof request,"%s %s HTTP/1.1\r\nHost: api.torbox.app\r\nAuthorization: Bearer %s\r\nUser-Agent: AllNROStore\r\nAccept: application/json\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",form?"POST":"GET",path,key,form?(form[0]=='{'?"Content-Type: application/json\r\n":!strncmp(form,"--" TORBOX_BOUNDARY,strlen("--" TORBOX_BOUNDARY))?"Content-Type: multipart/form-data; boundary=" TORBOX_BOUNDARY "\r\n":"Content-Type: application/x-www-form-urlencoded\r\n"):"",form?strlen(form):0);
     if(n<=0||(size_t)n>=sizeof request)goto close_tls;
     for(int phase=0;phase<(form?2:1);phase++){
         const char*data=phase?form:request;size_t len=phase?strlen(form):(size_t)n;
@@ -854,4 +855,16 @@ close_tls:
     memset(request,0,sizeof request);tls_close(&tls);
 end:
     mutexUnlock(&g_download_lock);if(rc)out[0]=0;return rc;
+}
+
+int http_box_download(const char*url,const char*dest,char*err,size_t err_size){
+    Url u;
+    if(!g_network_ready||!g_ssl_ready||!g_download_lock_ready||!public_https_url(url)||url_parse(url,&u)||u.port!=443)return -1;
+    if(!strcmp(u.host,"raw.githubusercontent.com")){
+        const char*p="/Denarmo/launchbox-covers/main/data/covers/";
+        if(strncmp(u.path,p,strlen(p)))return -1;
+    }else if(strcmp(u.host,"images.launchbox-app.com"))return -1;
+    char sha[65];mutexLock(&g_download_lock);
+    int rc=download_once(url,dest,sha,err,err_size,NULL,NULL,NULL,NULL,0,true,NULL,4u*1024u*1024u,true);
+    mutexUnlock(&g_download_lock);return rc;
 }

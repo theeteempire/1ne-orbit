@@ -22,11 +22,20 @@ LayeredFS sessions; restoration on return runs before network services.
 32-bit LayeredFS is blocked pending a safe tested save strategy.
 Successful build and synthetic tests are not proof any specific game starts.
 
-TorBox: paired LAN settings validate an account key only in RAM; the web download
-flow lists authorized downloads, resolves selected file links and writes directly
-to the open SD folder. The key is not embedded in the binary.
+TorBox: paired LAN settings validate an account key only in RAM; the web, magnet and NZB link
+flows list authorized downloads, resolves selected file links and writes directly
+to the open SD folder. The browser supports deletion of individual cloud jobs (confirmed), and pause/resume where the service supports it. The key is not embedded in the binary.
 
 Artwork: exact local files and title-ID covers are preferred. Embedded game
 icons are distinct from physical box covers. SteamGridDB is opt-in online art;
 fan art is not presented as official box art. No unlicensed bulk cover set is
 redistributed.
+
+Keyless box-front lookup uses the public LaunchBox community index
+(https://github.com/Denarmo/launchbox-covers) and image host.
+Match one unique normalized title on a known platform; prefer European art.
+This index may use reconstructed or fan-made art and is not an authoritative
+physical release catalog. User-provided physical images at
+games/covers/physical/<16-digit-title-id>.jpg or .png take priority.
+Provider images are downloaded only for selected/missing local games, not
+redistributed in an unverified bulk image collection.

@@ -1351,19 +1351,22 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
     if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/status")){tb_response(fd,key[0]?"{\"ok\":true,\"configured\":true}":"{\"ok\":true,\"configured\":false}");goto finish;}
     if(!key[0]){send_json_error(fd,403,"Configure a TorBox API key in Settings");goto finish;}
     if(!idle){send_json_error(fd,409,"Wait for other SD operations to finish");goto finish;}
+    char kind_name[16]={0};query_get(query,"kind",kind_name,sizeof kind_name);
+    TorBoxKind kind=TB_WEB;
+    if(!strcmp(kind_name,"torrent"))kind=TB_TORRENT;else if(!strcmp(kind_name,"usenet"))kind=TB_USENET;else if(kind_name[0]&&strcmp(kind_name,"web")){send_json_error(fd,400,"Unknown TorBox download type");goto finish;}
     if(post&&!strcmp(path,"/api/torbox/create")){
         char url[1024]={0},pw[128]={0};
-        if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)||web_header_value(headers,"X-Link-Password",pw,sizeof pw)<0){
+        if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||web_header_value(headers,"X-Link-Password",pw,sizeof pw)<0){
             send_json_error(fd,400,"Invalid link or password");goto finish;
         }
-        uint64_t id=0;int rc=torbox_create(key,url,pw,&id);memset(url,0,sizeof url);memset(pw,0,sizeof pw);
+        uint64_t id=0;int rc=torbox_create_kind(key,kind,url,pw,&id);memset(url,0,sizeof url);memset(pw,0,sizeof pw);
         if(rc)tb_error(fd,rc);else {char json[100];snprintf(json,sizeof json,"{\"ok\":true,\"id\":\"%" PRIu64 "\"}",id);tb_response(fd,json);}
     }else if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/list")){
         uint64_t offset=0;tb_num(query,"offset",&offset);
         if(offset>100000){send_json_error(fd,400,"Invalid offset");goto finish;}
         TorBoxItem*items=calloc(TORBOX_MAX_ITEMS,sizeof *items);char*json=malloc(65536);
         if(!items||!json){free(items);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
-        size_t count=0;int rc=torbox_list(key,(unsigned)offset,items,&count);
+        size_t count=0;int rc=torbox_list_kind(key,kind,(unsigned)offset,items,&count);
         if(rc)tb_error(fd,rc);else{
             size_t n=(size_t)snprintf(json,65536,"{\"ok\":true,\"items\":[");
             for(size_t i=0;i<count;i++){char name[1200],state[400];json_escape(items[i].name,name,sizeof name);json_escape(items[i].state,state,sizeof state);
@@ -1374,7 +1377,7 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
         uint64_t id;if(!tb_num(query,"id",&id)||!id){send_json_error(fd,400,"Invalid download ID");goto finish;}
         TorBoxFile*files=calloc(TORBOX_MAX_FILES,sizeof *files);char*json=malloc(262144);
         if(!files||!json){free(files);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
-        size_t count=0;bool ready=false;int rc=torbox_files(key,id,files,&count,&ready);
+        size_t count=0;bool ready=false;int rc=torbox_files_kind(key,kind,id,files,&count,&ready);
         if(rc)tb_error(fd,rc);else{
             size_t n=(size_t)snprintf(json,262144,"{\"ok\":true,\"ready\":%s,\"files\":[",ready?"true":"false");
             for(size_t i=0;i<count;i++){char name[1600];json_escape(files[i].name,name,sizeof name);
@@ -1383,9 +1386,13 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
         }free(files);free(json);
     }else if(post&&!strcmp(path,"/api/torbox/download")){
         uint64_t id,file;if(!tb_num(query,"id",&id)||!id||!tb_num(query,"file",&file)){send_json_error(fd,400,"Invalid file or download ID");goto finish;}
-        char url[1024]={0};int rc=torbox_link(key,id,file,url,sizeof url);
+        char url[1024]={0};int rc=torbox_link_kind(key,kind,id,file,url,sizeof url);
         if(rc)tb_error(fd,rc);else internet_save(s,fd,query,url);
         memset(url,0,sizeof url);
+    }else if(post&&!strcmp(path,"/api/torbox/control")){
+        uint64_t id;char op[20]={0};query_get(query,"operation",op,sizeof op);
+        if(!tb_num(query,"id",&id)||!id||!op[0]){send_json_error(fd,400,"Invalid action");goto finish;}
+        int rc=torbox_control(key,kind,id,op);if(rc)tb_error(fd,rc);else tb_response(fd,"{\"ok\":true}");
     }else send_json_error(fd,404,"Unknown TorBox action");
 finish:
     memset(key,0,sizeof key);

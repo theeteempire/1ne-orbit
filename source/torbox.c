@@ -41,19 +41,34 @@ static bool encode(const char*s,char*out,size_t cap){
  }out[n]=0;return true;
 }
 int torbox_verify(const char*k){Doc d;int rc=call(&d,k,"/v1/api/user/me",NULL);if(!rc)done(&d);return rc;}
-int torbox_create(const char*k,const char*url,const char*password,uint64_t*id){
- if(!public_https_url(url)||!id)return -1;
- *id=0;
- char enc[3072],pw[384],form[3600];if(!encode(url,enc,sizeof enc)||!encode(password?password:"",pw,sizeof pw))return -1;
- int n=snprintf(form,sizeof form,"link=%s&password=%s",enc,pw);
- memset(enc,0,sizeof enc);memset(pw,0,sizeof pw);if(n<0||(size_t)n>=sizeof form)return -1;
- Doc d;int rc=call(&d,k,"/v1/api/webdl/createwebdownload",form);memset(form,0,sizeof form);if(rc)return rc;
+static const char*kind_prefix(TorBoxKind k){return k==TB_WEB?"webdl":k==TB_TORRENT?"torrents":k==TB_USENET?"usenet":NULL;}
+static const char*kind_id(TorBoxKind k){return k==TB_WEB?"web_id":k==TB_TORRENT?"torrent_id":"usenet_id";}
+static bool form_field(const char*s){if(!s||strstr(s,TORBOX_BOUNDARY))return false;for(;*s;s++)if((unsigned char)*s<32)return false;return true;}
+int torbox_create_kind(const char*k,TorBoxKind kind,const char*url,const char*password,uint64_t*id){
+ if(!kind_prefix(kind)||!url||!id||!form_field(url)||!form_field(password?password:"")||
+    (kind==TB_TORRENT?strncmp(url,"magnet:?xt=",11)!=0:!public_https_url(url)))return -1;
+ *id=0;char form[4096];int n;const char *path;
+ if(kind==TB_WEB){
+   char enc[3072],pw[384];
+   if(!encode(url,enc,sizeof enc)||!encode(password?password:"",pw,sizeof pw))return -1;
+   n=snprintf(form,sizeof form,"link=%s&password=%s",enc,pw);
+   memset(enc,0,sizeof enc);memset(pw,0,sizeof pw);path="/v1/api/webdl/createwebdownload";
+ }else if(kind==TB_TORRENT){
+   n=snprintf(form,sizeof form,"--" TORBOX_BOUNDARY "\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n%s\r\n--" TORBOX_BOUNDARY "--\r\n",url);
+   path="/v1/api/torrents/createtorrent";
+ }else{
+   n=snprintf(form,sizeof form,"--" TORBOX_BOUNDARY "\r\nContent-Disposition: form-data; name=\"link\"\r\n\r\n%s\r\n--" TORBOX_BOUNDARY "\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\n%s\r\n--" TORBOX_BOUNDARY "--\r\n",url,password?password:"");
+   path="/v1/api/usenet/createusenetdownload";
+ }
+ if(n<0||(size_t)n>=sizeof form){memset(form,0,sizeof form);return -1;}
+ Doc d;int rc=call(&d,k,path,form);memset(form,0,sizeof form);if(rc)return rc;
  int o=json_object_get_object(d.j,d.t,d.n,0,"data");
- if(o>=0)num(&d,o,"web_id",id);
+ if(o>=0)num(&d,o,kind_id(kind),id);
  done(&d);return 0;
 }
-int torbox_list(const char*k,unsigned offset,TorBoxItem*items,size_t*count){
- *count=0;char path[160];snprintf(path,sizeof path,"/v1/api/webdl/mylist?offset=%u&limit=%u&files=false",offset,TORBOX_MAX_ITEMS);
+int torbox_create(const char*k,const char*url,const char*password,uint64_t*id){return torbox_create_kind(k,TB_WEB,url,password,id);}
+int torbox_list_kind(const char*k,TorBoxKind kind,unsigned offset,TorBoxItem*items,size_t*count){
+ *count=0;const char*p=kind_prefix(kind);if(!p)return -1;char path[160];snprintf(path,sizeof path,"/v1/api/%s/mylist?offset=%u&limit=%u&files=false",p,offset,TORBOX_MAX_ITEMS);
  Doc d;int rc=call(&d,k,path,NULL);if(rc)return rc;
  int a=json_array_get(d.j,d.t,d.n,0,"data");if(a<0){done(&d);return -1;}
  for(int i=a+1;i<d.n&&d.t[i].start<d.t[a].end&&*count<TORBOX_MAX_ITEMS;i=json_token_skip(d.t,i,d.n)){
@@ -65,8 +80,8 @@ int torbox_list(const char*k,unsigned offset,TorBoxItem*items,size_t*count){
   items[(*count)++]=x;
  }done(&d);return 0;
 }
-int torbox_files(const char*k,uint64_t id,TorBoxFile*files,size_t*count,bool*ready){
- *count=0;*ready=false;char path[128];snprintf(path,sizeof path,"/v1/api/webdl/myitem?id=%" PRIu64,id);
+int torbox_files_kind(const char*k,TorBoxKind kind,uint64_t id,TorBoxFile*files,size_t*count,bool*ready){
+ *count=0;*ready=false;const char*p=kind_prefix(kind);if(!p)return -1;char path[128];snprintf(path,sizeof path,"/v1/api/%s/myitem?id=%" PRIu64,p,id);
  Doc d;int rc=call(&d,k,path,NULL);if(rc)return rc;
  int o=json_object_get_object(d.j,d.t,d.n,0,"data");if(o<0){done(&d);return -1;}
  char state[64]={0};json_object_get(d.j,d.t,d.n,o,"download_state",state,sizeof state);
@@ -80,12 +95,23 @@ int torbox_files(const char*k,uint64_t id,TorBoxFile*files,size_t*count,bool*rea
   files[(*count)++]=f;
  }done(&d);return 0;
 }
-int torbox_link(const char*k,uint64_t id,uint64_t file,char*url,size_t cap){
- if(!torbox_key_valid(k)||!id)return -1;
- char path[512];snprintf(path,sizeof path,"/v1/api/webdl/requestdl?token=%s&web_id=%" PRIu64 "&file_id=%" PRIu64 "&redirect=false",k,id,file);
+int torbox_link_kind(const char*k,TorBoxKind kind,uint64_t id,uint64_t file,char*url,size_t cap){
+ const char*p=kind_prefix(kind);if(!p||!torbox_key_valid(k)||!id)return -1;
+ char path[512];snprintf(path,sizeof path,"/v1/api/%s/requestdl?token=%s&%s=%" PRIu64 "&file_id=%" PRIu64 "&redirect=false",p,k,kind_id(kind),id,file);
  Doc d;int rc=call(&d,k,path,NULL);memset(path,0,sizeof path);if(rc)return rc;
  rc=json_object_get(d.j,d.t,d.n,0,"data",url,cap);
  if(!rc&&(!public_https_url(url)||strstr(url,k)))rc=-1;
  if(rc)url[0]=0;
  done(&d);return rc;
+}
+
+int torbox_list(const char*k,unsigned off,TorBoxItem*items,size_t*count){return torbox_list_kind(k,TB_WEB,off,items,count);}
+int torbox_files(const char*k,uint64_t id,TorBoxFile*files,size_t*count,bool*ready){return torbox_files_kind(k,TB_WEB,id,files,count,ready);}
+int torbox_link(const char*k,uint64_t id,uint64_t file,char*url,size_t cap){return torbox_link_kind(k,TB_WEB,id,file,url,cap);}
+int torbox_control(const char*k,TorBoxKind kind,uint64_t id,const char*op){
+ const char*prefix=kind_prefix(kind);if(!prefix||!id||!op)return -1;
+ if(strcmp(op,"delete")&&(kind==TB_WEB||(strcmp(op,"pause")&&strcmp(op,"resume")&&(kind!=TB_TORRENT||strcmp(op,"reannounce")))))return -1;
+ char path[128],form[128];snprintf(path,sizeof path,"/v1/api/%s/%s",prefix,kind==TB_TORRENT?"controltorrent":kind==TB_USENET?"controlusenetdownload":"controlwebdownload");
+ snprintf(form,sizeof form,"{\"operation\":\"%s\",\"%s\":%" PRIu64 "}",op,kind==TB_WEB?"webdl_id":kind_id(kind),id);
+ Doc d;int rc=call(&d,k,path,form);if(!rc)done(&d);return rc;
 }

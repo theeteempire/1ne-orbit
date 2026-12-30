@@ -3,7 +3,7 @@
 The vendored payloads are verified by the upstream generator before adaptation.
 No game content, credentials, or compatibility modules are build inputs."""
 from pathlib import Path
-import argparse, shutil, subprocess
+import argparse, shutil, subprocess, os
 PIN = "675e2d155ed51bb65a3430c12ca799d0e36e9cfd"
 HERE = Path(__file__).resolve().parents[1]
 def patch_exact(file, old, new):
@@ -66,7 +66,7 @@ def main():
     for script in ("build_runtime.py","build_sw1_runtime.py"):
         subprocess.run([sys.executable,"tools/"+script,"--sdk",a.sdk,"--support",a.support],cwd=up,check=True)
     subprocess.run([sys.executable,"tools/build_gui.py","--sdk",a.sdk,"--support",a.support,
-        "--compiler",str(Path(a.sdk)/"devkitA64/bin/aarch64-none-elf-g++.exe")],cwd=up,check=True)
+        "--compiler",str(Path(a.sdk)/("devkitA64/bin/aarch64-none-elf-g++" + (".exe" if os.name=="nt" else "")))],cwd=up,check=True)
     a.output.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(up/"dist/n-launcher.nro",a.output/"orbit_engine.bin")
     # Archive exact modified sources, including upstream vendored code and notices.

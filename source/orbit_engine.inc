@@ -15,11 +15,14 @@ static bool engine_install(void){
 #ifdef ORBIT_ENGINE_EMBEDDED
  if(path_mkdirs(ORBIT_ENGINE_ROOT "/.runtime")!=0)return false;
  const char *tmp=ORBIT_ENGINE_PATH ".part";
- FILE *f=fopen(tmp,"wb");if(!f)return false;
+ FILE *f=fopen(ORBIT_ENGINE_PATH,"rb");
+ if(f){u8 block[8192];size_t off=0;bool same=true;while(off<orbit_engine_bin_size){size_t n=orbit_engine_bin_size-off;if(n>sizeof block)n=sizeof block;if(fread(block,1,n,f)!=n||memcmp(block,orbit_engine_bin+off,n)){same=false;break;}off+=n;}if(same&&fgetc(f)!=EOF)same=false;fclose(f);if(same)return true;}
+ f=fopen(tmp,"wb");if(!f)return false;
  bool ok=fwrite(orbit_engine_bin,1,orbit_engine_bin_size,f)==orbit_engine_bin_size;
  if(fclose(f))ok=false;
  if(ok){f=fopen(tmp,"rb");if(!f)ok=false;else{u8 block[8192];size_t off=0;while(off<orbit_engine_bin_size){size_t n=orbit_engine_bin_size-off;if(n>sizeof block)n=sizeof block;if(fread(block,1,n,f)!=n||memcmp(block,orbit_engine_bin+off,n)){ok=false;break;}off+=n;}fclose(f);}}
  if(ok&&rename(tmp,ORBIT_ENGINE_PATH)==0)return true;
+ if(ok){const char *old=ORBIT_ENGINE_PATH ".previous";if(access(old,F_OK)!=0&&rename(ORBIT_ENGINE_PATH,old)==0){if(rename(tmp,ORBIT_ENGINE_PATH)==0){remove(old);return true;}rename(old,ORBIT_ENGINE_PATH);}}
  remove(tmp);
 #endif
  return false;
