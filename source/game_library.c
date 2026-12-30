@@ -144,3 +144,5 @@ unsigned char *games_embedded_art(const GameEntry *g,size_t *size){
  if(!read_at(&r,g->art_offset,data,g->art_size)){free(data);return NULL;}
  *size=g->art_size;return data;
 }
+
+int games_platform(const GameEntry*g){ if(!g||g->type!=2)return 0;uint64_t prefix=g->title_id>>56;return prefix==4?2:prefix==1?1:0; }

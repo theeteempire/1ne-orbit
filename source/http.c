@@ -19,6 +19,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include "public_download.h"
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -178,7 +180,7 @@ static int connect_with_timeout(int fd, const struct sockaddr* address,
     return rc;
 }
 
-static int connect_tcp(const char* host, int port, char* err, size_t err_size) {
+static int connect_tcp(const char* host, int port, bool public_only, char* err, size_t err_size) {
     char service[8];
     snprintf(service, sizeof(service), "%d", port);
     struct addrinfo hints;
@@ -197,6 +199,7 @@ static int connect_tcp(const char* host, int port, char* err, size_t err_size) {
     char last_ip[INET6_ADDRSTRLEN] = "unknown";
     const u64 deadline=armGetSystemTick()+armNsToTicks((u64)HTTP_CONNECT_TIMEOUT_MS*1000000ULL);
     for (struct addrinfo* address = addresses; address; address = address->ai_next) {
+        if(public_only && (address->ai_family!=AF_INET || !public_ipv4(ntohl(((struct sockaddr_in*)address->ai_addr)->sin_addr.s_addr)))) continue;
         u64 now=armGetSystemTick();
         if(now>=deadline){last_error=ETIMEDOUT;break;}
         int remaining=(int)((deadline-now)*1000ULL/armGetSystemTickFreq());
@@ -247,10 +250,10 @@ static void tls_close(Tls* tls) {
     }
 }
 
-static int tls_open(Tls* tls, const char* host, int port, char* err, size_t err_size) {
+static int tls_open(Tls* tls, const char* host, int port, bool public_only, char* err, size_t err_size) {
     memset(tls, 0, sizeof(*tls));
     tls->socket = -1;
-    tls->socket = connect_tcp(host, port, err, err_size);
+    tls->socket = connect_tcp(host, port, public_only, err, err_size);
     if (tls->socket < 0)
         return -1;
 
@@ -515,6 +518,7 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
             }
             unsigned long remaining = chunk;
             while (remaining) {
+                if(cancel && cancel(cancel_user))return -2;
                 const size_t wanted = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
                 size_t received = 0;
                 const int got = reader_read(reader, buffer, wanted, &received);
@@ -574,10 +578,10 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
 static int download_once(const char* url, const char* dest, char sha256_hex[65],
                          char* err, size_t err_size, HttpProgressCallback progress,
                          void* user, HttpCancelCallback cancel, void* cancel_user,
-                         int depth, bool restricted, const char* token, unsigned long long limit) {
+                         int depth, bool restricted, const char* token, unsigned long long limit, bool public_only) {
     char proxied[1400];
     const char* request_url = url;
-    if (!restricted && g_proxy_prefix[0] && starts_with(url, "https://") &&
+    if (!restricted && !public_only && g_proxy_prefix[0] && starts_with(url, "https://") &&
         !starts_with(url, g_proxy_prefix)) {
         const int written = snprintf(proxied, sizeof(proxied), "%s%s",
                                      g_proxy_prefix, url);
@@ -589,12 +593,12 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
     }
 
     Url parsed;
-    if (url_parse(request_url, &parsed) != 0) {
+    if ((public_only && !public_https_url(request_url)) || url_parse(request_url, &parsed) != 0) {
         set_error(err, err_size, "invalid HTTPS URL");
         return -1;
     }
     Tls tls;
-    if (tls_open(&tls, parsed.host, parsed.port, err, err_size) != 0)
+    if (tls_open(&tls, parsed.host, parsed.port, public_only, err, err_size) != 0)
         return -1;
     if (send_request(&tls, &parsed, token, err, err_size) != 0) {
         tls_close(&tls);
@@ -622,7 +626,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
         }
         tls_close(&tls);
         return download_once(next, dest, sha256_hex, err, err_size, progress, user,
-                             cancel, cancel_user, depth + 1, restricted, token, limit);
+                             cancel, cancel_user, depth + 1, restricted, token, limit, public_only);
     }
     if (response.status != 200) {
         set_error(err, err_size, "HTTP status %d", response.status);
@@ -638,7 +642,13 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
         tls_close(&tls);
         return -1;
     }
-    FILE* file = fopen(temporary, "wb");
+    FILE* file = NULL;
+    if(public_only){
+        struct stat st;
+        if(!lstat(dest,&st)||errno!=ENOENT){tls_close(&tls);set_error(err,err_size,"Destination exists or is inaccessible");return -1;}
+        int fd=open(temporary,O_WRONLY|O_CREAT|O_EXCL,0600);
+        if(fd>=0){file=fdopen(fd,"wb");if(!file){close(fd);remove(temporary);}}
+    }else file=fopen(temporary,"wb");
     if (!file) {
         set_error(err, err_size, "cannot create download cache");
         tls_close(&tls);
@@ -662,7 +672,12 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
         tls_close(&tls);
         return -1;
     }
-    if (rename(temporary, dest) != 0) {
+    if(public_only){
+        struct stat st;
+        if(!lstat(dest,&st)||errno!=ENOENT||rename(temporary,dest)){
+            remove(temporary);set_error(err,err_size,"Destination exists or could not be saved");tls_close(&tls);return -1;
+        }
+    } else if (rename(temporary, dest) != 0) {
         remove(dest);
         if (rename(temporary, dest) != 0) {
             remove(temporary);
@@ -738,7 +753,7 @@ int http_download_cancel(const char* url, const char* dest, char sha256_hex[65],
     if (g_download_lock_ready)
         mutexLock(&g_download_lock);
     const int result = download_once(url, dest, sha256_hex, err, err_size, progress,
-                                     progress_user, cancel, cancel_user, 0, false, NULL, HTTP_MAX_BODY);
+                                     progress_user, cancel, cancel_user, 0, false, NULL, HTTP_MAX_BODY, false);
     if (g_download_lock_ready)
         mutexUnlock(&g_download_lock);
     return result;
@@ -773,6 +788,15 @@ int http_cover_download(const char* url,const char* dest,const char* token,char*
         for(const char*p=token;*p;p++)if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')||(*p>='A'&&*p<='F')))return -1;
     }else if(strcmp(u.host,"cdn.steamgriddb.com")&&strcmp(u.host,"cdn2.steamgriddb.com"))return -1;
     char sha[65];mutexLock(&g_download_lock);
-    int rc=download_once(url,dest,sha,err,err_size,NULL,NULL,NULL,NULL,0,true,token,4u*1024u*1024u);
+    int rc=download_once(url,dest,sha,err,err_size,NULL,NULL,NULL,NULL,0,true,token,4u*1024u*1024u,false);
+    mutexUnlock(&g_download_lock);return rc;
+}
+
+/* User-selected public HTTPS download. No proxy or credentials; resolve and
+ * filter every actual connection, including redirects. Existing files are safe. */
+int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user){
+    if(!g_network_ready||!g_ssl_ready||!g_download_lock_ready||!public_https_url(url))return -1;
+    char sha[65];mutexLock(&g_download_lock);
+    int rc=download_once(url,dest,sha,err,err_n,progress,user,cancel,cancel_user,0,false,NULL,HTTP_MAX_BODY,true);
     mutexUnlock(&g_download_lock);return rc;
 }

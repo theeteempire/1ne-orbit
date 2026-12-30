@@ -58,7 +58,7 @@ int game_cover_fetch(const GameEntry*g,const char*root,const char*key,char*out,s
  a=json_array_get(j,t,count,0,"data");url[0]=0;
  if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end;i=json_token_skip(t,i,count)){
    if(t[i].type!=JSMN_OBJECT)continue;
-   if(!json_object_get(j,t,count,i,"url",url,sizeof url)&&(!strncmp(url,"https://cdn.steamgriddb.com/",28)||!strncmp(url,"https://cdn2.steamgriddb.com/",29)))break;
+   if(!json_object_get(j,t,count,i,"url",url,sizeof url)&&(!strncmp(url,"https://cdn.steamgriddb.com/",strlen("https://cdn.steamgriddb.com/"))||!strncmp(url,"https://cdn2.steamgriddb.com/",strlen("https://cdn2.steamgriddb.com/"))))break;
    url[0]=0;
  }
  free(j);free(t);if(!url[0])return fail(err,err_n,"No portrait cover found");

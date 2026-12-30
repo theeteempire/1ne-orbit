@@ -41,3 +41,5 @@ const char* http_result_text(int result);
 bool http_sockets_ready(void);
 
 int http_cover_download(const char* url,const char* dest,const char* token,char* err,size_t err_size);
+
+int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user);

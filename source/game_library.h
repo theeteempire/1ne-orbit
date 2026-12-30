@@ -16,3 +16,6 @@ bool games_path_valid(const char *path);
 int games_scan(GameLibrary *lib,const char *folder);
 /* Caller owns the returned bytes. Only bounded image data is loaded. */
 unsigned char *games_embedded_art(const GameEntry *entry,size_t *size);
+
+/* NUP title-ID platform. Unknown containers are never guessed. */
+int games_platform(const GameEntry* entry);

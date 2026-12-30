@@ -24,6 +24,8 @@
 #include <sys/statvfs.h>
 #include <zlib.h>
 #include "remote_png.h"
+#include "http.h"
+#include "public_download.h"
 
 #define TS_MAX_CLIENTS 4
 #define TS_MAX_CONN 24
@@ -97,6 +99,7 @@ struct TransferServer {
     volatile uint64_t speed_bps;
     _Atomic int active_transfers;
     bool store_paused; /* protected by lock */
+    bool internet_active; /* exclusive SD writer, protected by lock */
     uint64_t speed_window_bytes;
     u64 speed_window_tick;
 
@@ -1274,6 +1277,46 @@ static void handle_cover_key(TransferServer*s,int fd,const char*headers){
     memset(key,0,sizeof key);send_simple(fd,200,"OK","application/json","{\"ok\":true}");
 }
 
+typedef struct { TransferServer*s; const char*path; uint64_t last; } InternetJob;
+static void internet_progress(unsigned long long received,unsigned long long total,void*user){
+    InternetJob*j=user;
+    job_set_total(j->s,j->path,1,total);
+    if(received>j->last){uint64_t delta=received-j->last;ts_account_up(delta);job_add_bytes(j->s,j->path,delta,1);j->last=received;}
+}
+static bool internet_cancel(void*user){return !((TransferServer*)user)->running;}
+static void handle_internet(TransferServer*s,int fd,const char*query,const char*headers){
+    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    char url[1024]={0},req[512]={0},fs[TS_MAX_PATH]={0};
+    if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)){
+        send_json_error(fd,400,"Use a public HTTPS file URL");return;
+    }
+    query_get(query,"path",req,sizeof req);
+    if(!req[0]||strlen(req)>=500||!safe_path(req,fs,sizeof fs)||strlen(fs)>=500||strlen(fs)<=6){
+        send_json_error(fd,400,"Invalid destination path");return;
+    }
+    char*name=strrchr(fs,'/');
+    if(!name||!name[1]||name[1]=='.'){send_json_error(fd,400,"Invalid file name");return;}
+    mutexLock(&s->lock);
+    bool idle=s->active_transfers==1&&!s->internet_active&&!s->store_paused;
+    if(idle)s->internet_active=true;
+    mutexUnlock(&s->lock);
+    if(!idle){send_json_error(fd,409,"Wait for other SD operations to finish");return;}
+    struct stat st;int rc=-1;
+    if(!lstat(fs,&st)||errno!=ENOENT){
+        send_json_error(fd,409,"Destination already exists or is inaccessible");
+    }else{
+        job_begin(s,fs,1,NULL);
+        InternetJob j={s,fs,0};char err[128]={0};
+        rc=http_public_download(url,fs,err,sizeof err,internet_progress,&j,internet_cancel,s);
+        if(!rc)job_set_total(s,fs,1,j.last);
+        job_finish(s,fs,1,rc!=0);
+        if(rc)send_json_error(fd,502,"Download failed; check the URL, available space and 1 GiB limit");
+        else send_simple(fd,200,"OK","application/json","{\"ok\":true}");
+    }
+    memset(url,0,sizeof url);
+    mutexLock(&s->lock);s->internet_active=false;mutexUnlock(&s->lock);
+}
+
 static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_len, char* body) {
     /* parse request line */
     char method[16] = {0}, url[1024] = {0};
@@ -1318,6 +1361,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     }
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)) { handle_remote(s, fd); return; }
+    if (!strcmp(method,"POST") && !strcmp(path,"/api/internet-download")) {handle_internet(s,fd,query,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/cover-key")) {handle_cover_key(s,fd,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/start")) {handle_remote_control(s,fd,query,true);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/stop")) {handle_remote_control(s,fd,query,false);return;}
@@ -1414,14 +1458,14 @@ static void handle_client(TransferServer* s, int fd) {
     if (recv_headers(fd, buf, sizeof(buf), &hdr_len, &body) != 0) return;
     /* Browser preconnects without headers do not own the SD card. */
     mutexLock(&s->lock);
-    bool paused = s->store_paused;
+    bool paused = s->store_paused || s->internet_active;
     if (!paused) s->active_transfers++;
     mutexUnlock(&s->lock);
     if (paused) {
         send_json_error(fd, 503, "Store busy, retry shortly");
         return;
     }
-    bool file_request=!strncmp(buf,"GET /dl/",8)||!strncmp(buf,"PUT /ul/",8)||!strncmp(buf,"POST /api/create?",17);
+    bool file_request=!strncmp(buf,"GET /dl/",8)||!strncmp(buf,"PUT /ul/",8)||!strncmp(buf,"POST /api/create?",17)||!strncmp(buf,"POST /api/internet-download?",28);
     if(file_request){s->remote_file_requests++;s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);}
     dispatch_request(s, fd, buf, hdr_len, body);
     if(file_request){s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);s->remote_file_requests--;}

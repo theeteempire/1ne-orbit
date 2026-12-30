@@ -32,5 +32,5 @@ int main(void){
  assert(!strcmp(l->entries[0].title,"Homebrew")&&l->entries[0].type==1&&strstr(l->entries[0].cover,"Homebrew.jpg"));
  metadata_fixtures();assert(games_scan(l,d)==0&&l->count==6);unsigned found=0;
  for(size_t i=0;i<l->count;i++){GameEntry*g=&l->entries[i];if(!strcmp(g->title,"NUP")||!strcmp(g->title,"Original name")){size_t n=0;unsigned char*art=games_embedded_art(g,&n);assert(art&&n==8&&art[0]==255&&art[1]==216);free(art);found++;}}
- assert(found==2);assert(!games_path_valid("../bad"));free(l);puts("Games: scan, cover, split folder and symlink protection PASS");return 0;
+ assert(found==2);GameEntry sw1={.type=2,.title_id=0x0100000000000001ull},sw2={.type=2,.title_id=0x0400000000000001ull},unknown={.type=3};assert(games_platform(&sw1)==1&&games_platform(&sw2)==2&&games_platform(&unknown)==0);assert(!games_path_valid("../bad"));free(l);puts("Games: scan, cover, split folder and symlink protection PASS");return 0;
 }

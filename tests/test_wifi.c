@@ -1,6 +1,20 @@
 #include <assert.h>
 #include "../source/transfer_server.c"
 static TransferServer server;
+/* Host-only HTTPS mock: real console SSL is tested separately on hardware. */
+int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user){
+ (void)err;(void)err_n;(void)cancel;(void)cancel_user;
+ if(strcmp(url,"https://example.com/file.zip"))return -1;
+ FILE*f=fopen(dest,"wb");assert(f);fputs("internet",f);fclose(f);progress(8,8,user);return 0;
+}
+static void internet_request(const char*path,const char*url,int status,bool paired){
+ int f[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,f));
+ assert(dprintf(f[0],"POST /api/internet-download?path=%s HTTP/1.1\r\nHost: 192.168.178.216:7777\r\nOrigin: http://192.168.178.216:7777\r\n%sX-Download-URL: %s\r\nContent-Length: 0\r\n\r\n",path,paired?"Cookie: allnro_session=0123456789abcdef0123456789abcdef\r\n":"",url)>0);
+ shutdown(f[0],SHUT_WR);handle_client(&server,f[1]);close(f[1]);char response[1024]={0};
+ assert(recv(f[0],response,sizeof response-1,MSG_WAITALL)>0);close(f[0]);assert(atoi(response+9)==status);
+ assert(!strstr(response,url)&&!server.internet_active);
+}
+
 static void request(const char *route,const char *payload,int status,const char *suffix){
     int f[2];
     assert(socketpair(AF_UNIX,SOCK_STREAM,0,f)==0);
@@ -58,7 +72,15 @@ int main(void){
     key_request(fake,401,false);key_request("bad",400,true);key_request(fake,200,true);
     assert(transfer_server_take_cover_key(&server,key)&&!strcmp(key,fake)&&!transfer_server_take_cover_key(&server,key));
     key_request("clear",200,true);assert(transfer_server_take_cover_key(&server,key)&&!key[0]);
+    assert(public_ipv4(0x08080808)&&!public_ipv4(0x7f000001)&&!public_ipv4(0xc0a80101)&&!public_ipv4(0xa9fe0001)&&!public_ipv4(0x64400001));
+    assert(public_https_url("https://example.com/file.zip")&&!public_https_url("http://example.com/a")&&!public_https_url("https://example.com:444/a")&&!public_https_url("https://foo@example.com/a")&&!public_https_url("https://example.com/a#b"));
+    internet_request("/internet.zip","https://example.com/file.zip",401,false);
+    internet_request("/../internet.zip","https://example.com/file.zip",400,true);
+    internet_request("/internet.zip","http://example.com/file.zip",400,true);
+    internet_request("/internet.zip","https://example.com/file.zip",200,true);
+    internet_request("/internet.zip","https://example.com/file.zip",409,true);
     server.guest=true;key_request(fake,403,false);
+    internet_request("/other.zip","https://example.com/file.zip",403,false);
     request("POST /api/login","",200,NULL);
     request("POST /api/mkdir?path=/folder","",200,NULL);
     request("GET /api/info","",200,NULL);
@@ -136,5 +158,5 @@ int main(void){
     free(pixels);
     fprintf(stderr,"Remote: off/start/PNG/color/input/transfer priority/stop/expiry PASS\n");
     ul_close_all(&server);
-    assert(!unlink("sdmc:/a.bin") && !rmdir("sdmc:/folder") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
+    assert(!unlink("sdmc:/internet.zip") && !unlink("sdmc:/a.bin") && !rmdir("sdmc:/folder") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
 }

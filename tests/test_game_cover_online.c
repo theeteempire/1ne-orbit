@@ -10,8 +10,8 @@ static int requests,ambiguous;
 int http_cover_download(const char*url,const char*dest,const char*token,char*err,size_t err_n){
  (void)err;(void)err_n;requests++;FILE*f=fopen(dest,"wb");assert(f);
  if(strstr(url,"/search/autocomplete/")){assert(token&&strstr(url,"Test%20Name"));fputs(ambiguous?"{\"success\":true,\"data\":[{\"id\":12,\"name\":\"Test Name\"},{\"id\":13,\"name\":\"Test Name\"}]}":"{\"success\":true,\"data\":[{\"id\":12,\"name\":\"Test Name\"}]}",f);}
- else if(strstr(url,"/grids/game/12?")){assert(token);fputs("{\"success\":true,\"data\":[{\"url\":\"https://bad.example/test.png\"},{\"url\":\"https://cdn2.steamgriddb.com/test.png\"}]}",f);}
- else{assert(!token&&!strcmp(url,"https://cdn2.steamgriddb.com/test.png"));fwrite("\x89PNG\r\n\x1a\n",1,8,f);}
+ else if(strstr(url,"/grids/game/12?")){assert(token);fputs("{\"success\":true,\"data\":[{\"url\":\"https://bad.example/test.png\"},{\"url\":\"https://cdn.steamgriddb.com/test.png\"}]}",f);}
+ else{assert(!token&&!strcmp(url,"https://cdn.steamgriddb.com/test.png"));fwrite("\x89PNG\r\n\x1a\n",1,8,f);}
  fclose(f);return 0;
 }
 int main(void){
