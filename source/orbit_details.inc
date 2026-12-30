@@ -32,13 +32,14 @@ static void orbit_details(Ui*u,HbPackage*p,int selected,bool favorite){
     else snprintf(line,sizeof line,"%s",path);
     ui_markdown_wrap(u,740,426,line,20,ORBIT_W,474,3,25);
     if(selected<2){
+        if(is_installed(p)&&!p->protected_entry&&!p->local_only&&!own_store_identity(p))orbit_danger(u,740,526,207,"Y  Delete app",false,TCH_CONTEXT,4);
         if(package_touch_installable(p))
             orbit_control(u,740,580,207,package_action_label(p),!selected,TCH_CONTEXT,0);
         else orbit_button(u,740,580,207,package_action_label(p),false);
         orbit_control(u,961,580,205,"Versions",selected==1,TCH_CONTEXT,1);
     }else{
         const char*actions[]={is_marked(p)?"Unmark":"Mark",favorite?"Unfavorite":"Favorite","Remove"};
-        for(int i=0;i<3;i++)orbit_control(u,740+162*i,580,152,actions[i],selected==i+2,TCH_CONTEXT,i+2);
+        for(int i=0;i<3;i++){if(i==2)orbit_danger(u,740+162*i,580,152,"Delete app",selected==i+2,TCH_CONTEXT,i+2);else orbit_control(u,740+162*i,580,152,actions[i],selected==i+2,TCH_CONTEXT,i+2);}
     }
     ui_circle(u,751,661,11,RGBA8(195,211,233,255));ui_text(u,746,653,"B",15,ORBIT_D);
     ui_text(u,770,651,"Close",18,ORBIT_M);touch_add(730,640,136,42,TCH_CONTEXT_CLOSE,0);

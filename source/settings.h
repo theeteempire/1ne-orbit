@@ -28,6 +28,7 @@ typedef struct {
     int list_view;
     int gallery_rows, list_rows;
     int file_layout;
+    int featured_rank; /* 0 activity, 1 stars, 2 downloads */
     int navigation_layout; /* 0 = Compact C, 1 = Top A, 2 = Dock B */
     bool ignore_sha;
     bool animations;

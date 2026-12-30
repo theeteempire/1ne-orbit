@@ -111,7 +111,7 @@ struct TransferServer {
     _Atomic u64 remote_quiet_until;
     _Atomic int remote_file_requests;
     char remote_client[33];
-    uint32_t frame_id;
+    uint32_t frame_id,frame_hash;
 
     /* latest frame (BMP-ready RGBA copy) */
     Mutex frame_lock;
@@ -1088,7 +1088,7 @@ static void handle_index(int fd) {
      * without modifying its upload / download implementation. */
     static const char link[] = "<a href='/diagnostics/windows.cmd' download style='display:inline-flex;align-items:center;color:#8dc4ff;padding:9px 14px;text-decoration:none;font-weight:700'>USB Diagnostics (Windows)</a>";
     static const char old_version[] = "v4.0.2";
-    static const char new_version[] = "v6.0.5";
+    static const char new_version[] = "v6.1.0";
     const unsigned char* data = transfer_page_html;
     size_t len = transfer_page_html_size, offset = 0, version = len;
     const char* marker = "<span class=\"meta\" id=\"free\">";
@@ -1620,7 +1620,8 @@ void transfer_server_capture_frame(TransferServer* s,const unsigned int* pixels,
     if(!s->frame)s->frame=malloc(REMOTE_RGB_SIZE);
     if(s->frame){
         remote_downsample(s->frame,pixels,stride_pixels);
-        s->frame_id++;if(!s->frame_id)s->frame_id++;
+        uint32_t hash=(uint32_t)crc32(0,s->frame,REMOTE_RGB_SIZE);
+        if(!s->frame_valid||hash!=s->frame_hash){s->frame_id++;if(!s->frame_id)s->frame_id++;s->frame_hash=hash;}
         s->frame_valid=true;
     }
     mutexUnlock(&s->frame_lock);

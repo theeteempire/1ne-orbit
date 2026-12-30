@@ -27,6 +27,9 @@ static void orbit_icon(Ui*u,int x,int y,int k,u32 c){
     case 13:a(5,8,12,15);a(12,15,19,8);break;
     case 16:a(12,21,12,3);a(5,10,12,3);a(12,3,19,10);break;
     case 17:a(12,3,12,21);a(5,14,12,21);a(12,21,19,14);break;
+    case 19:o(1,1,22,22,5);a(8,6,8,18);a(8,6,18,12);a(8,18,18,12);break;
+    case 20:o(2,2,20,20,3);for(int i=0;i<5;i++)a(10+i%2*4,4+i*3,12+i%2*4,4+i*3);break;
+    case 21:o(2,2,20,20,3);a(5,17,10,12);a(10,12,15,17);a(15,17,21,10);ui_circle(u,x+8,y+7,2,c);break;
     case 18:o(5,6,14,16,3);a(2,5,22,5);a(8,2,16,2);a(10,10,10,18);a(14,10,14,18);break;
     }
 #undef a
@@ -127,6 +130,11 @@ static void orbit_bar(Ui*u,int x,int y,int w,double fraction){
     ui_rect_rounded(u,x,y,w,8,4,RGBA8(39,59,86,255));
     int n=fraction>=1?w:fraction>0?(int)(w*fraction):0;
     if(n)ui_fill_gradient(u,x,y,n,8,n<8?n/2:4,RGBA8(103,238,255,255),RGBA8(40,160,255,255));
+}
+static void orbit_danger(Ui*u,int x,int y,int w,const char*label,bool active,TouchKind kind,int action){
+    ui_fill_gradient(u,x,y,w,42,21,active?RGBA8(251,119,135,255):RGBA8(161,60,78,255),active?RGBA8(211,54,78,255):RGBA8(102,34,52,255));
+    ui_rect_rounded_outline(u,x,y,w,42,21,1,RGBA8(255,131,146,255));
+    int tw=ui_text_width(u,label,18);orbit_label(u,x+(w-tw)/2,y+11,label,18,ORBIT_W,w-12);touch_add(x,y,w,42,kind,action);
 }
 static void orbit_control(Ui*u,int x,int y,int w,const char*label,bool active,TouchKind kind,int action){
     orbit_button(u,x,y,w,label,active);

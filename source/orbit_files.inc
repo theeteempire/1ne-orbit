@@ -1,14 +1,14 @@
-static bool fm_confirm;
+static bool fm_confirm,fm_confirm_yes;
 static bool fm_mark[FB_MAX],fm_menu,fm_reverse,fm_move;
 static int fm_count,fm_clip_count,fm_choice;
 static int fm_command(int index){
-    int ids[]={1,2000+g_section_selected,2,27,23,22,3,5,6,28};
+    int ids[]={1,2000+g_section_selected,2,27,23,22,3,5,36,37,6,28};
     return ids[index];
 }
 static float fm_top,fm_velocity;
 static char fm_clip[FB_MAX][256],fm_source[FB_PATH];
 static void fm_reset(void){
-    memset(fm_mark,0,sizeof fm_mark);fm_count=0;fm_menu=false;fm_confirm=false;
+    memset(fm_mark,0,sizeof fm_mark);fm_count=0;fm_menu=false;fm_confirm=fm_confirm_yes=false;
     fm_top=fm_velocity=0;g_section_selected=0;fm_reverse=false;
 }
 static bool fm_peer_valid;
@@ -52,19 +52,21 @@ static void fm_actions(Ui*u){
     if(fm_confirm){
         orbit_panel(u,318,236,644,227,22,false);
         orbit_title(u,350,264,"Delete permanently?",25,ORBIT_W);
-        ui_text_truncated(u,350,312,name,20,ORBIT_M,580);
-        orbit_control(u,350,383,260,"Cancel",true,TCH_SECTION_ACTION,28);
-        orbit_control(u,650,383,272,"Delete",false,TCH_SECTION_ACTION,29);
+        char summary[300];if(fm_count)snprintf(summary,sizeof summary,"%d selected items, including folder contents",fm_count);else snprintf(summary,sizeof summary,"%s%s",name,g_files.count&&g_files.entries[g_section_selected].dir?" (including contents)":"");
+        ui_text_truncated(u,350,312,summary,20,ORBIT_M,580);
+        ui_text(u,350,345,"This cannot be undone. Protected system paths are refused.",15,ORBIT_M);
+        orbit_control(u,350,383,260,"Cancel",!fm_confirm_yes,TCH_SECTION_ACTION,28);
+        orbit_danger(u,650,383,272,"Delete",fm_confirm_yes,TCH_SECTION_ACTION,29);
         return;
     }
-    const char*labels[]={"Open","Select","Rename","Copy","Move","Paste","New folder","Duplicate","Delete permanently","Close"};
+    const char*labels[]={"Open","Select","Rename","Copy","Move","Paste","New folder","Duplicate","Extract archive","Read-only / writable","Delete permanently","Close"};
     orbit_panel(u,859,79,374,562,18,false);
     orbit_label(u,886,101,name,24,ORBIT_W,318);
-    for(int i=0;i<10;i++){
-        int y=144+i*48;
-        if(i==fm_choice)ui_rect_rounded(u,875,y,342,45,13,RGBA8(25,70,126,255));
-        ui_text(u,893,y+12,labels[i],20,i==8?RGBA8(255,131,146,255):ORBIT_W);
-        touch_add(875,y,342,45,TCH_SECTION_ACTION,fm_command(i));
+    for(int i=0;i<12;i++){
+        int y=144+i*40;
+        if(i==fm_choice)ui_rect_rounded(u,875,y,342,38,10,RGBA8(25,70,126,255));
+        ui_text(u,893,y+9,labels[i],19,i==10?RGBA8(255,131,146,255):ORBIT_W);
+        touch_add(875,y,342,38,TCH_SECTION_ACTION,fm_command(i));
     }
 }
 static void ds_files(Ui*u){
@@ -114,7 +116,8 @@ static void ds_files(Ui*u){
             else if(fm_grid)ui_rect_rounded(u,x,y,w,h,12,RGBA8(76,120,171,29));
             else ui_rect(u,x+6,y+pitch-1,w-12,1,ORBIT_E);
             int cy=y+pitch/2;
-            orbit_icon(u,x+(fm_grid?119:14),fm_grid?y+14:cy-12,marked?10:e->dir?2:8,marked?ORBIT_G:e->dir?ORBIT_B:ORBIT_M);
+            const char*ext=strrchr(e->name,'.');bool nro=ext&&!strcasecmp(ext,".nro"),archive=archive_is_archive(e->name),picture=ext&&(!strcasecmp(ext,".png")||!strcasecmp(ext,".jpg")||!strcasecmp(ext,".jpeg"));
+            orbit_icon(u,x+(fm_grid?119:14),fm_grid?y+14:cy-12,marked?10:e->dir?2:nro?19:archive?20:picture?21:8,marked?ORBIT_G:e->dir?ORBIT_B:nro?RGBA8(148,185,255,255):archive?RGBA8(255,194,105,255):picture?ORBIT_G:ORBIT_M);
             char size[48]="—";
             if(!e->dir)format_byte_size(e->size,size,sizeof size);
             if(fm_grid){

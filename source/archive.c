@@ -3,6 +3,9 @@
 #include "path_safe.h"
 
 #include <lzma.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -500,6 +503,9 @@ static int tar_extract_file(const char* path, const char* target,
     char prefix[512] = "";
     if (member_mode) {
         prefix[0] = '\0';
+    } else if (strip_prefix && !strcmp(strip_prefix,"/")) {
+        /* File manager extraction preserves the archive root. */
+        prefix[0]=0;
     } else if (strip_prefix && strip_prefix[0]) {
         if (strlen(strip_prefix) >= sizeof(prefix)) {
             fclose(file);
@@ -591,7 +597,9 @@ static int decompress_gzip(const char* source, const char* destination,
     unsigned char buffer[ARCHIVE_READ_SIZE];
     int read;
     int failed = 0;
+    unsigned long long expanded=0;
     while ((read = gzread(input, buffer, sizeof(buffer))) > 0) {
+        expanded+=(unsigned)read;if(expanded>ARCHIVE_MAX_TOTAL+64ULL*1024*1024){failed=1;break;}
         if (fwrite(buffer, 1, (size_t)read, output) != (size_t)read) {
             failed = 1;
             break;
@@ -625,7 +633,7 @@ static int decompress_xz(const char* source, const char* destination,
         return -1;
     }
     lzma_stream stream = LZMA_STREAM_INIT;
-    if (lzma_stream_decoder(&stream, UINT64_MAX, LZMA_CONCATENATED) != LZMA_OK) {
+    if (lzma_stream_decoder(&stream, 128ULL*1024*1024, LZMA_CONCATENATED) != LZMA_OK) {
         fclose(input);
         fclose(output);
         remove(destination);
@@ -635,7 +643,7 @@ static int decompress_xz(const char* source, const char* destination,
     unsigned char input_buffer[ARCHIVE_READ_SIZE];
     unsigned char output_buffer[ARCHIVE_READ_SIZE];
     bool end_of_input = false;
-    int failed = 0;
+    int failed = 0;unsigned long long expanded=0;
     for (;;) {
         if (!stream.avail_in && !end_of_input) {
             const size_t read = fread(input_buffer, 1, sizeof(input_buffer), input);
@@ -654,6 +662,7 @@ static int decompress_xz(const char* source, const char* destination,
         stream.avail_out = sizeof(output_buffer);
         const lzma_ret result = lzma_code(&stream, end_of_input ? LZMA_FINISH : LZMA_RUN);
         const size_t produced = sizeof(output_buffer) - stream.avail_out;
+        expanded+=produced;if(expanded>ARCHIVE_MAX_TOTAL+64ULL*1024*1024){failed=1;break;}
         if (produced && fwrite(output_buffer, 1, produced, output) != produced) {
             failed = 1;
             break;
@@ -693,12 +702,14 @@ int archive_extract(const char* path, const char* asset_name, const char* target
         return tar_extract_file(path, target, strip_prefix, member, output_name,
                                 err, err_size, progress, user);
 
-    char temporary[1024];
-    const int written = snprintf(temporary, sizeof(temporary), "%s.tar", path);
-    if (written <= 0 || (size_t)written >= sizeof(temporary)) {
-        set_error(err, err_size, "archive path is too long");
-        return -1;
+    if(!ends_with_ci(format,".tar.gz")&&!ends_with_ci(format,".tgz")&&!ends_with_ci(format,".tar.xz")&&!ends_with_ci(format,".txz")){set_error(err,err_size,"unsupported archive format");return -1;}
+    char temporary[1024];int fd=-1;
+    for(unsigned i=0;i<128;i++){
+        int written=snprintf(temporary,sizeof temporary,"%s.allnro-tar-%u",path,i);
+        if(written<=0||(size_t)written>=sizeof temporary){set_error(err,err_size,"archive path is too long");return -1;}
+        fd=open(temporary,O_WRONLY|O_CREAT|O_EXCL,0666);if(fd>=0)break;if(errno!=EEXIST)break;
     }
+    if(fd<0){set_error(err,err_size,"cannot reserve temporary archive");return -1;}close(fd);
     int result;
     if (ends_with_ci(format, ".tar.gz") || ends_with_ci(format, ".tgz"))
         result = decompress_gzip(path, temporary, err, err_size);

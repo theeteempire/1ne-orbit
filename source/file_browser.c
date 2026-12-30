@@ -39,11 +39,23 @@ static bool within(const char* p,const char* base) {
     return !strncasecmp(p,base,n)&&(p[n]==0||p[n]=='/');
 }
 bool fb_writable(const char* rel) {
-    if(!rel||!relative_ok(rel))return false;
+    if(!rel||!*rel||!relative_ok(rel))return false;
     if(within(rel,"allnrostore/files"))return strcasecmp(rel,"allnrostore/files")!=0;
-    if(!within(rel,"switch")||!strcasecmp(rel,"switch"))return false;
-    static const char* blocked[]={"switch/allnrostore","switch/brewstore","switch/sw2store","switch/ounceshell","switch/sw2transfer","switch/shortcuts.txt","switch/allnrostore.nro","switch/sw2store.nro","switch/brewstore.nro","switch/ounceshell.nro","switch/sw2transfer.nro"};
+    static const char* blocked[]={"Nintendo","emuMMC","atmosphere","bootloader","sept","warmboot","kaihen","allnrostore","brewstore","sw2store","switch/allnrostore","switch/brewstore","switch/sw2store","switch/ounceshell","switch/sw2transfer","switch/shortcuts.txt","switch/allnrostore.nro","switch/sw2store.nro","switch/brewstore.nro","switch/ounceshell.nro","switch/sw2transfer.nro"};
+    if(!strcasecmp(rel,"switch"))return false;
     for(size_t i=0;i<sizeof blocked/sizeof blocked[0];i++)if(within(rel,blocked[i])) return false;
+    return true;
+}
+/* Check every existing parent, not just the leaf. FAT/exFAT has no symlinks,
+ * but the host tests and other filesystems must not escape through one. */
+static bool safe_parents(const char* root,const char* rel){
+    char part[FB_PATH],p[FB_PATH*2];struct stat st;
+    if(strlen(rel)>=sizeof part){errno=ENAMETOOLONG;return false;}
+    strcpy(part,rel);
+    for(char* q=part;*q;q++)if(*q=='/'){
+        *q=0;bool ok=fb_join(p,sizeof p,root,part)&&lstat(p,&st)==0&&S_ISDIR(st.st_mode);*q='/';
+        if(!ok){errno=EACCES;return false;}
+    }
     return true;
 }
 static int cmp(const void* a,const void* b) {
@@ -63,7 +75,7 @@ int fb_scan(FileBrowser* f,const char* root) {
         struct stat st;
         if(n<0||(size_t)n>=sizeof path||lstat(path,&st)!=0||(!S_ISREG(st.st_mode)&&!S_ISDIR(st.st_mode)))continue;
         FbEntry* row=&f->entries[f->count++];snprintf(row->name,sizeof row->name,"%s",e->d_name);
-        row->modified=st.st_mtime;row->dir=S_ISDIR(st.st_mode);row->size=row->dir?0:(uint64_t)st.st_size;
+        row->mode=(unsigned)st.st_mode;row->modified=st.st_mtime;row->dir=S_ISDIR(st.st_mode);row->size=row->dir?0:(uint64_t)st.st_size;
     }
     closedir(d);qsort(f->entries,f->count,sizeof f->entries[0],cmp);return 0;
 }
@@ -89,54 +101,85 @@ int fb_parent(FileBrowser* f,const char* root) {
 }
 static bool writable_child(const FileBrowser* f,const char* root,const char* name,char* path,size_t cap) {
     char rel[FB_PATH];
-    return relative_child(f,name,rel,sizeof rel)&&fb_writable(rel)&&fb_join(path,cap,root,rel);
+    if(!relative_child(f,name,rel,sizeof rel)||!fb_writable(rel)){errno=EACCES;return false;}
+    return safe_parents(root,rel)&&fb_join(path,cap,root,rel);
 }
+bool fb_entry_path(const FileBrowser* f,const char* root,size_t i,char* path,size_t cap){
+    if(i>=f->count){errno=ENOENT;return false;}return writable_child(f,root,f->entries[i].name,path,cap);
+}
+bool fb_target_path(const FileBrowser* f,const char* root,const char* name,char* path,size_t cap){return writable_child(f,root,name,path,cap);}
+static bool absent(const char* p){struct stat st;if(lstat(p,&st)==0){errno=EEXIST;return false;}return errno==ENOENT;}
 int fb_mkdir(const FileBrowser* f,const char* root,const char* name) {
-    char p[FB_PATH*2];if(!writable_child(f,root,name,p,sizeof p))return -1;
-    return mkdir(p,0777);
+    char p[FB_PATH*2];if(!writable_child(f,root,name,p,sizeof p))return -1;return mkdir(p,0777);
 }
 int fb_rename(const FileBrowser* f,const char* root,size_t i,const char* name) {
     char a[FB_PATH*2],b[FB_PATH*2];struct stat st;
-    if(i>=f->count||!writable_child(f,root,f->entries[i].name,a,sizeof a)||!writable_child(f,root,name,b,sizeof b)||
-       lstat(a,&st)!=0||(!S_ISREG(st.st_mode)&&!S_ISDIR(st.st_mode)))return -1;
-    if(lstat(b,&st)==0||errno!=ENOENT)return -1; /* never overwrite */
-    return rename(a,b);
+    if(!fb_entry_path(f,root,i,a,sizeof a)||!writable_child(f,root,name,b,sizeof b)||lstat(a,&st)!=0)return -1;
+    if(!S_ISREG(st.st_mode)&&!S_ISDIR(st.st_mode)){errno=EACCES;return -1;}
+    return absent(b)?rename(a,b):-1;
+}
+static bool child_path(char* out,size_t cap,const char* base,const char* name){int n=snprintf(out,cap,"%s/%s",base,name);if(n<0||(size_t)n>=cap){errno=ENAMETOOLONG;return false;}return true;}
+static int tree_check(const char* path,unsigned depth){
+    struct stat st;if(depth>64){errno=ELOOP;return -1;}if(lstat(path,&st))return -1;
+    if(S_ISREG(st.st_mode))return 0;
+    if(!S_ISDIR(st.st_mode)){errno=EACCES;return -1;}
+    DIR* d=opendir(path);if(!d)return -1;struct dirent* e;int rc=0;
+    while((e=readdir(d))){if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;
+        char p[FB_PATH*2];if(!fb_component(e->d_name)||!child_path(p,sizeof p,path,e->d_name)||tree_check(p,depth+1)){rc=-1;break;}}
+    int saved=errno;closedir(d);errno=saved;return rc;
+}
+/* Cleanup only trees created by us, or explicitly preflighted for deletion. */
+static int tree_remove(const char* path,unsigned depth){
+    struct stat st;if(depth>64){errno=ELOOP;return -1;}if(lstat(path,&st))return -1;
+    if(!S_ISDIR(st.st_mode))return unlink(path);
+    DIR* d=opendir(path);if(!d)return -1;struct dirent* e;int rc=0,saved=0;
+    while((e=readdir(d))){if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;char p[FB_PATH*2];if(!child_path(p,sizeof p,path,e->d_name)||tree_remove(p,depth+1)){if(!rc)saved=errno;rc=-1;}}
+    closedir(d);if(rc){errno=saved;return -1;}return rmdir(path);
+}
+static int copy_tree(const char* a,const char* b,unsigned depth,unsigned char* buf){
+    struct stat st;if(depth>64){errno=ELOOP;return -1;}if(lstat(a,&st))return -1;
+    if(S_ISDIR(st.st_mode)){
+        if(mkdir(b,0777))return -1;
+        DIR* d=opendir(a);if(!d)return -1;struct dirent* e;int rc=0;
+        while((e=readdir(d))){if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;char p[FB_PATH*2],q[FB_PATH*2];if(!fb_component(e->d_name)||!child_path(p,sizeof p,a,e->d_name)||!child_path(q,sizeof q,b,e->d_name)||copy_tree(p,q,depth+1,buf)){rc=-1;break;}}
+        int saved=errno;closedir(d);errno=saved;return rc;
+    }
+    if(!S_ISREG(st.st_mode)||st.st_size<0){errno=EACCES;return -1;}
+    FILE* in=fopen(a,"rb");if(!in)return -1;
+    int fd=open(b,O_WRONLY|O_CREAT|O_EXCL,0666);if(fd<0){int saved=errno;fclose(in);errno=saved;return -1;}
+    FILE* out=fdopen(fd,"wb");if(!out){int saved=errno;close(fd);fclose(in);errno=saved;return -1;}
+    uint64_t copied=0;bool ok=true;size_t n;
+    while((n=fread(buf,1,512*1024,in))!=0){if(fwrite(buf,1,n,out)!=n){ok=false;break;}copied+=n;if(copied>(uint64_t)st.st_size){ok=false;break;}}
+    if(ferror(in)||copied!=(uint64_t)st.st_size)ok=false;
+    if(fclose(in))ok=false;
+    if(fflush(out))ok=false;
+    if(fclose(out))ok=false;
+    if(!ok){if(!errno)errno=EIO;return -1;}return 0;
 }
 static int transfer_entry(const FileBrowser* f,const char* root,const char* from,const char* name,bool move) {
-    char a[FB_PATH*2],b[FB_PATH*2];struct stat st;
-    if(!fb_writable(from)||!fb_join(a,sizeof a,root,from)||!writable_child(f,root,name,b,sizeof b)||
-       lstat(a,&st)!=0||(!S_ISREG(st.st_mode)&&!(move&&S_ISDIR(st.st_mode)))||st.st_size<0)return -1;
-    struct stat dest; if(lstat(b,&dest)==0||errno!=ENOENT)return -1;
+    char a[FB_PATH*2],b[FB_PATH*2],rel[FB_PATH],tmp[FB_PATH*2];struct stat st;
+    if(!fb_writable(from)||!safe_parents(root,from)||!fb_join(a,sizeof a,root,from)||!relative_child(f,name,rel,sizeof rel)||!writable_child(f,root,name,b,sizeof b)){errno=EACCES;return -1;}
+    if(within(rel,from)){errno=EINVAL;return -1;}
+    if(lstat(a,&st)||!absent(b)||tree_check(a,0))return -1;
     if(move)return rename(a,b);
-    if((uint64_t)st.st_size>64ULL*1024*1024)return -1;
-    char tmp[FB_PATH*2+32];int n=snprintf(tmp,sizeof tmp,"%s.allnro-partial",b);
-    if(n<0||(size_t)n>=sizeof tmp)return -1;
-    FILE* in=fopen(a,"rb");if(!in)return -1;
-    int fd=open(tmp,O_WRONLY|O_CREAT|O_EXCL,0666);if(fd<0){fclose(in);return -1;}
-    FILE* out=fdopen(fd,"wb");if(!out){close(fd);remove(tmp);fclose(in);return -1;}
-    unsigned char* buf=malloc(128*1024);bool ok=buf!=NULL;uint64_t copied=0;
-    if(buf){size_t n;while((n=fread(buf,1,128*1024,in))!=0){if(fwrite(buf,1,n,out)!=n){ok=false;break;}copied+=n;if(copied>(uint64_t)st.st_size){ok=false;break;}}}
-    if(ferror(in)||copied!=(uint64_t)st.st_size)ok=false;
-    free(buf);fclose(in);if(fflush(out)!=0)ok=false;if(fclose(out)!=0)ok=false;
-    if(!ok||lstat(b,&dest)==0||errno!=ENOENT||rename(tmp,b)!=0){remove(tmp);return -1;}return 0;
+    /* Stage in a new private sibling directory. Never overwrite an existing
+     * file or remove a pre-existing partial path. */
+    char stage_name[96];int made=0;for(unsigned i=0;i<128;i++){snprintf(stage_name,sizeof stage_name,".allnro-copy-%u",i);if(!writable_child(f,root,stage_name,tmp,sizeof tmp))return -1;if(!mkdir(tmp,0777)){made=1;break;}if(errno!=EEXIST)return -1;}
+    if(!made){errno=EEXIST;return -1;}
+    char payload[FB_PATH*2];int rc=-1;unsigned char* buf=malloc(512*1024);
+    if(buf&&child_path(payload,sizeof payload,tmp,"payload")&&!copy_tree(a,payload,0,buf)&&absent(b))rc=rename(payload,b);
+    int saved=errno;free(buf);tree_remove(tmp,0);if(rc)errno=saved?saved:EIO;return rc;
 }
-
-int fb_paste(const FileBrowser* f,const char* root,const char* from,const char* name,bool move) {
-    return transfer_entry(f,root,from,name,move);
+int fb_paste(const FileBrowser* f,const char* root,const char* from,const char* name,bool move){return transfer_entry(f,root,from,name,move);}
+int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name){char rel[FB_PATH];if(i>=f->count||!relative_child(f,f->entries[i].name,rel,sizeof rel)){errno=ENOENT;return -1;}return transfer_entry(f,root,rel,name,false);}
+int fb_delete(const FileBrowser* f,const char* root,size_t i){
+    char p[FB_PATH*2];if(!fb_entry_path(f,root,i,p,sizeof p)||tree_check(p,0)||tree_remove(p,0))return -1;
+    return absent(p)?0:-1;
 }
-int fb_copy(const FileBrowser* f,const char* root,size_t i,const char* name) {
-    char rel[FB_PATH];
-    if(i>=f->count||!relative_child(f,f->entries[i].name,rel,sizeof rel))return -1;
-    return transfer_entry(f,root,rel,name,false);
-}
-
-/* Explicit, permanent deletion of one file or empty folder only.
- * Never recursively descend through the file manager; protected paths remain
- * blocked and lstat refuses symlinks. Installed app deletion is separate. */
-int fb_delete(const FileBrowser* f,const char* root,size_t i) {
-    char p[FB_PATH*2];struct stat st;
-    if(i>=f->count||!writable_child(f,root,f->entries[i].name,p,sizeof p)||lstat(p,&st)!=0)return -1;
-    if(S_ISREG(st.st_mode))return unlink(p);
-    if(S_ISDIR(st.st_mode))return rmdir(p);
-    return -1;
+int fb_set_readonly(const FileBrowser* f,const char* root,size_t i,bool readonly){
+    char p[FB_PATH*2];struct stat st;if(!fb_entry_path(f,root,i,p,sizeof p)||lstat(p,&st))return -1;
+    if(!S_ISREG(st.st_mode)){errno=ENOTSUP;return -1;}
+    mode_t mode=st.st_mode&0777;mode=readonly?(mode&~0222):(mode|0200);
+    if(chmod(p,mode)||lstat(p,&st))return -1;
+    if(((st.st_mode&0222)==0)!=readonly){errno=ENOTSUP;return -1;}return 0;
 }

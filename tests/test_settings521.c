@@ -19,6 +19,7 @@ int main(void) {
         assert(!settings_save(path,&s,err,sizeof err));
         assert(!settings_load(path,&s,err,sizeof err)&&s.file_layout==i);
     }
+    for(int i=0;i<3;i++){s.featured_rank=i;assert(!settings_save(path,&s,err,sizeof err));assert(!settings_load(path,&s,err,sizeof err)&&s.featured_rank==i);}
     for(int i=0;i<3;i++){s.navigation_layout=i; s.last_sort=4;
         assert(!settings_save(path,&s,err,sizeof err));
         assert(!settings_load(path,&s,err,sizeof err)&&s.navigation_layout==i&&s.last_sort==4);}

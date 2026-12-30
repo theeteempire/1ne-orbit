@@ -6,7 +6,7 @@
 #include <time.h>
 #define FB_MAX 1024
 #define FB_PATH 768
-typedef struct { char name[256]; uint64_t size; time_t modified; bool dir; } FbEntry;
+typedef struct { char name[256]; uint64_t size; time_t modified; bool dir; unsigned mode; } FbEntry;
 typedef struct { char relative[FB_PATH]; FbEntry entries[FB_MAX]; size_t count; bool truncated; } FileBrowser;
 bool fb_component(const char*);
 bool fb_join(char*,size_t,const char*,const char*);
@@ -19,4 +19,7 @@ int fb_rename(const FileBrowser*,const char*,size_t,const char*);
 int fb_delete(const FileBrowser*,const char*,size_t);
 int fb_copy(const FileBrowser*,const char*,size_t,const char*);
 int fb_paste(const FileBrowser*,const char*,const char*,const char*,bool);
+bool fb_entry_path(const FileBrowser*,const char*,size_t,char*,size_t);
+bool fb_target_path(const FileBrowser*,const char*,const char*,char*,size_t);
+int fb_set_readonly(const FileBrowser*,const char*,size_t,bool);
 #endif

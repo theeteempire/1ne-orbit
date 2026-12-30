@@ -36,23 +36,24 @@ static bool fm_action(int action){
         fm_move=action==23;fm_clip_count=0;
         snprintf(fm_source,sizeof fm_source,"%s",g_files.relative);
         for(int i=0;i<(int)g_files.count;i++)if(fm_count?fm_mark[i]:i==g_section_selected){
-            if(!fm_move&&g_files.entries[i].dir)continue;
             snprintf(fm_clip[fm_clip_count++],256,"%s",g_files.entries[i].name);
         }
         memset(fm_mark,0,sizeof fm_mark);fm_count=0;
-        set_status("%d ready to %s. Choose a destination and Paste. Copy supports files up to 64 MiB.",fm_clip_count,fm_move?"move":"copy");
+        set_status("%d ready to %s. Choose a destination and Paste. Files and folders supported.",fm_clip_count,fm_move?"move":"copy");
     }else if(action==22){
         if(!fm_clip_count)set_status("Copy or move an item first.");
         else if(store_busy())set_status("Stop transfers and sync before pasting.");
         else{
-            int ok=0,total=fm_clip_count;
+            int ok=0,total=fm_clip_count,failed=0,last_error=0;
+            draw_install_progress(g_ui,fm_move?"Move items":"Copy items","Writing to destination",10);
             for(int i=0;i<total;i++){
                 char path[FB_PATH+256];
                 snprintf(path,sizeof path,"%s%s%s",fm_source,fm_source[0]?"/":"",fm_clip[i]);
                 if(!fb_paste(&g_files,"sdmc:/",path,fm_clip[i],fm_move))ok++;
+                else {last_error=errno;if(failed!=i)memmove(fm_clip[failed],fm_clip[i],256);failed++;}
             }
-            fm_clip_count=0;fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();
-            set_status("%d of %d completed. Existing targets and protected paths are skipped.",ok,total);
+            fm_clip_count=failed;fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();
+            if(failed)set_status("%d/%d completed; %d retained in clipboard. %s",ok,total,failed,strerror(last_error));else set_status("%d of %d completed.",ok,total);
         }
     }else if(action!=28)return false;
     draw_shop(g_ui);return true;

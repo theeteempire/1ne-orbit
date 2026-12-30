@@ -2,13 +2,14 @@
 static bool ds_theme_picker,ds_inside;
 static int ds_theme_focus,ds_section;
 static const char*orbit_layouts[]={"Compact","Details","Grid","Split"};
-static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced"};
+static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced","Library"};
 static const char*ds_labels[][5]={
     {"Display mode","Interface motion","Show app details","Grid density","File layout"},
     {"Start Wi-Fi automatically","Require pairing code","Start USB automatically","Wi-Fi transfers","USB transfers"},
     {"File manager","Default install folder","File layout","Clear catalog cache","Install queue"},
     {"Check AllNROStore","Application updates","Refresh catalog","Repositories","Download icons"},
-    {"Diagnostics","Connection log","Download proxy","Ignore SHA mismatch","Repositories"}
+    {"Diagnostics","Connection log","Download proxy","Ignore SHA mismatch","Repositories"},
+    {"Featured ranking","List density","Installed apps","Favorites","Browse all apps"}
 };
 static void orbit_layout(int mode){
     int old=g_settings.file_layout;
@@ -54,8 +55,8 @@ static void draw_settings(Ui*u){
     if(ds_theme_picker){ds_draw_themes(u);ui_end(u);return;}
     orbit_shell(u,4,"Settings","Appearance and device preferences");
     orbit_panel(u,124,104,354,531,18,false);
-    const int icons[]={9,1,2,3,4};
-    for(int i=0;i<5;i++){
+    const int icons[]={9,1,2,3,4,0};
+    for(int i=0;i<6;i++){
         int y=127+i*65;
         if(i==ds_section)ui_rect_rounded(u,140,y,322,61,13,RGBA8(22,67,118,255));
         orbit_icon(u,164,y+18,icons[i],i==ds_section?ORBIT_B:ORBIT_M);
@@ -81,6 +82,8 @@ static void draw_settings(Ui*u){
         else if(ds_section==2&&i==2)value=orbit_layouts[g_settings.file_layout];
         else if(ds_section==3&&!i)value=APP_VERSION;
         else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
+        else if(ds_section==5&&i==0){const char*rank[]={"Activity","Stars","Downloads"};value=rank[g_settings.featured_rank];}
+        else if(ds_section==5&&i==1){snprintf(density,sizeof density,"%d rows",LIST_VISIBLE_COUNT);value=density;}
         orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);
         orbit_title(u,531,y+20,ds_labels[ds_section][i],21,ORBIT_W);
         if(toggle>=0){

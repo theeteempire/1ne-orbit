@@ -28,6 +28,7 @@
 #include "cache_cleanup.h"
 #include "favorites.h"
 #include "file_browser.h"
+#include "file_extract.h"
 #include "safe_update.h"
 #include "catalog.h"
 #include "github.h"
@@ -284,7 +285,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.5"
+#define APP_VERSION "6.1.0"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -2825,7 +2826,7 @@ static void draw_confirm(Ui* ui) {
     const int no_x = card_x + card_w - 36 - 150;
     const int btn_y = card_y + card_h - 74;
     const char*yes_label=g_confirm_action==CONFIRM_DELETE_APP||g_confirm_action==CONFIRM_DELETE_LOG?"Delete":g_confirm_action==CONFIRM_SELF_UPDATE||g_confirm_action==CONFIRM_UPDATE_ALL?"Update":g_confirm_action==CONFIRM_RESTART_SELF_UPDATE?"Restart":"Confirm";
-    orbit_button(ui,yes_x,btn_y,150,yes_label,g_confirm_yes);
+    if(g_confirm_action==CONFIRM_DELETE_APP||g_confirm_action==CONFIRM_DELETE_LOG)orbit_danger(ui,yes_x,btn_y,150,yes_label,g_confirm_yes,TCH_CONFIRM_YES,0);else orbit_button(ui,yes_x,btn_y,150,yes_label,g_confirm_yes);
     orbit_button(ui,no_x,btn_y,150,"Cancel",!g_confirm_yes);
     touch_add(yes_x, btn_y, 150, 44, TCH_CONFIRM_YES, 0);
     touch_add(no_x, btn_y, 150, 44, TCH_CONFIRM_NO, 0);
@@ -6130,7 +6131,7 @@ static void section_action(int action) {
     }
     if(g_section_view==2&&action==35){fm_swap_panes();draw_shop(g_ui);return;}
     if(g_section_view==2&&action==34){fm_peer_valid=false;if(!fb_scan(&g_files,"sdmc:/"))fm_reset();else set_status("Unable to refresh folder.");draw_shop(g_ui);return;}
-    if(g_section_view==2&&action){if(action==22||action==29||action==2||action==3||action==5)fm_peer_valid=false;if(fm_action(action))return;}
+    if(g_section_view==2&&action){if(action==22||action==29||action==2||action==3||action==5||action==36||action==37)fm_peer_valid=false;if(fm_action(action))return;}
     if(!action) {g_section_view=0;g_scroll_settling=false;g_scroll_velocity=0;g_ignore_b=true;draw_shop(g_ui);return;}
     if(g_section_view==1) {
         if(action==40||action==41)g_section_selected+=action==40?-8:8;
@@ -6151,7 +6152,8 @@ static void section_action(int action) {
             }
         } else if(action==4) {
             if(fb_parent(&g_files,"sdmc:/")==0)fm_reset();
-        } else if(store_busy())set_status("Stop transfer services and catalog sync before writing SD.");
+        } else if(action==6){if(g_files.count){fm_confirm=true;fm_confirm_yes=false;}}
+        else if(store_busy())set_status("Finish Wi-Fi transfers or stop USB before writing SD.");
         else {
             char name[256]="";int rc=-1;bool attempted=false;
             if(action==3) {
@@ -6159,14 +6161,28 @@ static void section_action(int action) {
             } else if(selected<(int)g_files.count) {
                 FbEntry* e=&g_files.entries[selected];
                 if(action==2&&prompt_text("Rename","New name (no overwrite)",e->name,name,sizeof name)){attempted=true;rc=fb_rename(&g_files,"sdmc:/",(size_t)selected,name);}
-                else if(action==5&&prompt_text("Copy file","New name in same folder, max 64 MiB","",name,sizeof name)){attempted=true;rc=fb_copy(&g_files,"sdmc:/",(size_t)selected,name);}
-                else if(action==6) {
-                    fm_confirm=true;
-                } else if(action==29) {
-                    attempted=true;rc=fb_delete(&g_files,"sdmc:/",(size_t)selected);
+                else if(action==5&&prompt_text("Duplicate item","New name in same folder (no overwrite)","",name,sizeof name)){attempted=true;rc=fb_copy(&g_files,"sdmc:/",(size_t)selected,name);}
+                else if(action==29) {
+                    attempted=true;int total=0,ok=0,last=0;
+                    draw_install_progress(g_ui,"Delete items","Removing selected files and folders",10);
+                    for(size_t i=0;i<g_files.count;i++)if(fm_count?fm_mark[i]:(int)i==selected){total++;if(!fb_delete(&g_files,"sdmc:/",i))ok++;else last=errno;}
+                    fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();
+                    if(ok!=total)set_status("Deleted %d/%d. Remaining items: %s",ok,total,strerror(last));else set_status("Deleted %d item(s) permanently.",ok);
+                    attempted=false;
+                }else if(action==37){
+                    attempted=true;rc=fb_set_readonly(&g_files,"sdmc:/",(size_t)selected,(e->mode&0222)!=0);
+                }else if(action==36){
+                    if(!e->dir&&archive_is_archive(e->name)){
+                        snprintf(name,sizeof name,"%s",e->name);char*dot=strrchr(name,'.');if(dot)*dot=0;
+                        if(prompt_text("Extract archive","New destination folder (no overwrite)",name,name,sizeof name)){
+                            char err[160]={0};draw_install_progress(g_ui,"Extract archive",e->name,10);
+                            rc=fb_extract(&g_files,"sdmc:/",(size_t)selected,name,err,sizeof err,NULL,NULL);
+                            if(!rc){fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();set_status("Archive extracted to %s.",name);}else set_status("Extraction failed: %s",err);
+                        }
+                    }else set_status("Supported: ZIP, TAR, TAR.GZ/TGZ and TAR.XZ/TXZ.");
                 }
             }
-            if(attempted) {set_status(rc==0?"File operation succeeded.":"Operation refused or failed (protected path, existing target, or SD error).");if(rc==0){fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();}}
+            if(attempted) {int saved=errno;if(!rc)set_status("File operation succeeded.");else if(action==37&&saved==ENOTSUP)set_status("This filesystem does not support changing read-only permissions.");else set_status("Operation failed: %s",strerror(saved));fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();}
         }
     } else if(action==2) {g_section_view=0;log_from_repo=false;g_log_screen=true;g_log_scroll=100000;draw_log_screen(g_ui);return;}
     else if(action==3 && g_section_view==3) {
@@ -6210,8 +6226,10 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
         return;
     }
     if(g_section_view==2&&fm_confirm){
-        bool accept=(down&HidNpadButton_A)||key_accept||(region&&region->kind==TCH_SECTION_ACTION&&region->index==29);
-        if(accept||(down&HidNpadButton_B)||key_exit||(region&&region->index==28)){
+        if(nav&(HidNpadButton_Left|HidNpadButton_Right)){fm_confirm_yes=!fm_confirm_yes;draw_shop(g_ui);return;}
+        bool pressed=(down&HidNpadButton_A)||key_accept;
+        bool accept=(pressed&&fm_confirm_yes)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==29);
+        if(accept||pressed||(down&HidNpadButton_B)||key_exit||(region&&region->index==28)){
             fm_confirm=false;
             if(accept)section_action(29);else draw_shop(g_ui);
         }
@@ -6239,8 +6257,8 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     if((down&HidNpadButton_B)||key_exit){section_action(fm_menu?28:g_section_view==2&&g_files.relative[0]?4:0);return;}
     if(g_section_view==2&&fm_menu){
         int old=fm_choice;
-        if((nav&HidNpadButton_Up)||key_up)fm_choice=(fm_choice+9)%10;
-        if((nav&HidNpadButton_Down)||key_down)fm_choice=(fm_choice+1)%10;
+        if((nav&HidNpadButton_Up)||key_up)fm_choice=(fm_choice+11)%12;
+        if((nav&HidNpadButton_Down)||key_down)fm_choice=(fm_choice+1)%12;
         if((down&HidNpadButton_A)||key_accept){section_action(fm_command(fm_choice));return;}
         if(down&HidNpadButton_X){section_action(28);return;}
         if(old!=fm_choice)draw_shop(g_ui);
@@ -6558,6 +6576,11 @@ static void ds_activate_row(int row){
         if(i==1){edit_default_path();return;}
         if(i==2)orbit_layout((g_settings.file_layout+1)%4);
         if(i==3){clear_catalog_cache();return;}
+    }else if(ds_section==5){
+        if(i==0){g_settings.featured_rank=(g_settings.featured_rank+1)%3;}
+        else if(i==1){g_settings.list_rows=LIST_VISIBLE_COUNT==10?6:LIST_VISIBLE_COUNT+2;}
+        else {g_settings_screen=false;g_filter=i==2?FILTER_INSTALLED:i==3?FILTER_FAVORITES:FILTER_ALL;g_category=CAT_ALL;g_search[0]=0;invalidate_visible();clamp_selection();draw_shop(g_ui);return;}
+        char err[128]={0};if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))set_status("Cannot save preference: %s",err);
     }else if((ds_section==3&&i==3)||(ds_section==4&&i==4)){
         g_settings_screen=false;g_repo_manager=true;g_repo_selected=g_repo_scroll=0;draw_repo_manager(g_ui);return;
     }else if(ds_section==3){
@@ -6588,7 +6611,7 @@ static void ds_input(const TouchRegion*r,u64 down,u64 nav){
             ds_theme_focus=(ds_theme_focus/6+n+((i==90||(down&HidNpadButton_ZL))?-1:1))%n*6;
         }else if(dx||dy)ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT+dx+3*dy)%BUTTON_THEME_COUNT;
         else return;
-    }else if(i>=20&&i<25){ds_section=i-20;ds_inside=false;g_setting_row=0;}
+    }else if(i>=20&&i<26){ds_section=i-20;ds_inside=false;g_setting_row=0;}
     else if(i>=30&&i<=35){ds_activate_row(i-30);return;}
     else if(back){
         if(!ds_inside){g_settings_screen=false;draw_shop(g_ui);return;}
@@ -6599,7 +6622,7 @@ static void ds_input(const TouchRegion*r,u64 down,u64 nav){
     else if(down&HidNpadButton_A){ds_activate_row(g_setting_row);return;}
     else if(dy){
         if(ds_inside)g_setting_row=(g_setting_row+dy+6)%6;
-        else ds_section=(ds_section+dy+5)%5;
+        else ds_section=(ds_section+dy+6)%6;
     }else return;
     draw_settings(g_ui);
 }
@@ -7167,7 +7190,8 @@ int main(int argc, char** argv) {
             }
             bool changed = false;
             bool extra=g_context_selected>=2;
-            if((down&HidNpadButton_X)||key_context){
+            if(down&HidNpadButton_Y){g_context_selected=4;context_action();}
+            else if((down&HidNpadButton_X)||key_context){
                 g_context_selected=extra?0:2;
                 changed=true;
             }else if((nav&(HidNpadButton_Up|HidNpadButton_Left|HidNpadButton_Down|HidNpadButton_Right))||key_up||key_down||key_left||key_right){

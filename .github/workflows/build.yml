@@ -43,6 +43,12 @@ jobs:
           ./test_cache_cleanup
           cc -std=gnu11 -Itests/wifi_host -Isource tests/test_wifi.c source/web_guard.c source/transfer_page.c source/remote_png.c -pthread -lz -o test_wifi
           timeout 10 ./test_wifi
+      - name: File manager archive extraction regression
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libminizip-dev liblzma-dev zlib1g-dev
+          cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_file_extract.c source/file_extract.c source/file_browser.c source/path_safe.c source/archive.c source/zip.c -lminizip -lz -llzma -o test_file_extract
+          python3 tests/test_file_extract.py
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
       - name: Connection handoff regression
@@ -135,7 +141,7 @@ jobs:
 
 
   publish-orbit-compact:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/review/orbit-remote-605'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v6.1.0'
     needs: [tests, build]
     runs-on: ubuntu-latest
     permissions:
@@ -145,7 +151,7 @@ jobs:
         with:
           name: allnrostore-nro-candidate
           path: release
-      - name: Publish reviewed v6.0.5
+      - name: Publish reviewed v6.1.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -154,20 +160,20 @@ jobs:
           test -s allnrostore.nro
           sha256sum -c SHA256SUMS.txt
           grep -Fx "source_sha=$GITHUB_SHA" build-provenance.txt
-          if gh release view v6.0.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v6.0.5 already exists; refusing to replace assets"
+          if gh release view v6.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v6.1.0 already exists; refusing to replace assets"
             exit 1
           fi
           python3 - <<'PY'
           import zipfile
-          with zipfile.ZipFile("AllNROStore-v6.0.5-Orbit-Remote.zip", "w", zipfile.ZIP_DEFLATED) as z:
+          with zipfile.ZipFile("AllNROStore-v6.1.0.zip", "w", zipfile.ZIP_DEFLATED) as z:
               z.write("allnrostore.nro", "switch/allnrostore/allnrostore.nro")
-          with zipfile.ZipFile("AllNROStore-v6.0.5-Orbit-Remote.zip") as z:
+          with zipfile.ZipFile("AllNROStore-v6.1.0.zip") as z:
               assert z.testzip() is None
               assert z.read("switch/allnrostore/allnrostore.nro") == open("allnrostore.nro", "rb").read()
           PY
-          sha256sum AllNROStore-v6.0.5-Orbit-Remote.zip > ZIP-SHA256.txt
-          gh release create v6.0.5 allnrostore.nro AllNROStore-v6.0.5-Orbit-Remote.zip SHA256SUMS.txt ZIP-SHA256.txt build-provenance.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "AllNROStore v6.0.5 — Orbit Compact" \
-            --notes "Based on the user-approved v6.0.4 Orbit Compact. USB transport, native layout and LAN file manager unchanged. Remote View is explicitly started, stopped on hiding/leaving, expires automatically, captures before framebuffer presentation, sends compressed 640x360 PNG only when a new frame is available, and pauses while files transfer. Upload writes coalesce socket reads in the existing buffer. Host HTTP, PNG, input, transfer-priority and regression tests pass. Real Switch 2 screen and Wi-Fi throughput remain to be verified; manual-install preview."
+          sha256sum AllNROStore-v6.1.0.zip > ZIP-SHA256.txt
+          gh release create v6.1.0 allnrostore.nro AllNROStore-v6.1.0.zip SHA256SUMS.txt ZIP-SHA256.txt build-provenance.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "AllNROStore v6.1.0 — Orbit Compact" \
+            --notes "Stable v6.1.0 at the user's request, based on the hardware-tested v6.0.5 USB and Orbit UI. File manager supports protected-path-aware recursive removal, streaming file/folder copies and moves, no-overwrite staged archive extraction (ZIP, TAR, TGZ, TXZ), and verified read-only changes where supported. Featured ranking updates from live catalog metrics; Settings adds Library preferences; destructive controls are red. Faster adaptive Remote View stops screen traffic during file transfers; LAN defaults to 4 MiB chunks. CI native build and host regressions including archive safety and large USB boundaries pass. Direct Wi-Fi throughput and new file operations on Switch 2 remain to be verified."

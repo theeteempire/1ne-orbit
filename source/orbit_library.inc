@@ -41,7 +41,7 @@ static void details601(Ui*u,HbPackage*p){
     if(package_touch_installable(p)){
         orbit_control(u,846,542,380,package_action_label(p),true,TCH_DETAIL_INSTALL,g_selected);
     }else ui_text(u,846,556,package_action_label(p),18,ORBIT_M);
-    if(installed)orbit_control(u,846,590,185,"Delete",false,TCH_DETAIL_DELETE,g_selected);
+    if(installed&&!own_store_identity(p))orbit_danger(u,846,590,185,"Delete app",false,TCH_DETAIL_DELETE,g_selected);
     orbit_control(u,1041,590,185,"Versions",false,TCH_FOOTER_VERSIONS,0);
 }
 static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){
@@ -104,9 +104,15 @@ static void orbit_metric(Ui*u,int x,int y,const HbPackage*p){
 static void orbit_library_header(Ui*u,int total){
     char count[96];snprintf(count,sizeof count,"%d apps   /   %d categories",total,CAT_COUNT-CAT_SYSTEM);
     orbit_shell(u,0,"Library",count);
-    /* One stable featured app, resolved from the visible catalog rather than a hard-coded index. */
-    int featured=g_selected;
-    for(int i=0;i<total;i++){HbPackage*p=visible_package(i);if(p&&!strcasecmp(p->name,"sphaira")){featured=i;break;}}
+    /* Activity is the primary catalog quality signal; stars/downloads break ties.
+     * Refreshing the catalog naturally changes the featured app. */
+    int featured=-1;unsigned long long best=0,secondary=0;
+    for(int i=0;i<total;i++){HbPackage*q=visible_package(i);if(!q||q->protected_entry||q->local_only||own_store_identity(q))continue;
+        unsigned long long score=g_settings.featured_rank==1?(q->stars_known?q->stars:0):g_settings.featured_rank==2?(q->downloads_known?q->downloads:0):(q->activity_known?q->activity_score:0);
+        unsigned long long tie=g_settings.featured_rank==1?(q->downloads_known?q->downloads:0):(q->stars_known?q->stars:0);
+        if(featured<0||score>best||(score==best&&tie>secondary)){featured=i;best=score;secondary=tie;}
+    }
+    if(featured<0)featured=g_selected;
     HbPackage*p=visible_package(featured);
     ui_orbit_art(u,124,91,1118,131,18,1,COLOR_ACCENT_DIM,COLOR_PANEL);
     ui_rect_rounded_outline(u,124,91,1118,131,18,1,ORBIT_E);

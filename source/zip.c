@@ -215,6 +215,9 @@ int zip_extract(const char* archive_path, const char* target, const char* strip_
     prefix[0] = '\0';
     if (member_mode) {
         prefix[0] = '\0';
+    } else if (strip_prefix && !strcmp(strip_prefix,"/")) {
+        /* File manager extraction preserves the archive root. */
+        prefix[0]=0;
     } else if (strip_prefix && strip_prefix[0]) {
         if (strlen(strip_prefix) >= sizeof(prefix)) {
             unzClose(archive);
@@ -392,7 +395,7 @@ int zip_extract(const char* archive_path, const char* target, const char* strip_
                         failed = 1;
                     if (fclose(file) != 0)
                         failed = 1;
-                    unzCloseCurrentFile(archive);
+                    if(unzCloseCurrentFile(archive)!=UNZ_OK)failed=1;
                     if (failed) {
                         unzClose(archive);
                         set_error(err, err_size, "cannot write target file");

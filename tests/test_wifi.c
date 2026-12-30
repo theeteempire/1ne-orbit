@@ -86,6 +86,7 @@ int main(void){
     for(size_t i=0;i<(size_t)UI_WIDTH*UI_HEIGHT;i++)pixels[i]=0xff332211;
     transfer_server_capture_frame(&server,pixels,UI_WIDTH);
     assert(server.frame_valid && !transfer_server_remote_needs_frame(&server));
+    uint32_t first_id=server.frame_id;transfer_server_capture_frame(&server,pixels,UI_WIDTH);assert(server.frame_id==first_id);
     assert(server.frame[0]==0x11 && server.frame[1]==0x22 && server.frame[2]==0x33);
     request(FRAME,"",200,NULL);
     request(FRAME "&since=1","",204,NULL);
