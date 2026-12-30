@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include "game_library.h"
+#include "game_metadata.h"
 #include <dirent.h>
 #include <sys/stat.h>
 #include <stdio.h>
@@ -89,14 +90,14 @@ static void nup_metadata(const Reader*r,GameEntry*g){
  uint64_t mpos=0,mid=0;uint32_t mlen=0;int rank=-1;
  for(uint32_t i=0;i<count;i++){
   if(!read_at(r,at+48+(uint64_t)i*64,record,sizeof record))return;
-  if(record[24]!=0)continue;
+  if(record[24]>1)continue;
   uint64_t id=le64(record),pos=le64(record+32);uint32_t len=le32(record+40);
   if(!id||!len||len>8u*1024u*1024u||!bounds(pos,len,r->total))continue;
-  int p=((id>>56)==4?16:0)+(int)(id&15);
+  int p=(record[24]==0?64:0)+((id>>56)==4?16:0)+(int)(id&15);
   if(p>rank){rank=p;mid=id;mpos=pos;mlen=len;}
  }
  if(rank<0)return;
- g->title_id=mid;
+ g->title_id=mid;g->role=GAME_BASE;
  /* Accept known numbering only; record starts with NPDM tagged META, if present.
   * For containers without NPDM choose the explicit JPEG/PNG signature only
   * on the two known icon fact numbers. Never scan arbitrary game data. */
@@ -171,6 +172,7 @@ static bool addon_matches(const GameEntry*base,const GameEntry*addon){
  if(base->type==1||base->role||!addon->role)return false;
  /* Verified SW1 ID relationships are stronger than filenames. For unknown
     IDs/platforms, require a unique normalized title, not a loose substring. */
+ if(base->base_id&&addon->base_id)return base->base_id==addon->base_id;
  if(base->title_id&&addon->title_id&&base->title_id!=addon->title_id){
   if((base->title_id>>56)==1&&(addon->title_id>>56)==1){
    if(addon->role==GAME_UPDATE)return addon->title_id==base->title_id+0x800;
@@ -230,6 +232,14 @@ static int scan(GameLibrary *lib,const char *root,const char *folder,unsigned de
  games_clean_title(e->d_name,g->title,sizeof g->title,&g->role,&g->title_id);if(type==1)g->role=GAME_BASE;char *dot;
  char stem[GAME_PATH];strcpy(stem,p);dot=strrchr(stem,'.');if(dot)*dot=0;
  Reader r;if((type==1||type==2)&&reader_open(&r,p)){if(type==1)nro_metadata(&r,g);else nup_metadata(&r,g);}
+ if(type==3){GameMetadata meta;if(game_meta_read(p,&meta)){
+   g->title_id=meta.title_id;g->base_id=meta.base_id;g->role=(int)meta.role;
+   if(meta.title[0])snprintf(g->title,sizeof g->title,"%s",meta.title);
+   snprintf(g->author,sizeof g->author,"%s",meta.author);
+   snprintf(g->version,sizeof g->version,"%s",meta.version);
+   g->art_size=meta.art_size;
+ }}
+ {char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,game_meta_hash(g->path));n=snprintf(covers,sizeof covers,"%s/covers/selected",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  if(g->title_id){char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,g->title_id);n=snprintf(covers,sizeof covers,"%s/covers/physical",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  if(cover_file(g,stem))continue;
  if(games_path_valid(g->title)&&!strchr(g->title,'/')&&!strchr(g->title,':')&&formatted_cover(g,folder,g->title))continue;
@@ -244,6 +254,12 @@ int games_scan(GameLibrary *lib,const char *folder){if(!lib||!games_path_valid(f
 unsigned char *games_embedded_art(const GameEntry *g,size_t *size){
  if(size)*size=0;
  if(!g||!size||!g->art_size||g->art_size>GAME_ART_MAX)return NULL;
+ if(g->type==3){
+  GameMetadata m;char path[128];if(!game_meta_read(g->path,&m)||m.art_size!=g->art_size||!game_meta_path(path,sizeof path,g->path,".img"))return NULL;
+  FILE*f=fopen(path,"rb");if(!f)return NULL;unsigned char*data=malloc(m.art_size);
+  bool ok=data&&fread(data,1,m.art_size,f)==m.art_size&&fgetc(f)==EOF&&!ferror(f);fclose(f);
+  if(!ok){free(data);return NULL;}*size=m.art_size;return data;
+ }
  Reader r;if(!reader_open(&r,g->path))return NULL;
  unsigned char *data=malloc(g->art_size);if(!data)return NULL;
  if(!read_at(&r,g->art_offset,data,g->art_size)){free(data);return NULL;}

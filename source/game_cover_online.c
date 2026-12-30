@@ -77,3 +77,82 @@ int game_cover_fetch(const GameEntry*g,const char*root,const char*key,char*out,s
  n=snprintf(out,out_n,"%s%s",base,ext);if(n<0||(size_t)n>=out_n||!lstat(out,&st)||rename(tmp,out)){remove(tmp);return fail(err,err_n,"Cover not saved (file exists or SD error)");}
  return 0;
 }
+
+#include "game_metadata.h"
+static bool cover_cdn(const char*url){
+ return !strncmp(url,"https://cdn.steamgriddb.com/",strlen("https://cdn.steamgriddb.com/"))||
+        !strncmp(url,"https://cdn2.steamgriddb.com/",strlen("https://cdn2.steamgriddb.com/"));
+}
+static const char*cover_extension(const char*path){
+ unsigned char sig[8];FILE*f=fopen(path,"rb");if(!f)return NULL;
+ bool ok=fread(sig,1,8,f)==8;fclose(f);
+ return ok&&sig[0]==255&&sig[1]==216?".jpg":ok&&!memcmp(sig,"\x89PNG\r\n\x1a\n",8)?".png":NULL;
+}
+void game_cover_suggestions_clear(CoverSuggestions*s){
+ if(!s)return;
+ for(int i=0;i<s->count;i++)if(s->items[i].preview[0])remove(s->items[i].preview);
+ memset(s,0,sizeof *s);
+}
+int game_cover_suggest(const GameEntry*g,const char*root,const char*key,CoverSuggestions*set,char*err,size_t err_n){
+ if(!g||!set||!game_cover_key_valid(key)||!games_path_valid(root))return fail(err,err_n,"Set a SteamGridDB API key first");
+ game_cover_suggestions_clear(set);
+ char query[768],url[1200],tmp[GAME_PATH],dir[GAME_PATH];
+ int n=snprintf(dir,sizeof dir,"%s/covers",root);if(n<0||(size_t)n>=sizeof dir)return -1;
+ if(mkdir(dir,0777)&&errno!=EEXIST)return fail(err,err_n,"Cannot create covers folder");
+ struct stat st;if(lstat(dir,&st)||!S_ISDIR(st.st_mode))return fail(err,err_n,"Invalid covers folder");
+ n=snprintf(tmp,sizeof tmp,"%s/.orbit-suggest-json",dir);if(n<0||(size_t)n>=sizeof tmp)return -1;
+ if(!encode(g->title,query,sizeof query))return fail(err,err_n,"Search name too long");
+ n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/search/autocomplete/%s",query);
+ if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n))return -1;
+ jsmntok_t*t=calloc(8192,sizeof *t);if(!t){remove(tmp);return -1;}
+ int count=0;char*j=json_file(tmp,t,&count);remove(tmp);
+ if(!j){free(t);return fail(err,err_n,"Invalid artwork search response");}
+ struct {char name[256],id[40];bool exact;} matches[6];int nm=0;
+ int a=json_array_get(j,t,count,0,"data");
+ if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end&&nm<6;i=json_token_skip(t,i,count)){
+  if(t[i].type!=JSMN_OBJECT)continue;
+  if(json_object_get(j,t,count,i,"name",matches[nm].name,sizeof matches[nm].name)||
+     json_object_get(j,t,count,i,"id",matches[nm].id,sizeof matches[nm].id)||!digits(matches[nm].id))continue;
+  matches[nm].exact=games_same_title(matches[nm].name,g->title);nm++;
+ }
+ free(j);
+ // Exact titles first; other suggestions are always explicitly confirmed.
+ for(int i=1;i<nm;i++)if(matches[i].exact&&!matches[0].exact){
+  char name[256],id[40];snprintf(name,sizeof name,"%s",matches[0].name);snprintf(id,sizeof id,"%s",matches[0].id);
+  matches[0]=matches[i];snprintf(matches[i].name,sizeof matches[i].name,"%s",name);snprintf(matches[i].id,sizeof matches[i].id,"%s",id);matches[i].exact=false;break;
+ }
+ for(int m=0;m<nm&&m<3&&set->count<GAME_COVER_SUGGESTIONS;m++){
+  n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/grids/game/%s?dimensions=600x900,660x930,342x482&types=static&nsfw=false&humor=false&epilepsy=false",matches[m].id);
+  if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n))continue;
+  j=json_file(tmp,t,&count);remove(tmp);if(!j)continue;
+  a=json_array_get(j,t,count,0,"data");int added=0;
+  if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end&&added<(m?1:2)&&set->count<GAME_COVER_SUGGESTIONS;i=json_token_skip(t,i,count)){
+   if(t[i].type!=JSMN_OBJECT)continue;
+   CoverSuggestion item={0};char thumb[1024]={0};
+   if(json_object_get(j,t,count,i,"url",item.url,sizeof item.url)||!cover_cdn(item.url))continue;
+   if(json_object_get(j,t,count,i,"thumb",thumb,sizeof thumb)||!cover_cdn(thumb))snprintf(thumb,sizeof thumb,"%s",item.url);
+   n=snprintf(item.preview,sizeof item.preview,"%s/.orbit-suggest-%d",dir,set->count);
+   if(n<0||(size_t)n>=sizeof item.preview||http_cover_download(thumb,item.preview,NULL,err,err_n)||!cover_extension(item.preview)){remove(item.preview);continue;}
+   snprintf(item.title,sizeof item.title,"%s",matches[m].name);
+   set->items[set->count++]=item;added++;
+  }
+  free(j);
+ }
+ free(t);if(!set->count)return fail(err,err_n,"No covers found; try a shorter or corrected game title");
+ return 0;
+}
+int game_cover_choose(const GameEntry*g,const char*root,const CoverSuggestion*item,char*out,size_t out_n,char*err,size_t err_n){
+ if(!g||!item||!cover_cdn(item->url)||!games_path_valid(root))return fail(err,err_n,"Invalid cover choice");
+ char dir[GAME_PATH],tmp[GAME_PATH],stem[GAME_PATH];struct stat st;
+ int n=snprintf(dir,sizeof dir,"%s/covers/selected",root);if(n<0||(size_t)n>=sizeof dir)return -1;
+ if(mkdir(dir,0777)&&errno!=EEXIST)return fail(err,err_n,"Cannot create selected covers folder");
+ if(lstat(dir,&st)||!S_ISDIR(st.st_mode))return fail(err,err_n,"Invalid selected covers folder");
+ n=snprintf(stem,sizeof stem,"%s/%016" PRIx64,dir,game_meta_hash(g->path));if(n<0||(size_t)n>=sizeof stem)return -1;
+ n=snprintf(tmp,sizeof tmp,"%s.part",stem);if(n<0||(size_t)n>=sizeof tmp)return -1;
+ if(http_cover_download(item->url,tmp,NULL,err,err_n))return -1;
+ const char*ext=cover_extension(tmp);if(!ext){remove(tmp);return fail(err,err_n,"Invalid image");}
+ n=snprintf(out,out_n,"%s%s",stem,ext);if(n<0||(size_t)n>=out_n||rename(tmp,out)){remove(tmp);return fail(err,err_n,"Could not save artwork");}
+ char alternate[GAME_PATH];n=snprintf(alternate,sizeof alternate,"%s%s",stem,!strcmp(ext,".jpg")?".png":".jpg");
+ if(n>0&&(size_t)n<sizeof alternate)remove(alternate);
+ return 0;
+}

@@ -13,7 +13,7 @@
 #define ORBIT_ENGINE_FOREIGN2 "sdmc:/nx2-relink/.layered"
 #define ORBIT_ENGINE_RESULT ORBIT_ENGINE_ROOT "/result.txt"
 #define ORBIT_ENGINE_ABI 0x4f524204u
-enum { ENGINE_AUTO=0,ENGINE_DIRECT2=1,ENGINE_DIRECT1=2,ENGINE_LAYERED=3,ENGINE_RESTORE=4 };
+enum { ENGINE_AUTO=0,ENGINE_DIRECT2=1,ENGINE_DIRECT1=2,ENGINE_LAYERED=3,ENGINE_RESTORE=4,ENGINE_INSPECT=5 };
 typedef struct {
  uint32_t version,mode,loader_mb,gpu_mb;
  uint64_t donor;
@@ -28,7 +28,7 @@ static inline int engine_sd_path(const char *p,size_t n,int empty){
  return 1;
 }
 static inline int engine_request_valid(const EngineRequest *r){
- if(!r||r->version!=ORBIT_ENGINE_ABI||r->mode>ENGINE_RESTORE||
+ if(!r||r->version!=ORBIT_ENGINE_ABI||r->mode>ENGINE_INSPECT||
     !engine_sd_path(r->menu,sizeof r->menu,0)||
     !engine_sd_path(r->game,sizeof r->game,r->mode==ENGINE_RESTORE)||
     !engine_sd_path(r->update,sizeof r->update,1)||

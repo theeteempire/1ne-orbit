@@ -50,6 +50,7 @@ typedef struct TransferServer TransferServer;
 
 int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char* err, size_t err_size);
 void transfer_server_stop(TransferServer* server);
+uint64_t transfer_server_payload_total(TransferServer* server);
 void transfer_server_get_status(TransferServer* server, TransferServerStatus* out);
 void transfer_server_capture_frame(TransferServer* server, const unsigned int* pixels, unsigned int stride_pixels);
 bool transfer_server_remote_wanted(TransferServer* server);

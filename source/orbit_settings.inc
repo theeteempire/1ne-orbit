@@ -1,5 +1,6 @@
 /* Orbit preferences. Rail and page controls use the same hit regions as the controller. */
-static bool ds_theme_picker,ds_inside;
+static bool ds_theme_picker,ds_launcher_picker,ds_inside;
+static int ds_launcher_focus;
 static int ds_theme_focus,ds_section;
 static const char*orbit_layouts[]={"Compact","Details","Grid","Split"};
 static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced","Library","Games","Launcher"};
@@ -51,11 +52,41 @@ static void ds_draw_themes(Ui*u){
     orbit_control(u,507,663,96,"Prev",false,TCH_SETTING,90);
     orbit_control(u,616,663,96,"Next",false,TCH_SETTING,91);
 }
+/* These are lightweight schematic layout previews; no layout is instantiated
+   or decoded in this screen. Selecting one persists only the preference. */
+static void ds_draw_launcher_layouts(Ui*u){
+    orbit_shell(u,4,"Settings","Launcher   /   Layout");
+    touch_add(124,48,380,42,TCH_SETTING_BACK,0);
+    const char*names[]={"Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus"};
+    for(int i=0;i<4;i++){
+        int x=124+(i%2)*566,y=104+(i/2)*267;
+        orbit_panel(u,x,y,552,245,18,i==ds_launcher_focus);
+        ui_fill_gradient(u,x+15,y+15,522,176,14,RGBA8(25,60,106,255),RGBA8(11,24,46,255));
+        ui_rect_rounded(u,x+26,y+25,500,148,10,RGBA8(9,18,35,255));
+        ui_rect_rounded(u,x+34,y+33,31,132,7,RGBA8(21,37,62,255));
+        for(int k=0;k<4;k++)ui_rect_rounded(u,x+43,y+45+k*28,13,13,4,k?ORBIT_M:ORBIT_B);
+        if(i==0){for(int k=0;k<12;k++){
+            int xx=x+82+k%6*70,yy=y+38+k/6*62;
+            ui_rect_rounded(u,xx,yy,63,56,7,RGBA8(30,52,81,255));
+            ui_rect_rounded(u,xx+16,yy+4,31,31,8,ORBIT_B);
+            ui_rect(u,xx+7,yy+43,47,3,ORBIT_M);
+        }}else if(i==3){
+            for(int k=0;k<5;k++){int yy=y+40+k*24;ui_rect_rounded(u,x+82,yy,230,21,5,k?RGBA8(30,52,81,255):RGBA8(35,100,154,255));ui_rect_rounded(u,x+89,yy+3,15,15,4,ORBIT_B);ui_rect(u,x+114,yy+9,110,3,ORBIT_M);}
+            ui_rect_rounded(u,x+362,y+44,100,100,17,ORBIT_B);
+        }else{for(int k=0;k<5;k++){int d=abs(k-2),w=i==2?76-d*14:76,h=i==2?112-d*21:100,xx=x+292+(k-2)*83-w/2,yy=y+99-h/2;
+            ui_rect_rounded(u,xx,yy,w,h,10,d?RGBA8(43,75,111,255):ORBIT_B);ui_rect_rounded(u,xx+8,yy+8,w-16,h-25,8,RGBA8(19,43,78,255));}
+        }
+        orbit_title(u,x+22,y+202,names[i],23,ORBIT_W);
+        if(i==g_settings.launcher_layout)orbit_icon(u,x+505,y+202,10,ORBIT_G);
+        touch_add(x,y,552,245,TCH_SETTING,150+i);
+    }
+}
 static void draw_settings(Ui*u){
     if(!u)return;
     game_key_receive();
     ui_begin(u);touch_targets_clear();
     if(ds_theme_picker){ds_draw_themes(u);ui_end(u);return;}
+    if(ds_launcher_picker){ds_draw_launcher_layouts(u);ui_end(u);return;}
     orbit_shell(u,4,"Settings","Appearance and device preferences");
     orbit_panel(u,124,104,354,531,18,false);
     const int icons[]={9,1,2,3,4,0,12,14};

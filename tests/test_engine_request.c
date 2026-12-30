@@ -10,5 +10,5 @@ int main(void){
  strcpy(r.game,"sdmc:/games/game.nup");r.loader_mb=64;assert(!engine_request_valid(&r));r.loader_mb=128;
  strcpy(r.language,"en-US");assert(engine_request_valid(&r));memset(r.language,'a',sizeof r.language);assert(!engine_request_valid(&r));
  strcpy(r.language,"en");strcpy(r.dlc[0],"https://example.test/a");assert(!engine_request_valid(&r));r.dlc[0][0]=0;
- r.mode=ENGINE_RESTORE;r.game[0]=0;assert(engine_request_valid(&r));r.mode=ENGINE_AUTO;assert(!engine_request_valid(&r));return 0;
+ r.mode=ENGINE_RESTORE;r.game[0]=0;assert(engine_request_valid(&r));r.mode=ENGINE_AUTO;assert(!engine_request_valid(&r));r.mode=ENGINE_INSPECT;strcpy(r.game,"sdmc:/games");assert(engine_request_valid(&r));r.mode=6;assert(!engine_request_valid(&r));return 0;
 }

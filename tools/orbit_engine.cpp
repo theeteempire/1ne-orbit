@@ -3,6 +3,7 @@
 // No upstream menu, updater or library scanning is executed.
 #include <switch.h>
 #include "engine_request.h"
+#include "game_metadata.h"
 #include "gui.hpp"
 #include "nx2link/frame_acquire.hpp"
 #include "nx2link/input.hpp"
@@ -102,7 +103,11 @@ static void install_blob(const std::string& file,const unsigned char*b,const uns
 static uint64_t base_nup(Input& input){
  auto inv=inspect(input);uint64_t id=0;auto rank=[](uint64_t t){return ((t>>56)==4?16u:0u)|unsigned(t&15);};
  for(auto& p:inv.packages)if(p.kind==0&&p.title&&(!id||rank(p.title)>rank(id)))id=p.title;
- if(!id)throw std::runtime_error("No base game in NUP");return id;
+ // Upstream supports self-contained NUPs whose CNMT kind is Update.
+ // Preparation still validates actual program files; a partial patch is not
+ // allowed to launch merely because a title ID is present.
+ if(!id)for(auto&p:inv.packages)if(p.kind==1&&p.title&&(!id||rank(p.title)>rank(id)))id=p.title;
+ if(!id)throw std::runtime_error("No base or self-contained update in NUP");return id;
 }
 static KeySet local_keys(){
  KeySet keys;std::string err;
@@ -144,16 +149,40 @@ static void direct2(Input& input,uint64_t id){
  install_blob(loader,nl_runtime_begin,nl_runtime_end);check_cancel();
  if(!handoff(loader,launch_arguments(loader,req.game,req.menu,req.loader_mb,req.language)))throw std::runtime_error("Direct Switch 2 handoff rejected");
 }
-static bool compat_ready(){
- auto complete=[](const std::string&dir){std::error_code ec;for(int i=0;i<COMPAT_MODULES;i++){
+static bool complete_compat(const std::string&dir){
+ for(int i=0;i<COMPAT_MODULES;i++){
   const auto p=dir+"/compat"+std::to_string(i)+".nso.zst";
-  if(fs::file_size(p,ec)==0||ec)return false;
- }return true;};
- const auto private_dir=std::string(root)+"/compat";
- return complete(private_dir)||(!fs::exists(private_dir)&&complete("sdmc:/nx2-flow/compat"));
+  std::error_code ec;auto n=fs::file_size(p,ec);
+  if(ec||n<4||n>256ull*1024*1024)return false;
+  std::ifstream in(p,std::ios::binary);unsigned char magic[4]{};
+  in.read(reinterpret_cast<char*>(magic),4);
+  if(!in||memcmp(magic,"\x28\xb5\x2f\xfd",4))return false;
+ }
+ return true;
+}
+static bool compat_ready(){return complete_compat(std::string(root)+"/compat");}
+static bool import_local_compat(){
+ const std::string dir=std::string(root)+"/compat",stage=dir+".import";
+ // Only actual local files previously prepared from this user's console.
+ // No external launcher executable or network download is used.
+ const char* sources[]={"sdmc:/switch/n-launcher/compat","sdmc:/nx2-flow/compat"};
+ for(const char*src:sources){
+  if(!complete_compat(src))continue;
+  if(fs::exists(stage))throw std::runtime_error("Compatibility import staging folder already exists");
+  if(fs::exists(dir)&&fs::exists(dir+".previous"))throw std::runtime_error("Previous compatibility backup exists");
+  fs::create_directories(stage);
+  try{
+   for(int k=0;k<COMPAT_MODULES;k++){check_cancel();auto name="compat"+std::to_string(k)+".nso.zst";fs::copy_file(std::string(src)+"/"+name,stage+"/"+name);}
+   if(!complete_compat(stage))throw std::runtime_error("Local compatibility import incomplete");
+   if(fs::exists(dir))fs::rename(dir,dir+".previous");
+   try{fs::rename(stage,dir);}catch(...){if(!fs::exists(dir)&&fs::exists(dir+".previous"))fs::rename(dir+".previous",dir);throw;}
+   return true;
+  }catch(...){std::error_code ec;fs::remove_all(stage,ec);throw;}
+ }
+ return false;
 }
 static void local_compat(){
- if(compat_ready())return;
+ if(compat_ready()||import_local_compat())return;
  // The source-based upstream compatibility setup is local and opt-in.
  // Never bundle or send the host's proprietary modules elsewhere.
  if(!confirm("Switch 1 Direct setup","One-time preparation from the currently running compatible Switch 1 host. No modules are sent over the network. Continue?"))throw std::runtime_error("Compatibility setup canceled");
@@ -164,7 +193,7 @@ static void local_compat(){
   u64 next=mi.addr+mi.size;if(next<=at)break;at=next;
  }
  Module modules[COMPAT_MODULES]{};char why[300]{};
- if(compat_find(pieces,count,modules,why,sizeof why)!=COMPAT_MODULES)throw std::runtime_error("Compatible local SW1 host modules not found. Open AllNROStore from a compatible installed SW1 host.");
+ if(compat_find(pieces,count,modules,why,sizeof why)!=COMPAT_MODULES)throw std::runtime_error("SW1 compatibility cache missing. Open homebrew over a compatible installed Switch 1 game once to prepare local modules, then retry. Existing locally prepared compatibility files are reused automatically.");
  for(const auto&m:modules)if(m.relocated)throw std::runtime_error("Current host already relocated its modules. Reopen AllNROStore from a fresh compatible SW1 host.");
  std::string dir=std::string(root)+"/compat",stage=dir+".part";std::error_code ec;
  fs::create_directories(stage);
@@ -219,12 +248,53 @@ static void layered(Input& input,ContainerKind kind,uint64_t id,const KeySet* ke
  // No deferred/manual donor launch in this beta: restore immediately on a failed handoff.
  restore();throw std::runtime_error(msg[0]?msg:"LayeredFS launch failed");
 }
+static bool cache_sw_metadata(const std::string&path,const Sw1Metadata&meta){
+ if(path.size()>=sizeof(GameMetadata::path)||!meta.title_id)return false;
+ GameMetadata m{};m.magic=GAME_META_MAGIC;m.stamp=game_meta_stamp(path.c_str());
+ m.title_id=meta.title_id;m.base_id=meta.base_title_id;m.role=meta.is_dlc?2:meta.is_update?1:0;
+ std::snprintf(m.path,sizeof m.path,"%s",path.c_str());
+ std::snprintf(m.title,sizeof m.title,"%s",meta.title.c_str());
+ std::snprintf(m.author,sizeof m.author,"%s",meta.publisher.c_str());
+ std::snprintf(m.version,sizeof m.version,"%s",meta.display_version.c_str());
+ if(meta.icon.size()>=8&&meta.icon.size()<=GAME_META_ICON_MAX&&
+    ((meta.icon[0]==255&&meta.icon[1]==216)||!memcmp(meta.icon.data(),"\x89PNG\r\n\x1a\n",8)))m.art_size=meta.icon.size();
+ fs::create_directories(GAME_META_ROOT);
+ return game_meta_write(&m,meta.icon.data())!=0;
+}
+static void scan_metadata(){
+ std::vector<std::string> paths;
+ auto gather=[&](auto&&self,const fs::path&path,int depth)->void{
+  if(paths.size()>=256||depth>3)return;
+  auto kind=detect_container_kind(path.string());
+  if(kind==ContainerKind::Nsp||kind==ContainerKind::Xci||kind==ContainerKind::Nsz){paths.push_back(path.string());return;}
+  if(kind==ContainerKind::Nup)return;
+  std::error_code ec;if(!fs::is_directory(path,ec)||fs::is_symlink(path,ec))return;
+  for(const auto&e:fs::directory_iterator(path)){
+   const auto name=e.path().filename().string();if(name.empty()||name[0]=='.'||name=="covers")continue;
+   if(paths.size()>=256)break;self(self,e.path(),depth+1);
+  }
+ };
+ gather(gather,fs::path(req.game),0);
+ if(paths.empty()){return_menu("No NSP, XCI or NSZ files found");return;}
+ unsigned saved=0,cached=0,failed=0;KeySet keys;bool keys_loaded=false;
+ for(size_t k=0;k<paths.size();k++){
+  check_cancel();
+  paint("Local game metadata","Inspecting "+std::to_string(k+1)+" / "+std::to_string(paths.size()),double(k)/paths.size());
+  GameMetadata existing;if(game_meta_read(paths[k].c_str(),&existing)){cached++;continue;}
+  if(!keys_loaded){keys=local_keys();keys_loaded=true;}
+  try{Input input{fs::path(paths[k])};Sw1Metadata meta;std::string err;
+   if(read_sw1_metadata(input,keys,meta,err)&&cache_sw_metadata(paths[k],meta))saved++;else failed++;
+  }catch(const std::exception&){failed++;}
+ }
+ return_menu("Local metadata: "+std::to_string(saved)+" saved, "+std::to_string(cached)+" cached, "+std::to_string(failed)+" unreadable");
+}
 int main(){
  if(!engine_request_read(ORBIT_ENGINE_REQUEST,&req))return 1;
  if(remove(ORBIT_ENGINE_REQUEST)!=0)return 1;
  try {
   if(!screen_init())throw std::runtime_error("Internal engine display unavailable");
   if(req.mode==ENGINE_RESTORE){restore();return_menu("Previous LayeredFS session restored");}
+  else if(req.mode==ENGINE_INSPECT){std::ofstream marker(std::string(root)+"/return-games");marker.close();scan_metadata();}
   else{
    if(!no_foreign())throw std::runtime_error("Previous LayeredFS session pending");
    paint("Preparing game","Reading local metadata.",0);
@@ -233,6 +303,7 @@ int main(){
    if(kind==ContainerKind::Nup)id=base_nup(input);
    else if(kind==ContainerKind::Nsp||kind==ContainerKind::Nsz||kind==ContainerKind::Xci){
     keys=local_keys();std::string err;if(!read_sw1_metadata(input,keys,meta,err)||!meta.base_title_id||meta.is_update||meta.is_dlc)throw std::runtime_error("Invalid base game: "+err);id=meta.base_title_id;
+    try{cache_sw_metadata(req.game,meta);}catch(const std::exception&){}
    }else throw std::runtime_error("Unsupported container");
    unsigned mode=req.mode;
    if(!envHasNextLoad()||smGetServiceOverride(smEncodeName("ldr:ro"))==INVALID_HANDLE)

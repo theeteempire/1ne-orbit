@@ -19,7 +19,7 @@ assert "!g_rd_posted && !g_wr_posted" in transport
 assert "now - g_cold_detached_ms >= 4000 && !tp_is_configured()" in transport
 assert "g_reopen_at_ms = status_now_ms() + 500;" in transport
 assert "transfer_server_pause_for_store" in connections
-assert "g_usb_meter.history" in connections and "cm_wifi.hist_up" in connections
+assert "g_usb_meter.history" in connections and "wifi_graph_at(&cm_wifi_graph" in connections
 assert "cm_scroll[2][4]" in connections and "cm_archive" in connections
 print("PASS: single native library/connection renderer, no legacy views, exclusive-switch guard and per-mode scroll state")
 
@@ -149,3 +149,13 @@ assert "games_read_nro" in launcher and "unlink(path)" in launcher and "envSetNe
 assert "launcher_protected(a)" in launcher and "transfer_server_resume" in launcher
 assert "Orbit Compact" in launcher and "Orbit Shelf" in launcher and "Orbit Flow" in launcher and "Orbit Focus" in launcher
 print("PASS: native Launcher routing and safety boundaries")
+
+# Performance routes: revisiting Launcher/Games uses the current snapshots.
+assert 'if(view==7)launcher_enter();' in main and 'if(view==6) game_enter();' in main
+assert 'launcher_build(&launcher_snapshot)' in launcher and 'launcher_image_worker' in launcher
+assert 'ds_draw_launcher_layouts' in prefs and 'ds_launcher_picker' in main
+games=Path("source/orbit_games.inc").read_text()
+assert 'game_scan_worker' in games and 'game_image_worker' in games
+assert 'game_picker_input' in games and 'game_suggestions_input' in games
+assert 'Start selected game?' not in games
+print("PASS: cached tab navigation, settings layout picker, game metadata and artwork routes")

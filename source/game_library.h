@@ -11,7 +11,7 @@ typedef struct {
  int type, role;
  char update[GAME_PATH], dlc[4][GAME_PATH];
  unsigned addon_count;
- uint64_t title_id, art_offset;
+ uint64_t title_id, base_id, art_offset;
  uint32_t art_size;
 } GameEntry;
 typedef struct { GameEntry entries[GAME_MAX]; size_t count; bool truncated; } GameLibrary;

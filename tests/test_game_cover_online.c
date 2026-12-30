@@ -22,5 +22,9 @@ int main(void){
  ambiguous=1;assert(game_cover_fetch(&g,d,k,out,sizeof out,err,sizeof err)<0&&requests==1);
  ambiguous=0;assert(!game_cover_fetch(&g,d,k,out,sizeof out,err,sizeof err)&&requests==4&&strstr(out,"covers/0400000000000001.png"));
  struct stat st;assert(!stat(out,&st)&&st.st_size==8);assert(game_cover_fetch(&g,d,k,out,sizeof out,err,sizeof err)<0);
+ snprintf(g.path,sizeof g.path,"%s/Test Name.nsp",d);
+ CoverSuggestions set={0};assert(!game_cover_suggest(&g,d,k,&set,err,sizeof err)&&set.count==1);
+ assert(!game_cover_choose(&g,d,&set.items[0],out,sizeof out,err,sizeof err)&&strstr(out,"covers/selected/"));
+ assert(!stat(out,&st)&&st.st_size==8);game_cover_suggestions_clear(&set);assert(!set.count);
  puts("Artwork: exact unique match, trusted CDN, cache and no overwrite PASS");return 0;
 }

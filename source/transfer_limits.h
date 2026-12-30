@@ -22,3 +22,19 @@ static inline int transfer_chart_height(double bps,bool usb,int height){
     if(bps>=ceiling)return height;
     return (int)(height*bps/ceiling);
 }
+
+/* Fixed time-series ring: every committed column preserves its raw height. */
+#define WIFI_GRAPH_SLOTS 60
+typedef struct {double value[WIFI_GRAPH_SLOTS];unsigned head,count;uint64_t bytes,tick;} WifiGraph;
+static inline bool wifi_graph_sample(WifiGraph*g,uint64_t total,uint64_t now,uint64_t hz){
+    if(!hz)return false;
+    if(!g->tick||total<g->bytes||now<g->tick){g->tick=now;g->bytes=total;return false;}
+    if(now-g->tick<hz)return false;
+    double bps=(double)(total-g->bytes)*hz/(now-g->tick);
+    g->value[g->head]=bps;g->head=(g->head+1)%WIFI_GRAPH_SLOTS;
+    if(g->count<WIFI_GRAPH_SLOTS)g->count++;
+    g->bytes=total;g->tick=now;return true;
+}
+static inline double wifi_graph_at(const WifiGraph*g,unsigned index){
+    return index<g->count?g->value[(g->head+WIFI_GRAPH_SLOTS-g->count+index)%WIFI_GRAPH_SLOTS]:0;
+}

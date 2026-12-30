@@ -13,5 +13,14 @@ int main(void){
     assert(transfer_chart_height(36000000.,false,136)==old);
     assert(transfer_chart_height(900000000.,true,136)==136);
     assert(transfer_chart_height(0,false,136)==0);
+    WifiGraph graph={0};
+    assert(!wifi_graph_sample(&graph,0,100,100));
+    assert(wifi_graph_sample(&graph,36000000,200,100));
+    assert(!wifi_graph_sample(&graph,90000000,250,100));
+    assert(wifi_graph_sample(&graph,126000000,300,100));
+    assert(wifi_graph_at(&graph,0)==36000000.&&wifi_graph_at(&graph,1)==90000000.);
+    assert(transfer_chart_height(wifi_graph_at(&graph,0),false,136)==old);
+    for(unsigned i=0;i<60;i++)assert(wifi_graph_sample(&graph,126000000+(i+1)*1000,400+i*100,100));
+    assert(graph.count==60&&wifi_graph_at(&graph,0)==1000.);
     puts("HTTP 64-bit offset/length checks PASS");return 0;
 }

@@ -3,6 +3,18 @@
 /* Shared connection screen. UI snapshots only; the MTP and HTTP engines
  * remain responsible for their own I/O, counters and failure recovery. */
 static TransferServerStatus cm_wifi;
+static WifiGraph cm_wifi_graph;
+static TransferServer*cm_graph_server;
+static void cm_wifi_graph_tick(void){
+    if(cm_graph_server!=g_transfer_server){
+        memset(&cm_wifi_graph,0,sizeof cm_wifi_graph);
+        cm_graph_server=g_transfer_server;
+    }
+    if(!g_transfer_server)return;
+    u64 now=armGetSystemTick(),hz=armGetSystemTickFreq();
+    if(cm_wifi_graph.tick&&now-cm_wifi_graph.tick<hz)return;
+    wifi_graph_sample(&cm_wifi_graph,transfer_server_payload_total(g_transfer_server),now,hz);
+}
 static TransferJobInfo cm_archive[TS_MAX_JOBS];
 static int cm_archive_count;
 static int cm_scroll[2][4],cm_section,cm_pending=-1,cm_wait=-1;
@@ -129,13 +141,14 @@ static void cm_load_logs(bool usb,int section){
 }
 static double cm_sample(bool usb,int i,int count){
     if(usb)return g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-count+i)%USB_HISTORY_SAMPLES];
-    return 1000.*((uint64_t)cm_wifi.hist_up[i]+cm_wifi.hist_down[i]);
+    return wifi_graph_at(&cm_wifi_graph,i);
 }
 
 static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     char label[144],a[40],b[40];
     double rate=online?(usb?g_usb_meter.bps:cm_wifi.speed_bps):0;
-    int samples=usb?g_usb_meter.count:cm_wifi.hist_count;
+    int samples=usb?g_usb_meter.count:(int)cm_wifi_graph.count;
+    if(!usb)rate=online&&samples?wifi_graph_at(&cm_wifi_graph,samples-1):0;
     double peak=0;
     for(int i=0;i<samples;i++){double v=cm_sample(usb,i,samples);if(v>peak)peak=v;}
     orbit_panel(u,124,168,1118,213,18,false);
@@ -163,7 +176,7 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     /* One immutable column per measured sample, right aligned. A fixed range
      * per transport means an older column never changes height when a new
      * peak arrives. Only its x position moves left on the next sample. */
-    int slots=TS_HIST;
+    int slots=WIFI_GRAPH_SLOTS;
     int pitch=756/slots,bar=pitch-3;
     for(int i=0;i<samples&&i<slots;i++){
         int slot=slots-samples+i;

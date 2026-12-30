@@ -57,6 +57,7 @@ def main():
     # Use original build pipeline and toolchain, replacing only the menu entry point.
     shutil.copyfile(HERE/"tools/orbit_engine.cpp",up/"src/orbit_engine.cpp")
     shutil.copyfile(HERE/"source/engine_request.h",up/"src/engine_request.h")
+    shutil.copyfile(HERE/"source/game_metadata.h",up/"src/game_metadata.h")
     f=up/"tools/build_gui.py"
     patch_exact(f,"'src/gui_switch.cpp'","'src/orbit_engine.cpp'")
     # The upstream GUI probe needs an untracked synthetic fixture. Our entry point
@@ -81,6 +82,7 @@ def main():
                 z.write(f,"engine/"+rel.as_posix())
         z.write(HERE/"tools/integrate_game_engine.py","integration/integrate_game_engine.py")
         z.write(HERE/"source/engine_request.h","integration/engine_request.h")
+        z.write(HERE/"source/game_metadata.h","integration/game_metadata.h")
         z.write(HERE/"tools/orbit_engine.cpp","integration/orbit_engine.cpp")
         z.write(HERE/"docs/ORBIT-ENGINE.md","integration/ORBIT-ENGINE.md")
     print("Verified engine source:",PIN)

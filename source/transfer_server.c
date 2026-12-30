@@ -170,6 +170,7 @@ static void status_set_error(TransferServer* s, const char* fmt, ...) {
 }
 
 static volatile uint64_t g_ts_bytes_total = 0;
+static uint64_t g_ts_recv_total,g_ts_sent_total;
 static volatile uint64_t g_ts_bytes_window = 0;
 static volatile uint64_t g_ts_bps = 0;
 static volatile uint64_t g_ts_last_tick = 0;
@@ -191,8 +192,8 @@ static void ts_bump(size_t n, int dir) {
     mutexLock(&g_ts_lock);
     g_ts_bytes_total += (uint64_t)n;
     g_ts_bytes_window += (uint64_t)n;
-    if (dir == 1) g_ts_up_window += (uint64_t)n;
-    else if (dir == 2) g_ts_down_window += (uint64_t)n;
+    if (dir == 1) {g_ts_up_window += (uint64_t)n;g_ts_recv_total+=n;}
+    else if (dir == 2) {g_ts_down_window += (uint64_t)n;g_ts_sent_total+=n;}
     else { g_ts_down_window += (uint64_t)n; g_ts_up_window += (uint64_t)n; }
     u64 now = armGetSystemTick();
     u64 freq = armGetSystemTickFreq();
@@ -1777,6 +1778,13 @@ void transfer_server_capture_frame(TransferServer* s,const unsigned int* pixels,
     mutexUnlock(&s->frame_lock);
 }
 
+/* Monotonic payload count, independent of status polling and remote frames. */
+uint64_t transfer_server_payload_total(TransferServer*s){
+    if(!s)return 0;
+    mutexLock(&g_ts_lock);uint64_t total=g_ts_bytes_total;mutexUnlock(&g_ts_lock);
+    return total;
+}
+
 void transfer_server_get_status(TransferServer* s, TransferServerStatus* out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -1812,6 +1820,7 @@ void transfer_server_get_status(TransferServer* s, TransferServerStatus* out) {
     } else if (!g_ts_last_tick) {
         g_ts_last_tick = now;
     }
+    out->bytes_recv=g_ts_recv_total;out->bytes_sent=g_ts_sent_total;
     uint64_t cur_bps = g_ts_bps;
     uint64_t cur_down_bps = g_ts_down_bps;
     uint64_t cur_up_bps = g_ts_up_bps;

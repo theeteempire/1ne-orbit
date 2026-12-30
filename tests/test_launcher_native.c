@@ -26,13 +26,13 @@ enum {HidNpadButton_A=1,HidNpadButton_B=2,HidNpadButton_X=4,HidNpadButton_Y=8,Hi
 static struct {HbPackage items[16];int count;}g_manifest;
 static AppSettings g_settings={.launcher_columns=6};
 static int g_section_selected,g_section_view=7;
-static int g_nro_count,removed,installed,launches;
+static int g_nro_count,removed,installed,launches,reads;
 static bool g_quit,busy,next_load=true;
 static char g_nro_paths[16][512],g_self_nro_path[512],g_status[256];
 static void *g_ui,*g_pad,*g_transfer_server;
 static void rebuild_nro_index(void){}
 static void package_install_path(const HbPackage*p,char*out,size_t n){snprintf(out,n,"%s",p->expected);}
-static bool read_state(const HbPackage*p,char*v,size_t vn,char*h,size_t hn,char*out,size_t n,void*a,void*b){(void)v;(void)vn;(void)h;(void)hn;(void)a;(void)b;snprintf(out,n,"%s",p->registered);return p->registered[0];}
+static bool read_state(const HbPackage*p,char*v,size_t vn,char*h,size_t hn,char*out,size_t n,void*a,void*b){reads++;(void)v;(void)vn;(void)h;(void)hn;(void)a;(void)b;snprintf(out,n,"%s",p->registered);return p->registered[0];}
 static const InstalledState*package_state(const HbPackage*p){(void)p;static InstalledState a={.update=true};return &a;}
 static bool version_is_newer(const char*a,const char*b){return strcmp(a,b)>0;}
 static const CachedIcon*icon_for(const HbPackage*p){(void)p;return NULL;}
@@ -71,6 +71,8 @@ static void touch_add(int x,int y,int w,int h,int k,int i){assert(x>=0&&y>=0&&w>
 #define ui_rect(...) ((void)0)
 #define touch_targets_clear() ((void)0)
 static int ui_load_image_memory(const unsigned char*a,size_t n,u32**b,int*w,int*h){(void)a;(void)n;(void)b;(void)w;(void)h;return -1;}
+#define LAUNCHER_HOST_TEST 1
+static unsigned g_launcher_revision=1;
 #include "orbit_launcher.inc"
 int settings_save(const char*a,const AppSettings*b,char*c,size_t n){(void)a;(void)b;(void)c;(void)n;return 0;}
 static void fixture(const char*p){unsigned char n[32]={0};memcpy(n+16,"NRO0",4);FILE*f=fopen(p,"wb");assert(f&&fwrite(n,1,sizeof n,f)==sizeof n&&!fclose(f));}
@@ -79,7 +81,8 @@ int main(void){
  for(int i=0;i<12;i++){snprintf(g_nro_paths[i],sizeof g_nro_paths[i],"%s/App%02d.nro",d,i);fixture(g_nro_paths[i]);}
  snprintf(g_nro_paths[12],sizeof g_nro_paths[12],"%s/protected.nro",d);fixture(g_nro_paths[12]);g_nro_count=13;
  snprintf(g_manifest.items[0].name,64,"managed");snprintf(g_manifest.items[0].expected,512,"%s",g_nro_paths[0]);g_manifest.count=1;
- launcher_refresh();assert(launcher_total==13&&launcher_apps[0].update);
+ launcher_refresh();assert(launcher_total==13&&launcher_apps[0].update&&reads==1);
+ int cached_reads=reads;launcher_enter();launcher_enter();assert(reads==cached_reads);
  for(int m=0;m<4;m++){launcher_set_layout(m);for(int i=0;i<launcher_total;i++){g_section_selected=i;launcher_draw(NULL);}}
  g_section_selected=0;launcher_action(112);assert(installed==1);
  busy=true;launcher_action(110);assert(!launches);busy=false;
