@@ -103,11 +103,8 @@ static void cm_open(int tab,bool activate){
     else g_transfer_tab=mtp_server_running()?1:g_transfer_server?0:tab;
 }
 static void cm_button(Ui*u,int x,int y,int w,const char*label,int glyph,int action,bool selected){
-    u32 ink=COLOR_TEXT;
-    command_surface6(u,x,y,w,42,selected);
-    ds_icon(u,x+10,y+5,glyph,selected?ink:COLOR_ACCENT);
-    ui_text_truncated(u,x+49,y+12,label,16,ink,w-56);
-    touch_add(x,y,w,42,TCH_CONNECTION,action);
+    (void)glyph;
+    orbit_control(u,x,y,w,label,selected,TCH_CONNECTION,action);
 }
 /* Read a bounded tail of the existing USB diagnostic log. No writes or
  * synthetic completed files. Transfers uses only responder file events. */
@@ -129,92 +126,109 @@ static void cm_load_logs(bool usb,int section){
     }
     fclose(f);
 }
-static void cm_progress(Ui*u,int x,int y,int w,const char*name,uint64_t done,uint64_t total,double rate,const char*direction){
-    char label[144],a[40],b[40];
-    ui_text_truncated(u,x,y+1,name,19,COLOR_TEXT,w-375);
-    format_byte_size(done,a,sizeof a);
-    if(total&&total!=UINT64_MAX)format_byte_size(total,b,sizeof b);else snprintf(b,sizeof b,"unknown");
-    double frac=total&&total!=UINT64_MAX?(double)done/(double)total:0;
-    if(frac>1)frac=1;if(frac<0)frac=0;
-    snprintf(label,sizeof label,"%s  /  %s  %s",a,b,direction);
-    ui_text_truncated(u,x+w-360,y+3,label,15,COLOR_MUTED,360);
-    ui_rect_rounded(u,x,y+34,w-188,9,4,COLOR_BACKGROUND);
-    if(frac>0)ui_fill_gradient(u,x,y+34,(int)((w-188)*frac),9,4,COLOR_ACCENT,COLOR_ACCENT_ALT);
-    if(total&&total!=UINT64_MAX){
-        if(rate>65536&&done<total){uint64_t eta=(uint64_t)((total-done)/rate);snprintf(label,sizeof label,"%.0f%%  /  %llum %02llus",frac*100,(unsigned long long)(eta/60),(unsigned long long)(eta%60));}
-        else snprintf(label,sizeof label,"%.0f%%",frac*100);
-    }else snprintf(label,sizeof label,"Streaming");
-    ui_text(u,x+w-174,y+28,label,15,COLOR_TEXT);
+static double cm_sample(bool usb,int i,int count){
+    if(usb)return g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-count+i)%USB_HISTORY_SAMPLES];
+    return 1000.*((uint64_t)cm_wifi.hist_up[i]+cm_wifi.hist_down[i]);
 }
-static void cm_draw(Ui*u){
-    touch_targets_clear();ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
-    bool usb=g_transfer_tab==1;
-    mtp_server_get_status(&g_mtp_status);usb_meter_sample(&g_mtp_status);
-    bool online=usb?g_mtp_status.running:g_transfer_server!=NULL;
-    const MtpServerStatus*m=&g_mtp_status;
-    memset(&cm_wifi,0,sizeof cm_wifi);if(g_transfer_server)transfer_server_get_status(g_transfer_server,&cm_wifi);
 
-    char line[320];
-    primary_header(u,1);
-    cm_button(u,32,65,194,"Wi-Fi  7777",2,1,!usb);
-    cm_button(u,238,65,194,"USB / MTP",7,2,usb);
-    ui_circle(u,454,87,5,online?COLOR_GREEN:COLOR_MUTED);
-    if(usb)snprintf(line,sizeof line,"%s / %s",online?(m->configured?"Connected":"Waiting for PC"):"Offline",mtp_server_link_label(m->link_mps));
-    else{
-        uint32_t ip=0;char addr[32]="0.0.0.0";
-        if(R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))&&ip)snprintf(addr,sizeof addr,"%u.%u.%u.%u",ip&255,(ip>>8)&255,(ip>>16)&255,(ip>>24)&255);
-        snprintf(line,sizeof line,"%s:%u  %s%s",addr,7777u,online?(ds_guest?"Open LAN":"Code "):"Offline",online&&!ds_guest?cm_wifi.pair_code:"");
+static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
+    char label[144],a[40],b[40];
+    double rate=online?(usb?g_usb_meter.bps:cm_wifi.speed_bps):0;
+    int samples=usb?g_usb_meter.count:cm_wifi.hist_count;
+    double peak=0;
+    for(int i=0;i<samples;i++){double v=cm_sample(usb,i,samples);if(v>peak)peak=v;}
+    orbit_panel(u,124,168,1118,213,18,false);
+    ui_text(u,152,193,"TRANSFER SPEED",16,ORBIT_B);
+    snprintf(label,sizeof label,"%.1f",rate/1000000.);
+    ui_text(u,150,225,label,58,ORBIT_W);
+    int sx=160+ui_text_width(u,label,58);
+    ui_text(u,sx>329?sx:329,253,"MB/s",21,ORBIT_M);
+    snprintf(label,sizeof label,"Peak   %.1f MB/s",peak/1000000.);
+    ui_text(u,154,322,label,18,ORBIT_M);
+    for(int j=0;j<4;j++)ui_rect(u,451,207+j*44,757,1,ORBIT_E);
+    int slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
+    for(int j=0;peak>0&&j<86;j++){
+        int i=j*(slots-1)/85-(slots-samples);
+        if(i<0)continue;
+        int h=(int)(136.*cm_sample(usb,i,samples)/peak);
+        if(h>0)ui_fill_gradient(u,453+j*9,340-h,6,h,h<6?h/2:3,
+            RGBA8(62+j*9/5,235-j*7/5,255,255),RGBA8(27,65,161,255));
     }
-    ui_text_truncated(u,466,79,line,17,COLOR_TEXT,385);
-    cm_button(u,860,65,211,"Settings",6,4,false);
-    cm_button(u,1084,65,164,cm_wait!=-1?"Cancel wait":online?"Stop":"Start",online?21:3,3,false);
-    double rate=usb?(online?g_usb_meter.bps:0):(online?cm_wifi.speed_bps:0);
-    int top=117;
-    if(!cm_expanded){
-        glass6(u,24,top,1232,128,16,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,52,top+9,"LIVE TRANSFER SPEED",15,COLOR_MUTED);
-        snprintf(line,sizeof line,"%.1f",rate/1048576.0);
-        ui_text(u,52,top+32,line,44,COLOR_TEXT);
-        ui_text(u,52+ui_text_width(u,line,44)+12,top+53,"MiB/s",16,COLOR_ACCENT);
-        double avg=0,peak=0;int samples=usb?g_usb_meter.count:cm_wifi.hist_count;
-        for(int i=0;i<samples;i++){double v=usb?g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-samples+i)%USB_HISTORY_SAMPLES]:1000.0*((uint64_t)cm_wifi.hist_up[i]+cm_wifi.hist_down[i]);avg+=v;if(v>peak)peak=v;}
-        if(samples)avg/=samples;
-        snprintf(line,sizeof line,"Avg %.1f  /  Peak %.1f MiB/s",avg/1048576.0,peak/1048576.0);
-        ui_text(u,52,top+85,line,14,COLOR_MUTED);
-        ui_text(u,1090,top+10,online?(usb?(m->direction?"Transferring":"Ready"):(cm_wifi.active_transfers?"Transferring":"Listening")):"Stopped",15,online?COLOR_GREEN:COLOR_MUTED);
-        int gx=313,gy=top+29,gw=926,gh=83,slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
-        ui_rect_rounded(u,gx,gy,gw,gh,8,COLOR_BACKGROUND);
-        for(int i=1;i<4;i++)ui_rect(u,gx,gy+gh*i/4,gw,1,RGBA8(155,182,222,22));
-        double scale=peak>(usb?1048576.0:5120000.0)?peak:(usb?1048576.0:5120000.0);
-        for(int i=0;i<samples;i++){
-            int slot=slots-samples+i,bx=gx+slot*gw/slots+2,bw=(slot+1)*gw/slots-slot*gw/slots-3;
-            double down=usb?g_usb_meter.history[(g_usb_meter.head+USB_HISTORY_SAMPLES-samples+i)%USB_HISTORY_SAMPLES]:1000.0*cm_wifi.hist_down[i];
-            double up=usb?0:1000.0*cm_wifi.hist_up[i];
-            int hd=(int)(down/scale*(gh-8)),hu=(int)(up/scale*(gh-8));
-            int t=slots>1?slot*100/(slots-1):0;
-            u32 lo=t<50?ux_mix(RGBA8(4,187,190,255),RGBA8(0,118,231,255),t*2):ux_mix(RGBA8(0,118,231,255),RGBA8(62,61,218,255),(t-50)*2);
-            u32 hi=t<50?ux_mix(RGBA8(46,251,238,255),RGBA8(43,211,255,255),t*2):ux_mix(RGBA8(43,211,255,255),RGBA8(152,160,255,255),(t-50)*2);
-            if(hd>0&&bw>0){ui_fill_gradient(u,bx,gy+gh-4-hd,bw,hd,hd>4&&bw>4?2:0,hi,lo);
-                if(hd>7&&bw>3)ui_rect(u,bx+1,gy+gh-4-hd+2,bw-2,1,ux_mix(hi,COLOR_TEXT,36));}
-            if(hu>0&&bw>0){ui_fill_gradient(u,bx,gy+gh-4-hd-hu,bw,hu,hu>4&&bw>4?2:0,ux_mix(hi,COLOR_TEXT,26),ux_mix(lo,hi,28));
-                if(hu>7&&bw>3)ui_rect(u,bx+1,gy+gh-4-hd-hu+2,bw-2,1,ux_mix(hi,COLOR_TEXT,52));}
+    const char*name=NULL,*direction="";
+    uint64_t done=0,total=0;
+    if(online&&usb&&m->direction){
+        name=m->name;done=m->done;total=m->total;
+        direction=m->direction==1?"SD Card to PC":m->direction==2?"PC to SD Card":"Copy";
+    }else if(online&&!usb){
+        for(int i=0;i<cm_wifi.job_count;i++){
+            const TransferJobInfo*j=&cm_wifi.jobs[i];if(!j->active)continue;
+            name=j->path[0]?j->path:j->name;done=j->bytes_done;total=j->bytes_total;rate=j->bps;
+            direction=j->direction?"Local network to SD Card":"SD Card to local network";break;
         }
-        glass6(u,24,255,1232,75,16,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(u,52,261,"CURRENT TRANSFER",12,COLOR_MUTED);
-        bool moving=false;
-        if(usb&&online&&m->direction){cm_progress(u,52,278,1176,m->name,m->done,m->total,rate,m->direction==1?"To PC":m->direction==2?"To SD":"Copy");moving=true;}
-        if(!usb&&online)for(int i=0;i<cm_wifi.job_count;i++){TransferJobInfo*j=&cm_wifi.jobs[i];if(j->active){cm_progress(u,52,278,1176,j->path[0]?j->path:j->name,j->bytes_done,j->bytes_total,j->bps,j->direction?"To SD":"To PC");moving=true;break;}}
-        if(!moving)ui_text(u,52,289,"No file in progress",20,COLOR_TEXT);
     }
-    int ly=cm_expanded?117:341;
-    glass6(u,32,ly,1216,666-ly,19,COLOR_CARD_HOVER,COLOR_PANEL);
-    cm_button(u,48,ly+9,184,"File history",0,10,cm_section==0);
-    cm_button(u,243,ly+9,196,"Diagnostics",4,12,cm_section==2);
-    cm_button(u,450,ly+9,180,"USB",7,14,cm_section==3);
-    cm_button(u,642,ly+9,160,"Logs",0,11,cm_section==1);
-    cm_button(u,1045,ly+9,187,cm_expanded?"Collapse":"Expand",22,13,false);
-    cm_list_y=ly+62;
-    int rows=(654-cm_list_y)/34;
+    ui_text(u,125,408,"Current transfer",26,ORBIT_W);
+    snprintf(label,sizeof label,"%s    /    %s",usb?"USB MTP":"Wi-Fi",name?direction:"Idle");
+    ui_text(u,833,413,label,17,ORBIT_M);
+    orbit_panel(u,124,454,1118,133,18,false);
+    orbit_icon(u,153,484,2,ORBIT_B);
+    ui_text_truncated(u,200,480,name?name:"No active transfer",22,ORBIT_W,868);
+    bool known=total&&total!=UINT64_MAX;
+    double pct=known?(done>=total?1.:(double)done/total):0;
+    if(known)snprintf(label,sizeof label,"%.0f%%",pct*100.);
+    else snprintf(label,sizeof label,"%s",name?"Streaming":"");
+    ui_text(u,1118,478,label,known?26:18,ORBIT_B);
+    orbit_bar(u,154,526,1055,pct);
+    format_byte_size(done,a,sizeof a);
+    if(known)format_byte_size(total,b,sizeof b);
+    snprintf(label,sizeof label,"%s%s%s",a,known?" of ":"",known?b:"");
+    ui_text(u,154,550,name?label:"Select Transfers to view file history",17,ORBIT_M);
+    if(known&&done<total&&rate>0){
+        uint64_t eta=(uint64_t)((total-done)/rate);
+        snprintf(label,sizeof label,"%llum %02llus left",(unsigned long long)(eta/60),(unsigned long long)(eta%60));
+        ui_text(u,1000,550,label,17,ORBIT_M);
+    }
+    touch_add(124,454,1118,133,TCH_CONNECTION,10);
+    const char*titles[]={"Transfers","Activity log","Diagnostics"};
+    const int xs[]={129,277,447};
+    for(int i=0;i<3;i++){
+        ui_text(u,xs[i],610,titles[i],19,i?ORBIT_M:ORBIT_B);
+        touch_add(xs[i]-6,599,144,50,TCH_CONNECTION,10+i);
+    }
+    ui_rect_rounded(u,129,639,78,3,1,ORBIT_B);
+    cm_list_y=720;cm_max_scroll=0;
+}
+
+static void cm_draw(Ui*u){
+    touch_targets_clear();
+    const bool usb=g_transfer_tab==1;
+    mtp_server_get_status(&g_mtp_status);usb_meter_sample(&g_mtp_status);
+    const MtpServerStatus*m=&g_mtp_status;
+    const bool online=usb?m->running:g_transfer_server!=NULL;
+    memset(&cm_wifi,0,sizeof cm_wifi);
+    if(g_transfer_server)transfer_server_get_status(g_transfer_server,&cm_wifi);
+    char line[320];
+    if(usb)snprintf(line,sizeof line,"USB MTP   /   %s",mtp_server_link_label(m->link_mps));
+    else if(online){
+        uint32_t ip=0;char addr[32]="";
+        if(R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))&&ip)
+            snprintf(addr,sizeof addr,"   /   %u.%u.%u.%u:7777",ip&255,(ip>>8)&255,(ip>>16)&255,(ip>>24)&255);
+        snprintf(line,sizeof line,"Wi-Fi   /   Local network%s%s%s",addr,ds_guest?"":"   /   Code ",ds_guest?"":cm_wifi.pair_code);
+    }else strcpy(line,"Wi-Fi   /   Local network");
+    orbit_shell(u,1,"Connections",line);
+    cm_button(u,124,104,121,"Wi-Fi",2,1,!usb);
+    cm_button(u,257,104,121,"USB",7,2,usb);
+    const char*state=cm_wait!=-1?"Waiting":online?(usb&&!m->configured?"Ready":"Connected"):"Offline";
+    ui_circle(u,1008,125,5,online?ORBIT_G:ORBIT_M);
+    ui_text(u,1023,115,state,18,online?ORBIT_G:ORBIT_M);
+    cm_button(u,1129,104,113,cm_wait!=-1?"Cancel":online?"Stop":"Start",0,3,false);
+    if(!cm_expanded)cm_overview(u,usb,online,m);
+    else{
+    orbit_panel(u,124,168,1118,480,18,false);
+    const char*tab[]={"File history","Activity log","Diagnostics","USB log"};
+    for(int i=0;i<4;i++)cm_button(u,143+i*196,182,183,tab[i],0,i==3?14:10+i,cm_section==i);
+    cm_button(u,1022,182,180,"Transfers",0,13,false);
+    cm_list_y=241;
+    int rows=(596-cm_list_y)/34;
     /* Keep the last snapshot on screen during an active MTP file. The
      * UI must not compete with the responder for SD reads. */
     bool logs_deferred=m->running&&(m->direction||m->state==ST_TRANSFER);
@@ -227,21 +241,21 @@ static void cm_draw(Ui*u){
     if(cm_section==2){
         if(usb)snprintf(line,sizeof line,"USB %s / state %d / %u files to PC / %u files to SD",mtp_server_link_label(m->link_mps),m->state,m->files_to_pc,m->files_to_switch);
         else snprintf(line,sizeof line,"Port 7777 / %d active / %llu bytes received / %llu sent",cm_wifi.active_transfers,(unsigned long long)cm_wifi.bytes_recv,(unsigned long long)cm_wifi.bytes_sent);
-        ui_text_truncated(u,50,cm_list_y,line,15,COLOR_TEXT,1000);cm_list_y+=37;rows=(654-cm_list_y)/34;
+        ui_text_truncated(u,150,cm_list_y,line,15,ORBIT_W,770);cm_list_y+=37;rows=(596-cm_list_y)/34;
         if(!usb)cm_button(u,958,cm_list_y-39,274,"Diagnostics tools",4,15,false);
     }
     if(rows<1)rows=1;
     cm_max_scroll=count>rows?count-rows:0;
     int*pos=&cm_scroll[g_transfer_tab][cm_section];if(*pos<0)*pos=0;if(*pos>cm_max_scroll)*pos=cm_max_scroll;
-    if(!count)ui_text(u,52,cm_list_y+12,logs_deferred?"Logs refresh after this transfer.":"No recorded events",17,COLOR_MUTED);
+    if(!count)ui_text(u,150,cm_list_y+12,logs_deferred?"Logs refresh after this transfer.":"No recorded events",17,COLOR_MUTED);
     for(int i=0;i<rows&&i+*pos<count;i++){
         int idx=i+*pos,y=cm_list_y+i*34;
-        ui_rect_rounded(u,48,y,1128,31,7,i%2?COLOR_CARD:COLOR_PANEL);
+        ui_rect_rounded(u,143,y,1082,31,7,i%2?ORBIT_D:RGBA8(141,183,240,12));
         if(!usb&&cm_section==0){
             const TransferJobInfo*j=idx<cm_wifi.job_count?&cm_wifi.jobs[idx]:&cm_archive[idx-cm_wifi.job_count];
             int direction=history_wifi_direction(j->direction);
-            ui_text(u,61,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:COLOR_GREEN);
-            ui_text_truncated(u,225,y+6,j->path[0]?j->path:j->name,16,COLOR_TEXT,530);
+            ui_text(u,155,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:COLOR_GREEN);
+            ui_text_truncated(u,312,y+6,j->path[0]?j->path:j->name,16,ORBIT_W,447);
             char size[48];format_byte_size(j->bytes_done,size,sizeof size);
             ui_text(u,770,y+8,size,14,COLOR_MUTED);
             if(j->active)snprintf(line,sizeof line,"%.1f MiB/s",(double)j->bps/1048576.0);
@@ -249,19 +263,18 @@ static void cm_draw(Ui*u){
             ui_text(u,951,y+8,line,14,j->failed?COLOR_RED:j->done?COLOR_GREEN:COLOR_TEXT);
         }else if(usb&&cm_section==0){
             const char* event=cm_logs[count-1-idx];int direction=history_usb_direction(event);
-            ui_text(u,61,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:direction==HISTORY_TO_PC?COLOR_GREEN:COLOR_MUTED);
-            ui_text_truncated(u,225,y+7,event,14,COLOR_TEXT,935);
-        }else ui_text_truncated(u,61,y+7,cm_logs[count-1-idx],14,COLOR_TEXT,1090);
+            ui_text(u,155,y+8,history_direction_label(direction),13,direction==HISTORY_TO_SD?COLOR_ACCENT:direction==HISTORY_TO_PC?COLOR_GREEN:COLOR_MUTED);
+            ui_text_truncated(u,312,y+7,event,14,ORBIT_W,894);
+        }else ui_text_truncated(u,155,y+7,cm_logs[count-1-idx],14,ORBIT_W,1050);
     }
-    int track_y=cm_list_y+36,track_h=654-cm_list_y-72;if(track_h<10)track_h=10;
-    cm_button(u,1185,cm_list_y-4,48,"",25,20,false);
-    cm_button(u,1185,612,48,"",26,21,false);
-    ui_rect_rounded(u,1206,track_y,7,track_h,3,COLOR_BACKGROUND);
-    int thumb=cm_max_scroll?track_h*rows/(count?count:1):track_h;if(thumb<9)thumb=9;
-    ui_rect_rounded(u,1206,track_y+(cm_max_scroll?(track_h-thumb)*(*pos)/cm_max_scroll:0),7,thumb,3,COLOR_ACCENT);
-    touch_add(1185,track_y,49,track_h,TCH_CONNECTION,22);
-    ui_text_truncated(u,32,680,cm_wait!=-1?"Switch queued: waiting for current transfers to finish.":g_status,15,COLOR_MUTED,850);
-    ui_text(u,919,680,"ZL/ZR  Switch     -  Screen off",15,COLOR_MUTED);
+    if(cm_max_scroll){
+        cm_button(u,1062,594,68,"Up",0,20,false);
+        cm_button(u,1139,594,87,"Down",0,21,false);
+        snprintf(line,sizeof line,"%d - %d  /  %d",1+*pos,rows+*pos,count);
+        ui_text(u,151,603,line,16,ORBIT_M);
+    }
+    }
+    if(cm_wait!=-1)ui_text(u,422,116,"Waiting for active transfers to finish",16,ORBIT_M);
     if(cm_confirm){
         touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,150));
         glass6(u,312,236,656,250,24,COLOR_CARD_HOVER,COLOR_PANEL);

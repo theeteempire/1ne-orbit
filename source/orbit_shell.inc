@@ -18,6 +18,10 @@ static void orbit_icon(Ui*u,int x,int y,int k,u32 c){
     case 6:o(0,1,24,22,5);a(2,15,7,15);a(7,15,10,8);a(10,8,14,18);a(14,18,17,12);a(17,12,22,12);break;
     case 7:a(1,7,12,3);a(12,3,23,7);a(5,12,12,9);a(12,9,19,12);ui_circle(u,x+12,y+18,3,c);break;
     case 8:o(2,2,20,20,4);o(7,4,10,6,1);a(8,17,16,17);break;
+    case 9:a(2,12,12,2);a(12,2,22,12);a(22,12,12,22);a(12,22,2,12);ui_circle(u,x+12,y+12,3,c);break;
+    case 12:a(3,8,7,8);a(5,6,5,10);ui_circle(u,x+17,y+8,2,c);o(0,2,24,19,7);break;
+    case 14:a(6,3,6,21);a(6,3,21,12);a(6,21,21,12);break;
+    case 15:a(12,1,16,8);a(16,8,23,9);a(23,9,18,15);a(18,15,19,22);a(19,22,12,19);a(12,19,5,22);a(5,22,6,15);a(6,15,1,9);a(1,9,8,8);a(8,8,12,1);break;
     case 10:a(3,14,9,20);a(9,20,22,4);break;
     case 11:a(9,5,16,12);a(16,12,9,19);break;
     case 13:a(5,8,12,15);a(12,15,19,8);break;
@@ -61,10 +65,12 @@ static void orbit_battery(Ui*u,int x,int y,bool show_label){
     if(show_label)ui_text(u,x+44,y-3,label,18,color);
 }
 static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
+    ui_orbit_enter(active,g_settings.animations&&!g_batch_active);
     ui_orbit_art(u,0,0,1280,720,0,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
     if(g_app_icon_pixels)ui_image_rounded(u,17,20,56,56,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     else orbit_icon(u,33,35,0,ORBIT_B);
+    touch_add(10,12,70,72,TCH_PRIMARY,0);
     const int ys[]={149,225,301,377,584,508},glyphs[]={0,1,2,3,4,6},actions[]={0,1,2,4,3,10};
     for(int i=0;i<6;i++){
         int y=ys[i];
@@ -88,9 +94,38 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     ui_rect(u,124,656,1118,1,ORBIT_E);ui_text(u,126,675,"AllNROStore",20,ORBIT_W);
     ui_circle(u,274,687,4,g_network_ready?ORBIT_G:ORBIT_M);
     ui_text(u,286,676,g_network_ready?"Online":"Offline",17,ORBIT_M);
+    touch_add(824,662,136,51,TCH_PRIMARY,11);
+    touch_add(973,662,108,51,TCH_PRIMARY,12);
+    touch_add(1090,662,145,51,TCH_PRIMARY,13);
     orbit_hint(u,851,"X","Options");orbit_hint(u,994,"B","Back");orbit_hint(u,1110,"A","Select");
 }
 static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
     ui_fill_gradient(u,x,y,w,h,radius,focus?RGBA8(22,59,100,255):RGBA8(22,39,65,255),focus?RGBA8(11,37,75,255):RGBA8(12,24,44,255));
     ui_rect_rounded_outline(u,x,y,w,h,radius,focus?2:1,focus?ORBIT_B:ORBIT_E);
+}
+
+static void orbit_bar(Ui*u,int x,int y,int w,double fraction){
+    ui_rect_rounded(u,x,y,w,8,4,RGBA8(39,59,86,255));
+    int n=fraction>=1?w:fraction>0?(int)(w*fraction):0;
+    if(n)ui_fill_gradient(u,x,y,n,8,n<8?n/2:4,RGBA8(103,238,255,255),RGBA8(40,160,255,255));
+}
+static void orbit_control(Ui*u,int x,int y,int w,const char*label,bool active,TouchKind kind,int action){
+    orbit_button(u,x,y,w,label,active);
+    touch_add(x,y,w,42,kind,action);
+}
+static void orbit_storage(Ui*u,bool gauge){
+    struct statvfs fs;
+    char text[96]="Storage unavailable";
+    bool ok=!statvfs("sdmc:/",&fs)&&fs.f_blocks;
+    if(ok){
+        const double gb=(double)fs.f_frsize/1000000000.;
+        snprintf(text,sizeof text,gauge?"%.1f GB free of %.1f GB":"%.1f GB available",fs.f_bavail*gb,fs.f_blocks*gb);
+    }
+    if(gauge){
+        ui_text_truncated(u,957,99,text,17,ORBIT_M,279);
+        orbit_bar(u,957,125,280,ok?1.-(double)fs.f_bavail/fs.f_blocks:0);
+    }else{
+        ui_text(u,224,331,text,17,ORBIT_M);
+        ui_text(u,1000,314,ok?"Mounted":"Unavailable",18,ORBIT_B);
+    }
 }

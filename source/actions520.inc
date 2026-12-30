@@ -1,16 +1,3 @@
-static void ds_activate(int a){
-    if(a==20){
-        g_workspace_view=0;ds_advanced=false;g_settings_screen=true;g_setting_row=0;draw_settings(g_ui);return;
-    }
-    if(a==10||a==11||a==14){workspace_open(a==10?1:a==11?2:3);return;}
-    g_workspace_view=0;
-    if(a==15){
-        g_filter=FILTER_ALL;g_category=CAT_ALL;g_selected=g_scroll_page=0;
-        g_sidebar_focus=false;snprintf(g_search,sizeof g_search,"@kaihen");
-        invalidate_visible();clamp_selection();
-    }else cm_open(a==13,true);
-    draw_shop(g_ui);
-}
 static bool fm_action(int action){
     fm_menu=false;fm_velocity=0;
     if(action>=4000){
@@ -44,7 +31,7 @@ static bool fm_action(int action){
             int i=0;while(i<(int)g_files.count&&!text_contains_nocase(g_files.entries[i].name,query))i++;
             if(i<(int)g_files.count){g_workspace_selected=i;fm_focus();}else set_status("No match in this folder.");
         }
-    }else if(action==25){fm_split=false;fm_grid=!fm_grid;fm_focus();}
+    }else if(action>=60&&action<64){orbit_layout(action-60);fm_focus();}
     else if(action==23||action==27){
         fm_move=action==23;fm_clip_count=0;
         snprintf(fm_source,sizeof fm_source,"%s",g_files.relative);

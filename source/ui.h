@@ -33,6 +33,8 @@ void ui_exit(Ui* ui);
 
 void ui_begin(Ui* ui);
 void ui_end(Ui* ui);
+void ui_orbit_enter(int page,bool enabled);
+void ui_orbit_tick(Ui*ui);
 void ui_clear(Ui* ui, u32 color);
 void ui_clip_set(Ui* ui, int x, int y, int width, int height);
 void ui_clip_clear(Ui* ui);

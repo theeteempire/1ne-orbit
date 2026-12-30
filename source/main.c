@@ -317,7 +317,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.3"
+#define APP_VERSION "6.0.4"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -389,6 +389,7 @@ static int g_remote_touch_x;
 static int g_remote_touch_y;
 static u64 g_auto_sync_next_tick;
 static char g_status[256];
+static u64 orbit_status_until;
 static char g_manifest_error[256];
 static bool g_cache_corrupt;
 static UiGif g_progress_gif;
@@ -594,6 +595,8 @@ static void orbit_focus_move(int dx,int dy){
 static void orbit_focus_present(Ui*u){
     const TouchRegion*r=orbit_focus_active?orbit_focus_resolve():NULL;
     if(r)ui_rect_rounded_outline(u,r->x,r->y,r->width,r->height,9,2,RGBA8(115,230,255,255));
+    if(armGetSystemTick()<orbit_status_until&&!g_confirm_action&&!g_context_menu&&!g_batch_active&&!g_icon_load_all_screen)
+        ui_text_truncated(u,373,678,g_status,14,RGBA8(190,213,243,255),439);
     ui_end(u);
 }
 #define ui_end orbit_focus_present
@@ -1009,6 +1012,7 @@ static void set_status(const char* format, ...) {
     va_list args;
     va_start(args, format);
     vsnprintf(g_status, sizeof(g_status), format, args);
+    orbit_status_until=armGetSystemTick()+armNsToTicks(4000000000ULL);
     va_end(args);
 }
 
@@ -1605,7 +1609,7 @@ static bool text_contains_nocase(const char* haystack, const char* needle) {
 }
 
 static bool package_matches_search(const HbPackage* package) {
-    if (!strcmp(g_search,"@kaihen"))return catalog_plugin_path(package)!=NULL;
+
     if (!g_search[0])
         return true;
     /* Every space-separated word must match somewhere, in any order. */
@@ -2622,7 +2626,7 @@ enum {
     SIDEBAR_NAV_SEARCH,
     SIDEBAR_NAV_VIEW,
     SIDEBAR_NAV_SETTINGS,
-    SIDEBAR_NAV_WORKSPACE,
+    SIDEBAR_NAV_QUEUE,
     SIDEBAR_NAV_ICONS,
     SIDEBAR_NAV_COUNT
 };
@@ -2957,50 +2961,7 @@ static void toggle_usb_mode(void) {
 
 /* Consistent top navigation on every primary page; C is the default.
  * A exposes secondary actions directly; B places library tabs in the dock. */
-static bool primary_menu;
-static int primary_menu_choice;
-static void primary_chip(Ui*u,int x,int y,int w,const char*title,int icon,int action,bool active){
-    command_surface6(u,x,y,w,42,active);
-    u32 ink=active?COLOR_TEXT:COLOR_ACCENT;
-    ds_icon(u,title[0]?x+9:x+(w-32)/2,y+5,icon,ink);
-    if(title[0])ui_text_truncated(u,x+46,y+13,title,15,COLOR_TEXT,w-51);
-    touch_add(x,y,w,42,TCH_PRIMARY,action);
-}
-static void primary_tabs(Ui*u,int x,int y,int active){
-    const char* names[]={"Library","Connections","File Manager"};
-    int widths[]={135,167,166},icons[]={28,2,1};
-    for(int i=0;i<3;i++){primary_chip(u,x,y,widths[i],names[i],icons[i],i,active==i);x+=widths[i]+7;}
-}
-static void orbit_battery(Ui*u,int x,int y,bool show_label);
-static void primary_header(Ui*u,int active){
-    glass6(u,18,8,1244,55,14,COLOR_CARD_HOVER,COLOR_BACKGROUND);
-    if(g_app_icon_pixels)ui_image_rounded(u,27,15,40,40,10,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
-    else ds_icon(u,31,19,17,COLOR_ACCENT);
-    ui_text(u,78,26,"AllNROStore",20,COLOR_TEXT);
-    orbit_battery(u,active==0&&g_settings.navigation_layout==1?201:207,28,active!=0||g_settings.navigation_layout!=1);
-    if(active==0&&g_settings.navigation_layout==1){
-        primary_tabs(u,239,14,active);
-        primary_chip(u,738,14,146,"Settings",6,3,false);
-        primary_chip(u,891,14,138,"Updates",20,4,false);
-        primary_chip(u,1036,14,142,"Search",15,5,g_search[0]!=0);
-    }else{
-        if(active!=0||g_settings.navigation_layout!=2)primary_tabs(u,304,14,active);
-        primary_chip(u,827,14,142,"Search",15,5,g_search[0]!=0);
-        primary_chip(u,977,14,201,"Settings",6,3,active==3);
-    }
-    primary_chip(u,1186,14,64,"",27,6,primary_menu);
-}
-static void primary_popup(Ui*u){
-    if(!primary_menu)return;
-    touch_targets_clear();touch_add(0,0,1280,720,TCH_PRIMARY,-1);
-    glass6(u,925,67,323,300,18,COLOR_CARD_HOVER,COLOR_PANEL);
-    primary_chip(u,936,80,300,"Settings",6,3,primary_menu_choice==0);
-    primary_chip(u,936,128,300,"Updates",20,4,primary_menu_choice==1);
-    primary_chip(u,936,176,300,"Workspace / tools",17,7,primary_menu_choice==2);
-    primary_chip(u,936,224,300,"Refresh catalog",18,8,primary_menu_choice==3);
-    primary_chip(u,936,272,300,"Navigation layout",22,9,primary_menu_choice==4);
-}
-
+#include "orbit_navigation.h"
 #include "orbit_shell.inc"
 #include "connections601.inc"
 
@@ -3008,7 +2969,7 @@ static void primary_popup(Ui*u){
 static void draw_shop_content(Ui* ui) {
     if(!ui)return;
     touch_targets_clear();
-    if(g_show_transfer_panel){cm_draw(ui);if(!cm_confirm)primary_popup(ui);return;}
+    if(g_show_transfer_panel){cm_draw(ui);return;}
     gallery_live=true;
     const int visible=visible_count();
     static int previous_size6;
@@ -3017,7 +2978,7 @@ static void draw_shop_content(Ui* ui) {
     icon_publish_targets(first,page_size,visible);
     gallery(ui,visible,first);
     if(g_sidebar_focus)nav_draw601(ui);
-    else primary_popup(ui);
+
     if(!g_touch_down&&!g_scroll_settling&&!mtp_server_running()&&!cm_busy())save_nav_state_throttled();
 }
 
@@ -3051,31 +3012,28 @@ static void draw_repo_manager(Ui* ui) {
     touch_targets_clear();
     touch_add(0, 0, UI_WIDTH, UI_HEIGHT, TCH_REPO_BACK, 0);
     ui_begin(ui);
-    ui_clear(ui, COLOR_BACKGROUND);
-
-    glass6(ui,0,0,UI_WIDTH,56,10,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_text(ui, 24, 14, "Repositories", 24, COLOR_TEXT);
-
+    orbit_shell(ui,4,"Repositories","Settings   /   Catalog sources");
+    orbit_panel(ui,124,99,1118,487,18,false);
     const int entries = repo_entry_count();
     if (!entries) {
-        ui_text(ui, 24, 100, "No repositories.", 20, COLOR_TEXT);
-        ui_text(ui, 24, 132, "Press + on this screen to add one.", 15, COLOR_MUTED);
+        ui_text(ui, 154, 127, "No repositories.", 20, COLOR_TEXT);
+        ui_text(ui, 154, 163, "Press + on this screen to add one.", 15, COLOR_MUTED);
     } else {
         for (int row = 0; row < REPO_VISIBLE_ROWS; row++) {
             const int i = g_repo_scroll + row;
             if (i >= entries)
                 break;
-            const int y = 80 + row * 52;
-            touch_add(24, y - 6, UI_WIDTH - 48, 44, TCH_REPO, i);
+            const int y = 115 + row * 47;
+            touch_add(136, y - 6, 1094, 44, TCH_REPO, i);
             if (i == g_repo_selected)
-                ui_rect(ui, 24, y - 6, UI_WIDTH - 48, 44, COLOR_CARD_HOVER);
+                ui_rect(ui, 136, y - 6, 1094, 44, COLOR_CARD_HOVER);
             if (i < g_repos.count) {
                 char cache[640];
                 char updated[64];
                 repo_cache_path(g_repos.urls[i], cache, sizeof(cache));
                 format_file_time(cache, updated, sizeof(updated));
                 const int date_width = ui_text_width(ui, updated, 12);
-                const int date_x = UI_WIDTH - 40 - date_width;
+                const int date_x = 1215 - date_width;
                 int right = date_x - 16;
                 if (!g_repos.enabled[i]) {
                     const char* disabled = "(disabled)";
@@ -3083,10 +3041,10 @@ static void draw_repo_manager(Ui* ui) {
                     ui_text(ui, right - disabled_width, y, disabled, 13, COLOR_MUTED);
                     right -= disabled_width + 12;
                 }
-                int url_width = right - 40;
+                int url_width = right - 151;
                 if (url_width < 40)
                     url_width = 40;
-                ui_text_truncated(ui, 40, y, g_repos.urls[i], 16,
+                ui_text_truncated(ui, 151, y, g_repos.urls[i], 16,
                                   g_repos.enabled[i] ? COLOR_TEXT : COLOR_MUTED,
                                   url_width);
                 ui_text(ui, date_x, y + 2, updated, 12, COLOR_MUTED);
@@ -3094,41 +3052,27 @@ static void draw_repo_manager(Ui* ui) {
                 char updated[64];
                 format_file_time(TEST_REPO_PATH, updated, sizeof(updated));
                 const int date_width = ui_text_width(ui, updated, 12);
-                ui_text(ui, 40, y, "Test repository", 16, COLOR_TEXT);
-                ui_text(ui, 250, y + 1, "test-repo.json", 14, COLOR_MUTED);
-                ui_text(ui, UI_WIDTH - 40 - date_width, y + 2, updated, 12, COLOR_MUTED);
+                ui_text(ui, 151, y, "Test repository", 16, COLOR_TEXT);
+                ui_text(ui, 350, y + 1, "test-repo.json", 14, COLOR_MUTED);
+                ui_text(ui, 1215 - date_width, y + 2, updated, 12, COLOR_MUTED);
             }
         }
     }
 
-    ui_rect(ui, 0, 660, UI_WIDTH, 60, COLOR_PANEL);
-    if (g_status[0])
-        ui_text_truncated(ui, 24, 668, g_status, 13, COLOR_TEXT, UI_WIDTH - 48);
-    const char* labels[] = {"A toggle", "R catalog", "L git repo", "Y suggest", "X logs", "B close"};
-    const TouchKind kinds[] = {TCH_REPO, TCH_FOOTER_SYNC, TCH_REPO_ADD,
-                               TCH_REPO_SUGGEST, TCH_REPO_DELETE_LOG, TCH_REPO_BACK};
-    int x = 24;
-    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
-        const int width = ui_text_width(ui, labels[i], 12) + 16;
-        ui_rect(ui, x, 688, width, 24, COLOR_CARD);
-        ui_text(ui, x + 8, 694, labels[i], 12, COLOR_MUTED);
-        touch_add(x, 688, width, 24, kinds[i], g_repo_selected);
-        x += width + 8;
-    }
+    const char*labels[]={"Toggle","Catalog","Repository","Suggest","View log","Back"};
+    const TouchKind kinds[]={TCH_REPO,TCH_FOOTER_SYNC,TCH_REPO_ADD,TCH_REPO_SUGGEST,TCH_REPO_DELETE_LOG,TCH_REPO_BACK};
+    for(int i=0;i<6;i++)orbit_control(ui,124+i*188,598,176,labels[i],false,kinds[i],g_repo_selected);
     ui_end(ui);
 }
-
+static bool log_from_repo;
 static void draw_log_screen(Ui* ui) {
     if (!ui)
         return;
     touch_targets_clear();
     touch_add(0, 0, UI_WIDTH, UI_HEIGHT, TCH_REPO_BACK, 0);
     ui_begin(ui);
-    ui_clear(ui, COLOR_BACKGROUND);
-    glass6(ui,0,0,UI_WIDTH,56,10,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_text(ui, 24, 14, "Log", 24, COLOR_TEXT);
-    ui_text_truncated(ui, 120, 22, ERROR_LOG_PATH, 12, COLOR_MUTED, UI_WIDTH - 160);
-
+    orbit_shell(ui,5,"Activity log",ERROR_LOG_PATH);
+    orbit_panel(ui,124,98,1118,490,18,false);
     static char data[48 * 1024];
     size_t length = 0;
     FILE* file = fopen(ERROR_LOG_PATH, "rb");
@@ -3152,14 +3096,14 @@ static void draw_log_screen(Ui* ui) {
         cursor = newline + 1;
     }
 
-    const int rows = 26;
+    const int rows = 22;
     int max_scroll = count > rows ? count - rows : 0;
     if (g_log_scroll < 0)
         g_log_scroll = 0;
     if (g_log_scroll > max_scroll)
         g_log_scroll = max_scroll;
     if (!count) {
-        ui_text(ui, 24, 96, "No log entries yet.", 17, COLOR_MUTED);
+        ui_text(ui, 151, 124, "No log entries yet.", 17, COLOR_MUTED);
     } else {
         for (int row = 0; row < rows; row++) {
             const int index = g_log_scroll + row;
@@ -3168,60 +3112,26 @@ static void draw_log_screen(Ui* ui) {
             const char* line = lines[index];
             const uint32_t color = strstr(line, "FAIL") ? COLOR_RED :
                                    (strstr(line, "OK") ? COLOR_MUTED : COLOR_TEXT);
-            ui_text_truncated(ui, 24, 74 + row * 21, line, 12, color, UI_WIDTH - 48);
+            ui_text_truncated(ui, 151, 111 + row * 21, line, 14, color, 1064);
         }
     }
     char position[64];
     snprintf(position, sizeof(position), "%d / %d", count ? g_log_scroll + 1 : 0, count);
-    const int position_width = ui_text_width(ui, position, 12);
-    ui_text(ui, UI_WIDTH - 24 - position_width, 72, position, 12, COLOR_ACCENT);
-
-    ui_rect(ui, 0, 660, UI_WIDTH, 60, COLOR_PANEL);
-    ui_text_truncated(ui, 24, 668, g_status, 13, COLOR_TEXT, UI_WIDTH - 48);
-    const char* labels[] = {"X clear logs", "Up/Down scroll", "B close"};
-    const TouchKind kinds[] = {TCH_REPO_DELETE_LOG, TCH_REPO_BACK, TCH_REPO_BACK};
-    int x = 24;
-    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
-        const int width = ui_text_width(ui, labels[i], 12) + 16;
-        ui_rect(ui, x, 688, width, 24, COLOR_CARD);
-        ui_text(ui, x + 8, 694, labels[i], 12, COLOR_MUTED);
-        touch_add(x, 688, width, 24, kinds[i], 0);
-        x += width + 8;
-    }
+    ui_text(ui,145,611,position,16,ORBIT_M);
+    orbit_control(ui,801,600,134,"Up",false,TCH_REPO_BACK,1);
+    orbit_control(ui,947,600,134,"Down",false,TCH_REPO_BACK,2);
+    orbit_control(ui,1093,600,149,"Clear log",false,TCH_REPO_DELETE_LOG,0);
     ui_end(ui);
 }
 
 /* One visual language for all long-running operations. Progress is supplied
  * by the existing callers; unknown totals never masquerade as percentages. */
+#include "orbit_downloads.inc"
 static void operation601(Ui*u,const char*operation,const char*title,const char*step,const char*metric,int percent,uint64_t motion,int glyph,u32 accent,bool cancellable){
     if(!u)return;
     ui_begin(u);touch_targets_clear();
-    ui_fill_gradient(u,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
-    if(g_app_icon_pixels)ui_image_rounded(u,32,22,58,58,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
-    else ds_icon(u,44,35,20,COLOR_ACCENT);
-    ui_text(u,104,26,"AllNROStore",28,COLOR_TEXT);
-    ui_text(u,105,58,"v" APP_VERSION,15,COLOR_MUTED);
-    if(g_batch_active){char batch[64];snprintf(batch,sizeof batch,"Queue  %d / %d",g_batch_index,g_batch_total);draw_pill(u,1030,28,218,44,COLOR_CARD_HOVER,COLOR_PANEL,batch,16,COLOR_TEXT);}
-    const int x=136,y=125,w=1008,h=476;
-    ui_rect_rounded(u,x+4,y+9,w,h,28,RGBA8(0,0,0,90));
-    glass6(u,x,y,w,h,28,COLOR_CARD_HOVER,COLOR_PANEL);
-    glass6(u,x+34,y+33,80,80,21,COLOR_ACCENT_DIM,COLOR_BACKGROUND);
-    ds_icon(u,x+58,y+57,glyph,accent);
-    ui_text(u,x+132,y+38,operation,17,accent);
-    ui_text_truncated(u,x+132,y+68,title?title:"Package",30,COLOR_TEXT,w-170);
-    ui_text_truncated(u,x+36,y+146,step?step:"Working",19,COLOR_TEXT,w-72);
-    char text[96];
-    if(percent>=0){if(percent>100)percent=100;snprintf(text,sizeof text,"%d%%",percent);}
-    else snprintf(text,sizeof text,"In progress");
-    ui_text(u,x+36,y+198,text,percent>=0?54:31,COLOR_TEXT);
-    if(metric&&metric[0])ui_text_truncated(u,x+356,y+228,metric,17,COLOR_MUTED,w-392);
-    int bx=x+36,by=y+277,bw=w-72,bh=24;
-    ui_rect_rounded(u,bx,by,bw,bh,12,COLOR_BACKGROUND);
-    int fill=percent>=0?(bw*percent/100):bw/5;
-    int offset=percent>=0?0:(int)((motion/32768u)%(uint64_t)(bw-fill+1));
-    if(fill>0){int r=fill<bh?fill/2:12;ui_fill_gradient(u,bx+offset,by,fill,bh,r,lighten_color(accent,25),accent);if(fill>24)ui_rect_rounded(u,bx+offset+8,by+3,fill-16,3,1,RGBA8(255,255,255,50));}
-    ui_text(u,x+36,y+324,cancellable?"You may cancel the current download.":"Keep the console on until the operation finishes.",16,COLOR_MUTED);
-    if(cancellable){draw_pill(u,x+36,y+376,208,52,COLOR_CARD_HOVER,COLOR_BACKGROUND,"B  Cancel",18,COLOR_TEXT);touch_add(x+36,y+376,208,52,TCH_PROGRESS_CANCEL,0);}
+    (void)motion;(void)glyph;(void)accent;
+    orbit_downloads(u,g_batch_active,true,title,step?step:operation,metric,percent,cancellable);
     ui_end(u);
 }
 static void draw_confirm(Ui* ui) {
@@ -3724,26 +3634,22 @@ static void draw_versions(Ui* ui) {
     touch_targets_clear();
     touch_add(0, 0, UI_WIDTH, UI_HEIGHT, TCH_VERSION_BACK, 0);
     ui_begin(ui);
-    ui_clear(ui, COLOR_BACKGROUND);
-    glass6(ui,0,0,UI_WIDTH,56,10,COLOR_CARD_HOVER,COLOR_PANEL);
-    ui_text(ui, 24, 14, "Versions", 24, COLOR_TEXT);
-    if (g_version_package)
-        ui_text_truncated(ui, 24, 70, g_version_package->title, 17, COLOR_MUTED,
-                          UI_WIDTH - 48);
+    orbit_shell(ui,0,"Versions",g_version_package?g_version_package->title:"Application releases");
+    orbit_panel(ui,124,93,1118,544,18,false);
     for (int slot = 0; slot < VERSION_VISIBLE_ROWS; slot++) {
         const int index = g_version_scroll + slot;
         if (index >= g_version_count)
             break;
         const int y = 104 + slot * 64;
-        touch_add(20, y - 4, UI_WIDTH - 40, 60, TCH_VERSION, index);
+        touch_add(135, y - 4, 1096, 60, TCH_VERSION, index);
         const bool selected = index == g_version_selected;
         if (selected)
-            ui_rect(ui, 20, y - 4, UI_WIDTH - 40, 60, COLOR_CARD_HOVER);
+            ui_rect(ui, 135, y - 4, 1096, 60, COLOR_CARD_HOVER);
         if (g_version_choices[index].prerelease)
-            ui_text(ui, 34, y, g_version_choices[index].tag, 18, COLOR_ACCENT);
+            ui_text(ui, 151, y, g_version_choices[index].tag, 18, COLOR_ACCENT);
         else
-            ui_text_truncated(ui, 34, y, g_version_choices[index].tag, 18, COLOR_TEXT,
-                              UI_WIDTH - 240);
+            ui_text_truncated(ui, 151, y, g_version_choices[index].tag, 18, COLOR_TEXT,
+                              870);
         char age[64];
         format_age(g_version_choices[index].published, age, sizeof(age));
         char meta[192];
@@ -3751,9 +3657,9 @@ static void draw_versions(Ui* ui) {
             snprintf(meta, sizeof(meta), "pre-release   %s", age);
         else
             snprintf(meta, sizeof(meta), "%s", age);
-        ui_text_truncated(ui, 34, y + 24, meta, 12, COLOR_MUTED, UI_WIDTH - 240);
-        ui_text_truncated(ui, 34, y + 42, g_version_choices[index].asset, 11, COLOR_MUTED,
-                          UI_WIDTH - 240);
+        ui_text_truncated(ui, 151, y + 24, meta, 12, COLOR_MUTED, 870);
+        ui_text_truncated(ui, 151, y + 42, g_version_choices[index].asset, 11, COLOR_MUTED,
+                          870);
         if (selected) {
             const int action_width = 200;
             const int action_x = UI_WIDTH - action_width;
@@ -3763,9 +3669,6 @@ static void draw_versions(Ui* ui) {
             touch_add(action_x, y, action_width, 56, TCH_VERSION_INSTALL, index);
         }
     }
-    ui_rect(ui, 0, 660, UI_WIDTH, 60, COLOR_PANEL);
-    ui_text(ui, 24, 682, "Up/down select   A install   B back", 13, COLOR_MUTED);
-    touch_add(24, 672, UI_WIDTH - 48, 40, TCH_VERSION_BACK, 0);
     ui_end(ui);
 }
 
@@ -5593,7 +5496,7 @@ static void draw_context(Ui* ui) {
         ui_rect(ui, 0, 0, UI_WIDTH, UI_HEIGHT, RGBA8(0, 0, 0, 170));
         touch_add(0, 0, UI_WIDTH, UI_HEIGHT, TCH_CONTEXT_CLOSE, 0);
         const int panel_w=404,panel_h=356,panel_x=844,panel_y=119;
-        glass6(ui,panel_x,panel_y,panel_w,panel_h,18,COLOR_CARD_HOVER,COLOR_PANEL);
+        orbit_panel(ui,panel_x,panel_y,panel_w,panel_h,18,false);
         ui_text(ui,panel_x+18,panel_y+14,"Sort order",20,COLOR_TEXT);
         const char* names[]={"Name","Author","Recently updated","Category","Downloads"};
         for(int i=0;i<5;i++){
@@ -5632,7 +5535,7 @@ static void draw_context(Ui* ui) {
     const int panel_h = 468;
     const int panel_x = (UI_WIDTH - panel_w) / 2;
     const int panel_y = (UI_HEIGHT - panel_h) / 2;
-    glass6(ui,panel_x,panel_y,panel_w,panel_h,22,COLOR_CARD_HOVER,COLOR_PANEL);
+    orbit_panel(ui,panel_x,panel_y,panel_w,panel_h,22,false);
     ui_rect_rounded(ui,panel_x+32,panel_y+9,panel_w-64,3,1,COLOR_ACCENT);
     const int title_width = ui_text_width(ui, "Actions", 22);
     ui_text(ui, panel_x + (panel_w - title_width) / 2, panel_y + 22,
@@ -6857,120 +6760,30 @@ static void workspace_open(int view) {
     draw_shop(g_ui);
 }
 #include "actions520.inc"
-static void workspace_button(Ui* ui,int x,int y,int w,const char* label,int action) {
-    button6(ui,x,y,w,42,COLOR_CARD_HOVER,COLOR_PANEL);
-    int icon=action==0?17:g_workspace_view==3?(action==1?18:action==2?0:4):action==1?20:action==2||action==3?19:action==40?23:action==41?24:4;
-    ds_icon(ui,x+13,y+5,icon,icon==19?COLOR_RED:COLOR_ACCENT);
-    ui_text_truncated(ui,x+58,y+12,label,15,COLOR_TEXT,w-66);
-    touch_add(x,y,w,42,TCH_WORKSPACE_ACTION,action);
-}
-static void draw_workspace(Ui* ui) {
-    if(!ui)return;
-    ui_begin(ui);touch_targets_clear();
-    if(g_workspace_view==4){ds_home(ui);ui_end(ui);return;}
-    if(g_workspace_view==2){ds_files(ui);if(!fm_menu&&!fm_confirm)primary_popup(ui);ui_end(ui);return;}
-    if(g_workspace_view==5){
-        ui_fill_gradient(ui,0,0,1280,720,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
-        primary_header(ui,4);ui_text(ui,32,83,"Updates",28,COLOR_TEXT);
-        char info[128];snprintf(info,sizeof info,"%d catalog apps / %s",g_manifest.count,catalog_sync_active()?"Refreshing":"Ready");
-        glass6(ui,32,127,1216,106,17,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(ui,52,146,info,19,COLOR_TEXT);
-        workspace_button(ui,52,182,214,"Refresh catalog",51);
-        workspace_button(ui,284,182,214,"Update all",52);
-        workspace_button(ui,516,182,250,"View app updates",53);
-        glass6(ui,32,249,1216,127,17,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(ui,52,269,"Install queue",22,COLOR_TEXT);
-        snprintf(info,sizeof info,"%d queued packages / failed items retained",g_marked_count);ui_text(ui,52,308,info,17,COLOR_MUTED);
-        workspace_button(ui,970,288,250,"Open queue",54);
-        glass6(ui,32,392,1216,126,17,COLOR_CARD_HOVER,COLOR_PANEL);
-        ui_text(ui,52,413,"AllNROStore " APP_VERSION,22,COLOR_TEXT);
-        ui_text(ui,52,449,"Check official releases and verify downloaded update",16,COLOR_MUTED);
-        workspace_button(ui,970,430,250,"Check self-update",55);
-        ui_text_truncated(ui,32,655,g_status,16,COLOR_MUTED,1200);
-        primary_popup(ui);ui_end(ui);return;
+static void draw_workspace(Ui*u){
+    if(!u)return;
+    ui_begin(u);touch_targets_clear();
+    if(g_workspace_view==2)ds_files(u);
+    else if(g_workspace_view==3)orbit_diagnostics(u);
+    else{
+        bool marked=g_workspace_view==1;
+        int n=marked?g_marked_count:available_update_count();
+        if(g_workspace_selected>=n)g_workspace_selected=n-1;
+        if(g_workspace_selected<0)g_workspace_selected=0;
+        orbit_downloads(u,marked,false,NULL,NULL,NULL,0,false);
     }
-    ui_fill_gradient(ui,0,0,UI_WIDTH,UI_HEIGHT,0,COLOR_BACKGROUND,COLOR_BACKGROUND_ALT);
-    ui_text(ui,32,21,g_workspace_view==1?"Downloads":"Device health",32,COLOR_TEXT);ribbon6(ui,830,24,405,g_workspace_view,COLOR_ACCENT);
-    const char* tabs[]={"Install queue","SD file manager","Diagnostics"};
-    for(int i=0;i<3;i++) {
-        int x=32+i*270;
-        if(g_workspace_view==i+1)draw_pill(ui,x,76,250,42,COLOR_ACCENT,COLOR_ACCENT_ALT,tabs[i],15,COLOR_TEXT);
-        else draw_pill_outline(ui,x,76,250,42,tabs[i],15,COLOR_OUTLINE,COLOR_MUTED);
-        touch_add(x,76,250,42,TCH_WORKSPACE_TAB,i+1);
-    }
-    workspace_button(ui,1062,76,186,"B  Workspace",0);
-    char line[512];int count=g_workspace_view==1?g_marked_count:g_workspace_view==2?(int)g_files.count:0;
-    if(g_workspace_selected>=count)g_workspace_selected=count?count-1:0;
-    if(g_workspace_selected<0)g_workspace_selected=0;
-    if(g_workspace_view==1) {
-        if(g_workspace_view==1)snprintf(line,sizeof line,"%d queued packages - install in selection order",count);
-        else snprintf(line,sizeof line,"SD:/%s  |  %d entries%s",g_files.relative,count,g_files.truncated?" (first 1024)":"");
-        ui_text_truncated(ui,36,140,line,16,COLOR_TEXT,1200);
-        int start=g_workspace_selected>7?g_workspace_selected-7:0;
-        for(int i=start;i<count&&i<start+8;i++) {
-            int y=176+(i-start)*48;
-            glass6(ui,32,y,1216,43,10,i==g_workspace_selected?COLOR_ACCENT_DIM:COLOR_CARD,COLOR_PANEL);
-            if(g_workspace_view==1) {
-                HbPackage* p=queue_package(g_marked[i]);
-                snprintf(line,sizeof line,"%02d   %s",i+1,p?p->title:g_marked[i]);
-                if(p){const CachedIcon*ic=icon_for(p);if(ic)ui_image_rounded(ui,46,y+4,35,35,9,ic->pixels,ic->width,ic->height);
-                ui_text_truncated(ui,771,y+13,display_version(p),14,COLOR_MUTED,208);}
-                ui_text_truncated(ui,94,y+12,line,17,COLOR_TEXT,660);
-                ui_text(ui,1010,y+14,p?"Queued":"Unavailable",13,p?COLOR_MUTED:COLOR_RED);
-            }
-            touch_add(32,y,1216,43,TCH_WORKSPACE_ROW,i);
-        }
-        if(!count)ui_text(ui,42,235,g_workspace_view==1?"Mark apps with Y in the store to add them.":"This folder is empty.",18,COLOR_MUTED);
-        if(g_workspace_view==1) {
-            workspace_button(ui,32,580,230,"A  Run queue",1);
-            workspace_button(ui,787,580,220,"Previous page",40);
-            workspace_button(ui,1022,580,220,"Next page",41);
-            workspace_button(ui,278,580,240,"X  Remove item",2);
-            workspace_button(ui,534,580,230,"Y  Clear queue",3);
-            ui_text(ui,32,638,"Failed or cancelled items stay queued. Queue is saved on SD.",14,COLOR_MUTED);
-        }
-    } else {
-        MtpServerStatus m;memset(&m,0,sizeof m);mtp_server_get_status(&m);
-        TransferServerStatus net;memset(&net,0,sizeof net);if(g_transfer_server)transfer_server_get_status(g_transfer_server,&net);
-        struct statvfs sd;char free_text[64]="unavailable";
-        if(statvfs("sdmc:/",&sd)==0)format_byte_size((unsigned long long)sd.f_bavail*sd.f_frsize,free_text,sizeof free_text);
-        const char* names[]={"USB link","USB session","USB counters","Wi-Fi 7777","Wi-Fi traffic","SD free","Catalog / build"};
-        char vals[7][256];
-        snprintf(vals[0],sizeof vals[0],"%s (packet %lu bytes; not a measured link rate)",mtp_server_link_label(m.link_mps),(unsigned long)m.link_mps);
-        snprintf(vals[1],sizeof vals[1],"%s / %s%s%s",m.running?"Running":"Stopped",m.configured?"Configured":"Not configured",m.error[0]?" / ":"",m.error);
-        snprintf(vals[2],sizeof vals[2],"PC %llu bytes / SD %llu bytes  |  %llu B/s",m.bytes_to_pc,m.bytes_to_switch,m.speed_bps);
-        snprintf(vals[3],sizeof vals[3],"%s / %d active connections",g_transfer_server?(ds_guest?"Open LAN service":"Paired LAN service"):"Stopped",net.active_transfers);
-        snprintf(vals[4],sizeof vals[4],"Sent %llu / received %llu bytes",(unsigned long long)net.bytes_sent,(unsigned long long)net.bytes_recv);
-        snprintf(vals[5],sizeof vals[5],"%s",free_text);
-        snprintf(vals[6],sizeof vals[6],"%d entries / v%s / %s",g_manifest.count,APP_VERSION,catalog_sync_active()?"syncing":"idle");
-        for(int i=0;i<7;i++){int y=146+i*57;glass6(ui,32,y,1216,48,12,COLOR_CARD,COLOR_PANEL);ui_text(ui,48,y+14,names[i],15,COLOR_MUTED);ui_text_truncated(ui,300,y+14,vals[i],15,COLOR_TEXT,930);}
-        workspace_button(ui,32,580,220,"A  Refresh",1);
-        workspace_button(ui,270,580,220,"X  App log",2);
-        workspace_button(ui,508,580,352,"Y  Windows USB Diagnostics",3);
-        uint32_t ip=0;
-        if(R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))&&ip)
-            snprintf(line,sizeof line,"http://%u.%u.%u.%u:7777/diagnostics/windows.cmd",ip&255,(ip>>8)&255,(ip>>16)&255,(ip>>24)&255);
-        else snprintf(line,sizeof line,"Enable Wi-Fi to download the Windows ETW capture utility.");
-        ui_text_truncated(ui,32,633,line,15,COLOR_TEXT,1200);
-        ui_text(ui,32,656,"Download before starting USB. Run on Windows as administrator only when diagnosing a stall.",13,COLOR_MUTED);
-    }
-    ui_text_truncated(ui,32,680,g_status,13,COLOR_TEXT,1200);
-    ui_end(ui);
+    ui_end(u);
 }
 static void workspace_action(int action) {
     if(g_workspace_view==5){
         if(action==51){catalog_sync_request();draw_shop(g_ui);return;}
-        if(action==52){g_workspace_view=0;g_filter=FILTER_UPDATES;g_category=CAT_ALL;invalidate_visible();clamp_selection();request_update_all();return;}
+        if(action==52){if(g_marked_count){workspace_open(1);return;}g_workspace_view=0;request_update_all();draw_shop(g_ui);return;}
         if(action==53){g_workspace_view=0;g_filter=FILTER_UPDATES;g_category=CAT_ALL;g_search[0]=0;invalidate_visible();clamp_selection();draw_shop(g_ui);return;}
         if(action==54){workspace_open(1);return;}
-        if(action==55){g_workspace_view=0;manual_self_update_check();return;}
+        if(action==55){g_workspace_view=0;g_settings_screen=true;ds_section=3;manual_self_update_check();return;}
         if(!action){g_workspace_view=0;draw_shop(g_ui);return;}
     }
-    if(!action && g_workspace_view!=4){workspace_open(4);return;}
-    if(g_workspace_view==4&&action==21){g_workspace_view=0;g_settings_screen=true;ds_advanced=false;g_setting_row=6;manual_self_update_check();return;}
-    if(g_workspace_view==4&&action){ds_activate(action);return;}
-    if(g_workspace_view==2&&action==36){fm_split=!fm_split;if(fm_split)fm_grid=false;fm_focus();draw_shop(g_ui);return;}
-    if(g_workspace_view==2&&action==35){fm_grid=false;fm_split=true;fm_swap_panes();draw_shop(g_ui);return;}
+    if(g_workspace_view==2&&action==35){fm_swap_panes();draw_shop(g_ui);return;}
     if(g_workspace_view==2&&action==34){fm_peer_valid=false;if(!fb_scan(&g_files,"sdmc:/"))fm_reset();else set_status("Unable to refresh folder.");draw_shop(g_ui);return;}
     if(g_workspace_view==2&&action){if(action==22||action==29||action==2||action==3||action==5)fm_peer_valid=false;if(fm_action(action))return;}
     if(!action) {g_workspace_view=0;g_scroll_settling=false;g_scroll_velocity=0;g_ignore_b=true;draw_shop(g_ui);return;}
@@ -7010,7 +6823,7 @@ static void workspace_action(int action) {
             }
             if(attempted) {set_status(rc==0?"File operation succeeded.":"Operation refused or failed (protected path, existing target, or SD error).");if(rc==0){fb_scan(&g_files,"sdmc:/");fm_reset();invalidate_visible();}}
         }
-    } else if(action==2) {g_workspace_view=0;g_log_screen=true;g_log_scroll=100000;draw_log_screen(g_ui);return;}
+    } else if(action==2) {g_workspace_view=0;log_from_repo=false;g_log_screen=true;g_log_scroll=100000;draw_log_screen(g_ui);return;}
     else if(action==3 && g_workspace_view==3) {
         if(mtp_server_running()) set_status("Stop USB temporarily, download Windows diagnostics on your PC, then restart USB.");
         else { if(!g_transfer_server) toggle_transfer_server(); if(g_transfer_server) set_status("Open the diagnostics URL on Windows; download only. No driver changes."); }
@@ -7020,9 +6833,11 @@ static void workspace_action(int action) {
 static bool handle_primary_touch(const TouchRegion*region){
     if(!region||region->kind!=TCH_PRIMARY)return false;
     int a=region->index;
-    if(a==6){primary_menu=!primary_menu;if(g_settings_screen)draw_settings(g_ui);else draw_shop(g_ui);return true;}
-    primary_menu=false;
-    if(a<0){if(g_settings_screen)draw_settings(g_ui);else draw_shop(g_ui);return true;}
+    if(a<0||a>10)return false;
+    orbit_focus_clear();
+    g_log_screen=g_versions_screen=g_repo_manager=false;
+    ds_inside=false;ds_section=0;
+    cm_expanded=false;cm_section=0;
     if(a==5&&g_workspace_view==2){workspace_action(24);return true;}
     g_settings_screen=false;ds_theme_picker=false;g_sidebar_focus=false;g_scroll_settling=false;g_scroll_velocity=0;
     if(a==1){cm_open(g_transfer_tab,false);draw_shop(g_ui);return true;}
@@ -7030,7 +6845,7 @@ static bool handle_primary_touch(const TouchRegion*region){
     g_workspace_view=0;g_show_transfer_panel=false;
     if(a==3||a==9){g_settings_screen=true;ds_advanced=false;g_setting_row=0;draw_settings(g_ui);return true;}
     if(a==4){workspace_open(5);return true;}
-    if(a==7){workspace_open(4);return true;}
+
     if(a==8){catalog_sync_request();draw_shop(g_ui);return true;}
     if(a==10){workspace_open(3);return true;}
     if(a==5){edit_search();return true;}
@@ -7040,7 +6855,7 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
     int dy=touch_take_drag_dy();
     static int queue_drag;
     if(!g_touch_down)queue_drag=0;
-    if(g_workspace_view==1&&g_touch_down&&g_touch_moved&&g_touch_start_y>=176&&g_touch_start_y<560){
+    if((g_workspace_view==1||g_workspace_view==5)&&g_touch_down&&g_touch_moved&&g_touch_start_y>=398&&g_touch_start_y<560){
         queue_drag+=dy;touch_mark_handled();
         if(abs(queue_drag)>=36){g_workspace_selected-=queue_drag/36;queue_drag%=36;draw_shop(g_ui);}
         return;
@@ -7054,7 +6869,7 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
         return;
     }
     if(g_workspace_view==2&&!fm_menu){
-        bool list=g_touch_start_x>=32&&(!fm_split||g_touch_start_x<632)&&g_touch_start_y>=190&&g_touch_start_y<622;
+        bool list=g_touch_start_x>=124&&(!fm_split||g_touch_start_x<682)&&g_touch_start_y>=(fm_grid?166:190)&&g_touch_start_y<640;
         if(g_touch_down)fm_velocity=0;
         if(list && g_touch_moved && (dy||g_scroll_settling)){
             fm_top-=dy;fm_limit();touch_mark_handled();
@@ -7072,7 +6887,7 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
             if(g_workspace_view==2){workspace_action(fm_count?2000+region->index:1);return;}
             draw_shop(g_ui);return;}
     }
-    if((down&HidNpadButton_B)||key_exit){workspace_action(fm_menu?28:0);return;}
+    if((down&HidNpadButton_B)||key_exit){workspace_action(fm_menu?28:g_workspace_view==2&&g_files.relative[0]?4:0);return;}
     if(g_workspace_view==2&&fm_menu){
         int old=fm_choice;
         if((nav&HidNpadButton_Up)||key_up)fm_choice=(fm_choice+9)%10;
@@ -7082,38 +6897,36 @@ static void workspace_input(const TouchRegion* region,u64 down,u64 nav,bool key_
         if(old!=fm_choice)draw_shop(g_ui);
         return;
     }
-    if(g_workspace_view==5){if(down&HidNpadButton_R)workspace_action(52);else if((down&HidNpadButton_A)||key_accept)workspace_action(53);else if(down&HidNpadButton_X)workspace_action(51);return;}
-    if(g_workspace_view==4){
-        int prev=g_workspace_selected;
-        if(nav&HidNpadButton_Left)g_workspace_selected=prev/3*3+(prev+2)%3;
-        if(nav&HidNpadButton_Right)g_workspace_selected=prev/3*3+(prev+1)%3;
-        if((nav&HidNpadButton_Up)||key_up)g_workspace_selected=(g_workspace_selected+3)%6;
-        if((nav&HidNpadButton_Down)||key_down)g_workspace_selected=(g_workspace_selected+3)%6;
-        if((down&HidNpadButton_A)||key_accept){ds_activate(10+g_workspace_selected);return;}
-        if(down&HidNpadButton_X){ds_activate(20);return;}
-        if(prev!=g_workspace_selected)draw_shop(g_ui);
+    if(g_workspace_view==3){
+        if(down&HidNpadButton_X){workspace_action(2);return;}
+        if((down&HidNpadButton_A)||key_accept){workspace_action(g_workspace_selected?2:1);return;}
+        if(nav&(HidNpadButton_Left|HidNpadButton_Right)){g_workspace_selected^=1;draw_shop(g_ui);}
+        if(down&HidNpadButton_Y)workspace_action(3);
+        return;
+    }
+    if(g_workspace_view==5||g_workspace_view==1){
+        bool marked=g_workspace_view==1;
+        if(down&HidNpadButton_X){workspace_open(marked?5:1);return;}
+        if(down&HidNpadButton_Y){workspace_action(marked?2:51);return;}
+        if((down&HidNpadButton_A)||key_accept){workspace_action(marked?1:g_workspace_selected?53:available_update_count()?52:51);return;}
+        if((nav&HidNpadButton_Up)||key_up){g_workspace_selected--;draw_shop(g_ui);}
+        if((nav&HidNpadButton_Down)||key_down){g_workspace_selected++;draw_shop(g_ui);}
         return;
     }
     if(g_workspace_view==2){
-        if(down&HidNpadButton_StickL){workspace_action(35);return;}
+        if(down&HidNpadButton_StickL){workspace_action(fm_split?35:24);return;}
+        if(down&(HidNpadButton_ZL|HidNpadButton_ZR)){
+            workspace_action(60+(g_settings.file_layout+((down&HidNpadButton_ZR)?1:3))%4);return;
+        }
         if(down&HidNpadButton_X){workspace_action(4000+g_workspace_selected);return;}
         if(down&HidNpadButton_Y){workspace_action(2000+g_workspace_selected);return;}
-        int step=fm_grid?2:1;
+        int step=fm_grid?4:1;
         int delta=(nav&HidNpadButton_Up)||key_up?-step:(nav&HidNpadButton_Down)||key_down?step:0;
         if(fm_grid&&(nav&HidNpadButton_Left))delta=-1;
         if(fm_grid&&(nav&HidNpadButton_Right))delta=1;
         if(delta){g_workspace_selected+=delta;fm_focus();draw_shop(g_ui);return;}
     }
-    if(down&HidNpadButton_L){workspace_open(g_workspace_view==1?3:g_workspace_view-1);return;}
-    if(down&HidNpadButton_R){workspace_open(g_workspace_view==3?1:g_workspace_view+1);return;}
-    if((down&HidNpadButton_A)||key_accept){workspace_action(1);return;}
-    if(down&HidNpadButton_X){workspace_action(2);return;}
-    if(down&HidNpadButton_Y){workspace_action(3);return;}
-    if(down&HidNpadButton_ZL){workspace_action(4);return;}
-    if(down&HidNpadButton_ZR){workspace_action(5);return;}
-    if(down&HidNpadButton_Minus){workspace_action(6);return;}
-    if((nav&HidNpadButton_Up)||key_up){g_workspace_selected--;draw_shop(g_ui);}
-    else if((nav&HidNpadButton_Down)||key_down){g_workspace_selected++;draw_shop(g_ui);}
+    if((down&HidNpadButton_A)||key_accept)workspace_action(fm_count?2000+g_workspace_selected:1);
 }
 
 static void activate_sidebar_index(int index) {
@@ -7170,7 +6983,7 @@ static void activate_sidebar_index(int index) {
         draw_shop(g_ui);
         return;
     }
-    if (index == SIDEBAR_NAV_WORKSPACE) {workspace_open(4);return;}
+    if (index == SIDEBAR_NAV_QUEUE) {workspace_open(1);return;}
     if(index==SIDEBAR_NAV_ICONS){
         if(g_manifest.count>ICON_LAZY_THRESHOLD&&g_network_ready){g_icon_load_all_screen=true;icon_prefetch_start(true);draw_icon_loading(g_ui,g_icon_prefetch.done,g_icon_prefetch.total,"Loading remaining icons...");}
         else {set_status("Icons are already loading in the background.");draw_shop(g_ui);}
@@ -7191,7 +7004,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
     const int visible = visible_count();
     switch (region->kind) {
         case TCH_LAYOUT:
-            if(region->index==7){g_sidebar_focus=true;g_sidebar_selected=SIDEBAR_NAV_VIEW;draw_shop(g_ui);return true;}
+            if(region->index==7){activate_sidebar_index(SIDEBAR_NAV_VIEW);return true;}
             if(region->index==4||region->index==5){
                 int delta=region->index==4?-1:1;
                 if(library_list6()){int n=LIST_VISIBLE_COUNT+delta*2;g_settings.list_rows=n<6?6:n>10?10:n;}
@@ -7200,14 +7013,14 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             }
             if(region->index==3){catalog_sync_request();draw_shop(g_ui);return true;}
             if(region->index==2){g_context_menu=true;g_sort_picker=true;g_sort_direct=true;g_sort_picker_selected=sort_option_index();draw_context(g_ui);return true;}
-            if(region->index==1){g_sidebar_focus=true;g_sidebar_selected=g_category==CAT_ALL?SIDEBAR_NAV_ALL:SIDEBAR_NAV_CATEGORY_FIRST+(g_category-CAT_SYSTEM);draw_shop(g_ui);return true;}
+            if(region->index==1){g_sidebar_focus=true;g_sidebar_selected=g_category==CAT_ALL?g_filter:SIDEBAR_NAV_CATEGORY_FIRST+(g_category-CAT_SYSTEM);draw_shop(g_ui);return true;}
             gallery_details=!gallery_details;g_sidebar_focus=false;
             g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;draw_shop(g_ui);return true;
         case TCH_NAV_PICK:
             if(region->index<0){g_sidebar_focus=false;draw_shop(g_ui);}
             else activate_sidebar_index(region->index);
             return true;
-        case TCH_WORKSPACE: g_sidebar_focus=false;workspace_open(4);return true;
+        case TCH_WORKSPACE: g_sidebar_focus=false;workspace_open(1);return true;
         case TCH_CATEGORY:
             g_show_transfer_panel = false;
             sidebar_set_focus(SIDEBAR_NAV_CATEGORY_FIRST + (region->index - CAT_SYSTEM));
@@ -7325,11 +7138,11 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             if(cm_confirm&&action!=30&&action!=31)return true;
             if(action==30||action==31){cm_confirm=false;if(action==31)cm_accept_change();}
             else if(action==0){g_show_transfer_panel=false;cm_confirm=false;cm_wait=-1;}
-            else if(action==1||action==2)cm_request(action-1);
+            else if(action==1||action==2){if(g_transfer_tab!=action-1||(!g_transfer_server&&!mtp_server_running()))cm_request(action-1);}
             else if(action==3){if(cm_wait!=-1){cm_wait=-1;set_status("Connection change cancelled.");}else cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);}
             else if(action==4){g_settings_screen=true;ds_advanced=false;g_setting_row=0;draw_settings(g_ui);return true;}
-            else if(action>=10&&action<=12)cm_section=action-10;
-            else if(action==14)cm_section=3;
+            else if(action>=10&&action<=12){cm_expanded=true;cm_section=action-10;}
+            else if(action==14){cm_expanded=true;cm_section=3;}
             else if(action==13)cm_expanded=!cm_expanded;
             else if(action==15){workspace_open(3);return true;}
             else if(action==20)(*pos)--;
@@ -7488,24 +7301,7 @@ static bool handle_versions_touch(const TouchRegion* region) {
     return true;
 }
 
-static void ds_setting(int i){
-    if(ds_theme_picker){
-        if(i>=100&&i<100+BUTTON_THEME_COUNT){ds_theme_focus=i-100;select_button_theme(ds_theme_focus);}
-        return;
-    }
-    if(i>=12&&i<=14){int old=g_settings.navigation_layout;g_settings.navigation_layout=i-12;char err[128]={0};
-        if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings.navigation_layout=old;set_status("Layout not saved: %s",err);}
-        draw_settings(g_ui);return;}
-    if(i==10){g_settings_screen=false;catalog_sync_request();draw_shop(g_ui);return;}
-    if(i==11){g_settings_screen=false;g_filter=FILTER_UPDATES;g_category=CAT_ALL;g_search[0]=0;g_selected=g_scroll_page=0;
-        g_sidebar_focus=false;invalidate_visible();clamp_selection();draw_shop(g_ui);return;}
-    if(i==8){ds_advanced=!ds_advanced;g_setting_row=0;draw_settings(g_ui);return;}
-    if(i==9 || (!ds_advanced&&i==3)){
-        g_settings_screen=false;cm_open(i==3,true);draw_shop(g_ui);return;
-    }
-    if(i<0||i>7)return;
-    g_setting_row=i;
-    if(!ds_advanced){
+static void ds_connection_option(int i){
         if(i==0||i==2){
             AppSettings old=g_settings;char err[128]={0};
             if(i==0){g_settings.wifi_auto=!g_settings.wifi_auto;if(g_settings.wifi_auto)g_settings.usb_auto=false;}
@@ -7530,45 +7326,87 @@ static void ds_setting(int i){
                     if(restart)ensure_transfer_server();
                 }
             }
-        }else if(i==4){ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;}
-        else if(i==5||i==7){g_settings_screen=false;workspace_open(i==5?2:3);return;}
-        else if(i==6){manual_self_update_check();return;}
-        draw_settings(g_ui);return;
-    }
-    switch(i){
-        case 0: edit_default_path();break;
-        case 1: edit_proxy();break;
-        case 2: ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;draw_settings(g_ui);break;
-        case 3: toggle_ignore_sha();break;
-        case 4: toggle_animations();break;
-        case 5: clear_catalog_cache();break;
-        case 6: manual_self_update_check();break;
-        case 7: toggle_transfer_server();draw_settings(g_ui);break;
-    }
+        }
+        draw_settings(g_ui);
 }
-static bool handle_settings_touch(const TouchRegion* region){
-    if(!region)return false;
-    if(ds_theme_picker && region->kind==TCH_SETTING_BACK){ds_theme_picker=false;draw_settings(g_ui);return true;}
-    if(region->kind==TCH_SETTING)ds_setting(region->index);
-    else if(region->kind==TCH_SETTING_REPOS){
-        g_settings_screen=false;g_repo_manager=true;g_repo_selected=g_repo_scroll=0;draw_repo_manager(g_ui);
-    }else if(ds_advanced)ds_setting(8);
-    else {g_ignore_b=true;g_settings_screen=false;draw_shop(g_ui);}
-    return true;
+static void ds_activate_row(int row){
+    ds_inside=true;g_setting_row=row;
+    if(!row){ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;draw_settings(g_ui);return;}
+    int i=row-1;
+    if(!ds_section){
+        if(i==0){g_list_view=!g_list_view;g_settings.list_view=g_list_view;gallery_details=false;}
+        if(i==1){toggle_animations();return;}
+        if(i==2)gallery_details=!gallery_details;
+        if(i==3)g_settings.gallery_rows=rows6()==4?2:rows6()+1;
+        if(i==4)orbit_layout((g_settings.file_layout+1)%4);
+        g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;clamp_selection();save_nav_state_now();
+    }else if(ds_section==1){
+        if(i>=3){g_settings_screen=false;cm_open(i==4,true);draw_shop(g_ui);return;}
+        ds_connection_option(i);return;
+    }else if(ds_section==2){
+        if(!i||i==4){g_settings_screen=false;workspace_open(i?1:2);return;}
+        if(i==1){edit_default_path();return;}
+        if(i==2)orbit_layout((g_settings.file_layout+1)%4);
+        if(i==3){clear_catalog_cache();return;}
+    }else if((ds_section==3&&i==3)||(ds_section==4&&i==4)){
+        g_settings_screen=false;g_repo_manager=true;g_repo_selected=g_repo_scroll=0;draw_repo_manager(g_ui);return;
+    }else if(ds_section==3){
+        if(!i){manual_self_update_check();return;}
+        g_settings_screen=false;
+        if(i==1){workspace_open(5);return;}
+        if(i==2){catalog_sync_request();draw_shop(g_ui);return;}
+        activate_sidebar_index(SIDEBAR_NAV_ICONS);return;
+    }else{
+        if(!i){g_settings_screen=false;workspace_open(3);return;}
+        if(i==1){g_settings_screen=false;log_from_repo=false;g_log_screen=true;g_log_scroll=100000;draw_log_screen(g_ui);return;}
+        if(i==2){edit_proxy();return;}
+        if(i==3){toggle_ignore_sha();return;}
+    }
+    draw_settings(g_ui);
 }
-
+static void ds_input(const TouchRegion*r,u64 down,u64 nav){
+    int i=r&&r->kind==TCH_SETTING?r->index:-1;
+    bool back=(down&HidNpadButton_B)||(r&&r->kind==TCH_SETTING_BACK);
+    int dx=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:0;
+    int dy=(nav&HidNpadButton_Down)?1:(nav&HidNpadButton_Up)?-1:0;
+    if(ds_theme_picker){
+        if(back)ds_theme_picker=false;
+        else if(i>=100||(down&HidNpadButton_A)){
+            ds_theme_picker=false;select_button_theme(i>=100?i-100:ds_theme_focus);return;
+        }else if(i==90||i==91||(down&(HidNpadButton_ZL|HidNpadButton_ZR))){
+            int n=(BUTTON_THEME_COUNT+5)/6;
+            ds_theme_focus=(ds_theme_focus/6+n+((i==90||(down&HidNpadButton_ZL))?-1:1))%n*6;
+        }else if(dx||dy)ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT+dx+3*dy)%BUTTON_THEME_COUNT;
+        else return;
+    }else if(i>=20&&i<25){ds_section=i-20;ds_inside=false;g_setting_row=0;}
+    else if(i>=30&&i<=35){ds_activate_row(i-30);return;}
+    else if(back){
+        if(!ds_inside){g_settings_screen=false;draw_shop(g_ui);return;}
+        ds_inside=false;
+    }else if(down&HidNpadButton_X){ds_activate_row(0);return;}
+    else if(dx<0)ds_inside=false;
+    else if(dx>0||((down&HidNpadButton_A)&&!ds_inside)){ds_inside=true;g_setting_row=0;}
+    else if(down&HidNpadButton_A){ds_activate_row(g_setting_row);return;}
+    else if(dy){
+        if(ds_inside)g_setting_row=(g_setting_row+dy+6)%6;
+        else ds_section=(ds_section+dy+5)%5;
+    }else return;
+    draw_settings(g_ui);
+}
 static bool handle_log_touch(const TouchRegion* region) {
     if (!region)
         return false;
-    if (region->kind == TCH_REPO_DELETE_LOG) {
+    if(region->kind==TCH_REPO_BACK&&region->index){
+        g_log_scroll+=region->index==1?-1:1;draw_log_screen(g_ui);
+    }else if (region->kind == TCH_REPO_DELETE_LOG) {
         clear_logs();
         g_log_scroll = 100000;
         draw_log_screen(g_ui);
     } else {
         g_ignore_b = true;
         g_log_screen = false;
-        g_repo_manager = true;
-        draw_repo_manager(g_ui);
+        g_repo_manager=log_from_repo;
+        if(log_from_repo)draw_repo_manager(g_ui);else workspace_open(3);
     }
     return true;
 }
@@ -7594,7 +7432,7 @@ static bool handle_repo_touch(const TouchRegion* region) {
         add_suggested_repos();
         g_return_to_repos = false;
     } else if (region->kind == TCH_REPO_DELETE_LOG) {
-        g_log_screen = true;
+        log_from_repo=true;g_log_screen = true;
         g_log_scroll = 100000; /* draw_log_screen clamps to the last page. */
         draw_log_screen(g_ui);
     } else if (region->kind == TCH_FOOTER_SYNC) {
@@ -7832,6 +7670,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if(!g_screen_off)ui_orbit_tick(&ui);
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);
         if (g_remote_buttons_down) { down |= g_remote_buttons_down; g_remote_buttons_down = 0; }
@@ -7971,7 +7810,7 @@ int main(int argc, char** argv) {
         {
             int sync_result = 0;
             char sync_error[256] = "";
-            if (!touch_tap && !g_touch_down && !g_scroll_settling && !primary_menu && !g_sidebar_focus &&
+            if (!touch_tap && !g_touch_down && !g_scroll_settling && !g_sidebar_focus &&
                 !g_confirm_action && !g_context_menu && !g_versions_screen && !g_batch_active &&
                 !g_settings_screen && !g_repo_manager && !g_log_screen && (!g_workspace_view || (g_workspace_view==5&&!g_update_all_pending)) &&
                 catalog_sync_pending() && !catalog_sync_active() && !mtp_server_running() &&
@@ -8031,7 +7870,7 @@ int main(int argc, char** argv) {
                 if (g_show_transfer_panel) draw_shop(&ui);
             } else startup_handled = true;
         }
-        if (!self_update_checked && !g_touch_down && !g_scroll_settling && !primary_menu && g_network_ready && now_tick >= self_update_check_at &&
+        if (!self_update_checked && !g_touch_down && !g_scroll_settling && g_network_ready && now_tick >= self_update_check_at &&
             !g_catalog_sync.running && !mtp_server_running() && !g_workspace_view && !g_show_transfer_panel &&
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
             !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
@@ -8047,7 +7886,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !primary_menu && !g_show_transfer_panel && !mtp_server_running() && !g_workspace_view &&
+        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && !g_workspace_view &&
             g_network_ready && !g_catalog_sync.running && !g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
@@ -8068,9 +7907,9 @@ int main(int argc, char** argv) {
         }
 
         bool frame_changed = false;
-        if (!g_show_transfer_panel && !g_settings_screen && icon_prefetch_take_redraw() && !g_touch_down)
+        if (!g_show_transfer_panel && !g_settings_screen && !g_repo_manager && !g_log_screen && !g_context_menu && !g_versions_screen && !g_confirm_action && !g_workspace_view && icon_prefetch_take_redraw() && !g_touch_down)
             draw_shop(&ui);
-        if (!g_show_transfer_panel && !g_sidebar_focus && !g_workspace_view && !g_settings_screen && tick_scroll_inertia(frame_dt_ms, &frame_changed))
+        if (!g_show_transfer_panel && !g_sidebar_focus && !g_workspace_view && !g_settings_screen && !g_log_screen && !g_repo_manager && !g_versions_screen && !g_confirm_action && !g_context_menu && tick_scroll_inertia(frame_dt_ms, &frame_changed))
             draw_shop(&ui);
         (void)frame_changed;
 
@@ -8125,6 +7964,24 @@ int main(int argc, char** argv) {
             if(focus_consume){
                 memcpy(g_previous_keys,keyboard.keys,sizeof(g_previous_keys));
                 continue;
+            }
+        }
+
+        /* Dispatch the rail before any page-specific handler can consume the event. */
+        if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus){
+            if(touch_region&&touch_region->kind==TCH_PRIMARY&&touch_region->index>=11){
+                int code=touch_region->index;
+                if(g_log_screen&&code!=12)code=12;
+                down|=code==11?HidNpadButton_X:code==12?HidNpadButton_B:HidNpadButton_A;
+                touch_region=NULL;
+            }
+            if(!touch_region&&!g_repo_manager&&!g_versions_screen&&!g_log_screen&&(down&(HidNpadButton_L|HidNpadButton_R))){
+                int page=g_settings_screen?3:g_show_transfer_panel?1:g_workspace_view==2?2:g_workspace_view==3?10:g_workspace_view?4:0;
+                tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page(page,(down&HidNpadButton_R)?1:-1)};
+                touch_region=&tap_snapshot;
+            }
+            if(touch_region&&handle_primary_touch(touch_region)){
+                memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
             }
         }
 
@@ -8271,41 +8128,10 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if(primary_menu&&!g_confirm_action&&!g_context_menu){
-            if(touch_region&&touch_region->kind==TCH_PRIMARY)handle_primary_touch(touch_region);
-            else if((down&HidNpadButton_B)||key_exit){TouchRegion close={.kind=TCH_PRIMARY,.index=-1};handle_primary_touch(&close);}
-            else if((down&HidNpadButton_A)||key_accept){int actions[]={3,4,7,8,9};TouchRegion choose={.kind=TCH_PRIMARY,.index=actions[primary_menu_choice]};handle_primary_touch(&choose);}
-            else if((nav&(HidNpadButton_Up|HidNpadButton_Down))||key_up||key_down){
-                primary_menu_choice=(primary_menu_choice+(((nav&HidNpadButton_Up)||key_up)?4:1))%5;
-                if(g_settings_screen)draw_settings(&ui);else draw_shop(&ui);
-            }
-            memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
-        }
-        if (g_settings_screen) {
-            if(ds_theme_picker){
-                if(touch_region)handle_settings_touch(touch_region);
-                else if((down&(HidNpadButton_B|HidNpadButton_ZL))||key_exit){ds_theme_picker=false;draw_settings(&ui);}
-                else if((nav&HidNpadButton_Left)||key_left){ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT-1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
-                else if((nav&HidNpadButton_Right)||key_right){ds_theme_focus=(ds_theme_focus+1)%BUTTON_THEME_COUNT;draw_settings(&ui);}
-                else if((nav&HidNpadButton_Up)||key_up||(nav&HidNpadButton_Down)||key_down){ds_theme_focus=(ds_theme_focus+(((nav&HidNpadButton_Up)||key_up)?BUTTON_THEME_COUNT-5:5))%BUTTON_THEME_COUNT;draw_settings(&ui);}
-                else if((down&HidNpadButton_A)||key_accept)select_button_theme(ds_theme_focus);
-                memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
-            }
-            if(touch_region&&touch_region->kind==TCH_PRIMARY)handle_primary_touch(touch_region);
-            else if(touch_region)handle_settings_touch(touch_region);
-            else if((down&(HidNpadButton_B|HidNpadButton_ZL))||key_exit){
-                if(primary_menu){primary_menu=false;draw_settings(&ui);continue;}
-                TouchRegion back={.kind=TCH_SETTING_BACK};handle_settings_touch(&back);
-            }else if((down&HidNpadButton_ZR)||key_manager){
-                TouchRegion repos={.kind=TCH_SETTING_REPOS};handle_settings_touch(&repos);
-            }else if((nav&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right){g_setting_row=(g_setting_row+4)%8;draw_settings(&ui);}
-            else if((nav&HidNpadButton_Up)||key_up){g_setting_row=(g_setting_row+7)%8;draw_settings(&ui);}
-            else if((nav&HidNpadButton_Down)||key_down){g_setting_row=(g_setting_row+1)%8;draw_settings(&ui);}
-            else if((down&HidNpadButton_A)||key_accept)ds_setting(g_setting_row);
-            else if(ds_advanced&&g_setting_row==2&&((down&(HidNpadButton_Left|HidNpadButton_Right))||key_left||key_right))
-                {ds_theme_picker=true;ds_theme_focus=g_settings.button_theme;draw_settings(&ui);}
-            else if(down&HidNpadButton_X)ds_setting(8);
-            else if(down&HidNpadButton_L)ds_setting(12+(g_settings.navigation_layout+1)%3);
+        if(g_settings_screen){
+            ds_input(touch_region,down|(key_accept?HidNpadButton_A:0)|(key_exit?HidNpadButton_B:0),
+                nav|(key_up?HidNpadButton_Up:0)|(key_down?HidNpadButton_Down:0)|
+                (key_left?HidNpadButton_Left:0)|(key_right?HidNpadButton_Right:0));
             memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);
             continue;
         }
@@ -8319,8 +8145,8 @@ int main(int argc, char** argv) {
             if ((down & HidNpadButton_B) || key_exit) {
                 g_ignore_b = true;
                 g_log_screen = false;
-                g_repo_manager = true;
-                draw_repo_manager(&ui);
+                g_repo_manager=log_from_repo;
+                if(log_from_repo)draw_repo_manager(&ui);else workspace_open(3);
             } else if ((down & HidNpadButton_X) || key_context) {
                 clear_logs();
                 g_log_scroll = 100000;
@@ -8380,7 +8206,7 @@ int main(int argc, char** argv) {
             } else if ((down & HidNpadButton_A) || key_accept) {
                 request_repo_action();
             } else if ((down & HidNpadButton_X) || key_refresh) {
-                g_log_screen = true;
+                log_from_repo=true;g_log_screen = true;
                 g_log_scroll = 100000;
                 draw_log_screen(&ui);
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
@@ -8404,14 +8230,10 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if (touch_region && touch_region->kind==TCH_PRIMARY && !g_confirm_action && !g_context_menu &&
-            !g_versions_screen && !g_repo_manager && !g_log_screen && !cm_confirm && !fm_confirm && !fm_menu) {
-            handle_primary_touch(touch_region);memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
-        }
         if (g_workspace_view) {
             workspace_input(touch_region,down,nav,key_up,key_down,key_accept,key_exit,frame_dt_ms);
             memcpy(g_previous_keys,keyboard.keys,sizeof(g_previous_keys));
-            svcSleepThread(16000000ULL);continue;
+            svcSleepThread(1000000ULL);continue;
         }
         {
             const int drag_dy = g_show_transfer_panel?0:touch_take_drag_dy();
@@ -8452,15 +8274,28 @@ int main(int argc, char** argv) {
                 memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);svcSleepThread(16000000ULL);continue;
             }
             if(down&HidNpadButton_Plus)break;
-            if((b_down&&!swallow_b)||key_exit||(down&HidNpadButton_L)){
+            if(((b_down&&!swallow_b)||key_exit)&&cm_expanded){
+                cm_expanded=false;cm_section=0;draw_shop(&ui);memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
+            }
+            if((b_down&&!swallow_b)||key_exit){
                 g_show_transfer_panel=false;cm_wait=-1;g_ignore_b=b_down;draw_shop(&ui);memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
             }
-            if(down&(HidNpadButton_ZL|HidNpadButton_ZR|HidNpadButton_Left|HidNpadButton_Right)){cm_request(1-g_transfer_tab);tchanged=true;}
-            if((down&HidNpadButton_A)||key_accept){cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);tchanged=true;}
-            if(down&HidNpadButton_X){cm_request(g_transfer_server?-2:0);tchanged=true;}
-            if(down&HidNpadButton_Y){cm_request(mtp_server_running()?-2:1);tchanged=true;}
-            if(down&HidNpadButton_R){cm_section=(cm_section+1)%4;tchanged=true;}
-            if(down&HidNpadButton_StickR){cm_expanded=!cm_expanded;tchanged=true;}
+            if(down&(HidNpadButton_ZL|HidNpadButton_ZR)){
+                cm_request(1-g_transfer_tab);tchanged=true;
+            }
+            if(down&(HidNpadButton_Left|HidNpadButton_Right)){
+                if(cm_expanded)cm_section=(cm_section+((down&HidNpadButton_Right)?1:3))%4;
+                else cm_request(1-g_transfer_tab);
+                tchanged=true;
+            }
+            if((down&HidNpadButton_A)||key_accept){
+                if(cm_expanded)cm_expanded=false;
+                else if(cm_wait!=-1)cm_wait=-1;
+                else cm_request((g_transfer_server||mtp_server_running())?-2:g_transfer_tab);
+                tchanged=true;
+            }
+            if(down&(HidNpadButton_X|HidNpadButton_StickR)){cm_expanded=!cm_expanded;cm_section=0;tchanged=true;}
+            if(down&HidNpadButton_Y){cm_section=cm_expanded?(cm_section+1)%4:1;cm_expanded=true;tchanged=true;}
             if(down&HidNpadButton_Minus){g_screen_off_requested=true;memset(g_previous_keys,0,sizeof g_previous_keys);continue;}
             int*scroll=&cm_scroll[g_transfer_tab][cm_section];
             /* Left stick also scrolls the transfer list (edge + hold repeat). */
@@ -8487,10 +8322,7 @@ int main(int argc, char** argv) {
             {
                 static int touch_accum = 0;
                 if (g_touch_down && g_touch_start_y>=cm_list_y && !cm_confirm) {
-                    if(g_touch_start_x>=1185&&g_touch_start_y>=cm_list_y+36&&g_touch_start_y<612&&g_touch_moved){
-                        int track_h=654-cm_list_y-72;if(track_h<10)track_h=10;
-                        *scroll=(g_touch_last_y-cm_list_y-36)*cm_max_scroll/track_h;touch_accum=0;touch_take_drag_dy();tchanged=true;
-                    }else touch_accum += touch_take_drag_dy();
+                    touch_accum += touch_take_drag_dy();
                     if(g_touch_moved)touch_mark_handled();
                     while (touch_accum >= 34) {
                         if ((*scroll) > 0) (*scroll)--;
@@ -8520,21 +8352,20 @@ int main(int argc, char** argv) {
                 draw_shop(&ui);
             }
             consoleUpdate(NULL);
-            svcSleepThread(16000000ULL);
+            svcSleepThread(1000000ULL);
             memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
             continue;
         }
 
         if(g_sidebar_focus){
-            bool changed=false;
-            if((nav&HidNpadButton_Up)||key_up){g_sidebar_selected=(g_sidebar_selected+SIDEBAR_NAV_COUNT-2)%SIDEBAR_NAV_COUNT;changed=true;}
-            if((nav&HidNpadButton_Down)||key_down){g_sidebar_selected=(g_sidebar_selected+2)%SIDEBAR_NAV_COUNT;changed=true;}
-            if((nav&HidNpadButton_Left)||key_left){g_sidebar_selected=(g_sidebar_selected+SIDEBAR_NAV_COUNT-1)%SIDEBAR_NAV_COUNT;changed=true;}
-            if((nav&HidNpadButton_Right)||key_right){g_sidebar_selected=(g_sidebar_selected+1)%SIDEBAR_NAV_COUNT;changed=true;}
+            int dx=(nav&HidNpadButton_Right)||key_right?1:(nav&HidNpadButton_Left)||key_left?-1:0;
+            int dy=(nav&HidNpadButton_Down)||key_down?1:(nav&HidNpadButton_Up)||key_up?-1:0;
             if((down&HidNpadButton_A)||key_accept)activate_sidebar_index(g_sidebar_selected);
-            else if((b_down&&!swallow_b)||key_exit){g_sidebar_focus=false;changed=true;}
-            else if(down&HidNpadButton_L){open_transfer_panel(g_transfer_tab);changed=true;}
-            if(changed)draw_shop(&ui);
+            else if((b_down&&!swallow_b)||key_exit||(down&HidNpadButton_X)||key_context){
+                g_sidebar_focus=false;draw_shop(&ui);
+            }else if(dx||dy){
+                g_sidebar_selected=orbit_filter_move(g_sidebar_selected,dx,dy);draw_shop(&ui);
+            }
             memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
         }
         if ((b_down && !swallow_b) || key_exit){
@@ -8644,6 +8475,11 @@ int main(int argc, char** argv) {
                 changed = true;
             }
         } else if ((down & HidNpadButton_X) || key_context) {
+            TouchRegion filters={.kind=TCH_LAYOUT,.index=1};
+            handle_shop_touch(&filters,0,0);
+            memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);
+            continue;
+        } else if (down & HidNpadButton_ZR) {
             if (visible_count()) {
                 g_context_menu = true;
                 g_context_selected = 0;
@@ -8651,7 +8487,7 @@ int main(int argc, char** argv) {
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
                 continue;
             }
-        } else if ((down & HidNpadButton_ZR) || key_delete) {
+        } else if (key_delete) {
             HbPackage* package = visible_package(g_selected);
             if (package) {
                 request_delete_package(package);
@@ -8672,14 +8508,8 @@ int main(int argc, char** argv) {
                 toggle_mark(package);
                 changed = true;
             }
-        } else if ((down & HidNpadButton_L) || key_test) {
-            if(g_show_transfer_panel)g_show_transfer_panel=false;
-            else open_transfer_panel(g_transfer_tab);
-            changed = true;
-        } else if (down & HidNpadButton_R) {
-            request_update_all();
-            memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
-            continue;
+        } else if (key_test) {
+            open_transfer_panel(g_transfer_tab);changed=true;
         } else if ((down & HidNpadButton_A) || key_accept) {
             if (g_sidebar_focus) {
                 activate_sidebar_index(g_sidebar_selected);

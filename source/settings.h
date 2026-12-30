@@ -27,6 +27,7 @@ typedef struct {
     int button_theme;
     int list_view;
     int gallery_rows, list_rows;
+    int file_layout;
     int navigation_layout; /* 0 = Compact C, 1 = Top A, 2 = Dock B */
     bool ignore_sha;
     bool animations;

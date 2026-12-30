@@ -85,6 +85,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"downloadProxy\": ");
     write_json_string(file, settings->download_proxy);
     fprintf(file, ",\n  \"themePickerVersion\": 1,\n  \"lanPasswordVersion\": 1");
+    fprintf(file, ",\n  \"fileLayout\": %d", settings->file_layout);
     fprintf(file, ",\n  \"navigationLayout\": %d", settings->navigation_layout);
     fprintf(file, ",\n  \"galleryRows\": %d,\n  \"listRows\": %d", settings->gallery_rows, settings->list_rows);
     fprintf(file, ",\n  \"wifiAuto\": %d,\n  \"usbAuto\": %d,\n  \"wifiPassword\": %d", settings->wifi_auto, settings->usb_auto, settings->wifi_password);
@@ -285,6 +286,8 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
                 settings->wifi_password = number != 0;
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
+            } else if(key_length==10&&!memcmp(key_text,"fileLayout",10)){
+                if(number>=0&&number<4)settings->file_layout=number;
             } else if(key_length==16&&!memcmp(key_text,"navigationLayout",16)){
                 if(number>=0&&number<=2)settings->navigation_layout=number;
             } else if(key_length==11&&!memcmp(key_text,"galleryRows",11)){

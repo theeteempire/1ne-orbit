@@ -484,7 +484,43 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
     return 0;
 }
 
+/* Cache only the arriving view. A new draw supersedes an unfinished animation.
+ * Frame pacing is a ceiling, independent of the display's presentation interval. */
+static struct { int page; bool capture,playing; double start,last; u32*image; } motion={.page=-1};
+void ui_orbit_enter(int page,bool enabled){
+    motion.capture=enabled&&motion.page>=0&&motion.page!=page;
+    motion.page=page;
+}
+static void orbit_blit(Ui*ui,double progress){
+    double t=1.-progress;
+    int offset=(int)(8*t*t*t+0.5);
+    int alpha=(int)(256-88*t*t*t);
+    for(int y=0;y<UI_HEIGHT;y++){
+        u32*dst=ui->pixels+y*(ui->stride/4);
+        const u32*src=motion.image+y*UI_WIDTH;
+        memcpy(dst,src,90*sizeof(u32));
+        if(alpha==256){memcpy(dst+90,src+90,(UI_WIDTH-90)*sizeof(u32));continue;}
+        for(int x=90;x<UI_WIDTH;x++){
+            u32 c=src[x<90+offset?90:x-offset];
+            dst[x]=0xff000000u|((((c&0xff00ffu)*alpha)>>8)&0xff00ffu)|((((c&0xff00u)*alpha)>>8)&0xff00u);
+        }
+    }
+}
+void ui_orbit_tick(Ui*ui){
+    if(!motion.playing||ui->active)return;
+    double now=monotonic_ms();
+    if(now-motion.last<1000./120.)return;
+    ui->pixels=framebufferBegin(&ui->framebuffer,&ui->stride);
+    if(!ui->pixels){motion.playing=false;return;}
+    motion.last=monotonic_ms();
+    double t=(motion.last-motion.start)/190.;
+    if(t>=1.){t=1.;motion.playing=false;}
+    orbit_blit(ui,t);
+    framebufferEnd(&ui->framebuffer);
+}
+
 void ui_exit(Ui* ui) {
+    free(motion.image);motion.image=NULL;motion.playing=false;
     for(int i=0;i<2;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
     if (ui->framebuffer_open) {
         framebufferClose(&ui->framebuffer);
@@ -532,6 +568,7 @@ void ui_clip_clear(Ui* ui) {
 }
 
 void ui_begin(Ui* ui) {
+    motion.capture=motion.playing=false;
     ui->frame_start_ms = monotonic_ms();
     ui->pixels = framebufferBegin(&ui->framebuffer, &ui->stride);
     ui->active = ui->pixels != NULL;
@@ -540,6 +577,16 @@ void ui_begin(Ui* ui) {
 
 void ui_end(Ui* ui) {
     if (ui->active) {
+        if(motion.capture){
+            if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
+            if(motion.image){
+                for(int y=0;y<UI_HEIGHT;y++)
+                    memcpy(motion.image+y*UI_WIDTH,ui->pixels+y*(ui->stride/4),UI_WIDTH*sizeof(u32));
+                motion.start=motion.last=monotonic_ms();
+                motion.playing=true;
+                orbit_blit(ui,0.);
+            }
+        }
         framebufferEnd(&ui->framebuffer);
         ui->active = false;
     }

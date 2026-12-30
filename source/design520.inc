@@ -1,102 +1,91 @@
-/* Native 1280x720 touch surfaces. Icons use a shared 32 px coordinate system. */
-#define DS_BG COLOR_BACKGROUND
-#define DS_TILE COLOR_PANEL
-#define DS_HI COLOR_CARD_HOVER
-#define DS_WHITE RGBA8(241,246,254,255)
-#define DS_DIM COLOR_MUTED
-#define DS_BLUE COLOR_ACCENT
-#define DS_GOLD RGBA8(255,199,61,255)
-#define DS_GREEN RGBA8(74,219,147,255)
-static void ds_right(Ui* u,int x,int y,const char* s,int sz,u32 c){
-    ui_text(u,x-ui_text_width(u,s,sz),y,s,sz,c);
+/* Orbit preferences. Rail and page controls use the same hit regions as the controller. */
+static bool ds_advanced,ds_theme_picker,ds_inside;
+static int ds_theme_focus,ds_section;
+static const char*orbit_layouts[]={"Compact","Details","Grid","Split"};
+static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced"};
+static const char*ds_labels[][5]={
+    {"Display mode","Interface motion","Show app details","Grid density","File layout"},
+    {"Start Wi-Fi automatically","Require pairing code","Start USB automatically","Wi-Fi transfers","USB transfers"},
+    {"File manager","Default install folder","File layout","Clear catalog cache","Install queue"},
+    {"Check AllNROStore","Application updates","Refresh catalog","Repositories","Download icons"},
+    {"Diagnostics","Connection log","Download proxy","Ignore SHA mismatch","Repositories"}
+};
+static void orbit_layout(int mode){
+    int old=g_settings.file_layout;
+    g_settings.file_layout=mode;
+    char err[128]={0};
+    if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){
+        g_settings.file_layout=old;set_status("Layout not saved: %s",err);
+    }
 }
-static bool ds_advanced,ds_theme_picker;
-static int ds_theme_focus;
-static void ds_draw_themes(Ui* u){
-    ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
-    ui_text(u,40,25,"<  Appearance",32,DS_WHITE);
-    ui_text(u,42,73,"Select a theme to preview and apply it immediately.",18,DS_DIM);
-    touch_add(24,7,310,55,TCH_SETTING_BACK,0);
-    for(int i=0;i<BUTTON_THEME_COUNT;i++){
-        int x=36+(i%5)*244,y=107+(i/5)*175;
+static const char*orbit_theme(int i){return i?button_theme_name(i):"Orbit Blue";}
+static void ds_draw_themes(Ui*u){
+    orbit_shell(u,4,"Settings","Appearance   /   Color theme");
+    touch_add(124,48,380,42,TCH_SETTING_BACK,0);
+    int first=ds_theme_focus/6*6;
+    for(int i=first;i<first+6&&i<BUTTON_THEME_COUNT;i++){
+        int j=i-first,x=124+j%3*378,y=108+j/3*270;
         const UiThemePreset*p=&kUiThemes[theme_palette(i)];
-        const ButtonTheme*b=&kButtonThemes[i];
-        glass6(u,x,y,230,164,16,p->bg_alt,p->bg);
-        ui_rect_rounded_outline(u,x,y,230,164,16,i==ds_theme_focus?3:1,i==ds_theme_focus?p->accent:p->outline);
-        ui_rect_rounded(u,x+10,y+11,210,91,9,p->panel);
-        for(int j=0;j<3;j++)ui_rect_rounded(u,x+19+j*43,y+18,36,6,3,j?p->muted:p->accent);
-        int rows=rows6(),h=64/rows;
-        for(int j=0;j<rows*3;j++){
-            int cx=x+17+(j%3)*66,cy=y+30+j/3*h;
-            ui_rect_rounded(u,cx,cy,62,h-2,4,p->card_hover);
-            ui_rect_rounded(u,cx+3,cy+2,h-6,h-6,3,p->accent_dim);
-            ui_rect_rounded(u,cx+33,cy+h-9,24,5,2,b->colors[j%b->count]);
+        orbit_panel(u,x,y,362,247,18,i==ds_theme_focus);
+        ui_fill_gradient(u,x+16,y+16,330,160,14,p->accent,p->bg);
+        ui_rect_rounded(u,x+34,y+33,293,124,11,RGBA8(6,15,32,205));
+        for(int k=0;k<6;k++){
+            int xx=x+48+k%3*90,yy=y+49+k/3*49;
+            ui_rect_rounded(u,xx,yy,82,42,7,p->card_hover);
+            ui_rect_rounded(u,xx+8,yy+11,20,20,6,p->accent);
+            ui_rect(u,xx+37,yy+14,35,3,ORBIT_W);
+            ui_rect(u,xx+37,yy+24,24,3,ORBIT_M);
         }
-        for(int j=0;j<b->count;j++)ui_rect_rounded(u,x+15+j*32,y+110,27,9,4,b->colors[j]);
-        ui_text_truncated(u,x+15,y+130,b->name,17,DS_WHITE,168);
-        if(i==g_settings.button_theme)ds_icon(u,x+184,y+119,21,p->accent);
-        touch_add(x,y,230,164,TCH_SETTING,100+i);
+        ui_text_truncated(u,x+22,y+196,orbit_theme(i),23,ORBIT_W,288);
+        if(i==g_settings.button_theme)orbit_icon(u,x+309,y+196,10,ORBIT_G);
+        touch_add(x,y,362,247,TCH_SETTING,100+i);
     }
-    ui_text_truncated(u,42,625,g_status,16,DS_DIM,1180);
-    ui_rect_rounded(u,36,659,1208,46,10,DS_TILE);
-    ui_text(u,54,672,"B  Back     D-pad  Browse     A  Apply     Touch  Apply",17,DS_WHITE);
-    touch_add(36,659,190,46,TCH_SETTING_BACK,0);
-    ui_end(u);
+    orbit_control(u,507,663,96,"Prev",false,TCH_SETTING,90);
+    orbit_control(u,616,663,96,"Next",false,TCH_SETTING,91);
 }
-static void draw_settings(Ui* u){
+static void draw_settings(Ui*u){
     if(!u)return;
-    if(ds_theme_picker){ds_draw_themes(u);return;}
-    const char* names[]={"Wi-Fi Transfer","Password protection","USB Auto Connect","Turbo Transfer","Appearance","Storage","Updates","Performance"};
-    const char* subs[]={"Port 7777   /   Auto start","Optional pairing for LAN access","Start USB on launch","Large files   /   USB controls","Choose a theme / visual previews","SD card, cache and downloads","Catalog and application updates","Diagnostics and transfer counters"};
-    int icons[]={2,8,7,3,6,1,13,4};
-    const char* advanced[]={"Default install path","Download proxy","Button theme","Ignore SHA-256 mismatch","Animations","Clear catalog cache","Check for updates","Wi-Fi service"};
-    const char* info[]={g_settings.default_install_path,g_settings.download_proxy[0]?g_settings.download_proxy:"Direct",button_theme_name(g_settings.button_theme),"Dangerous if enabled","Interface motion","Refresh downloaded manifests",APP_VERSION,"Start or stop port 7777"};
-    bool states[]={g_settings.wifi_auto,!ds_guest,g_settings.usb_auto,g_settings.ignore_sha,g_settings.animations,false,false,g_transfer_server!=NULL};
-    ui_begin(u);touch_targets_clear();ui_clear(u,DS_BG);
-    primary_header(u,3);
-    glass6(u,32,87,334,535,24,DS_HI,DS_TILE);
-    ui_text(u,56,107,"Appearance",25,DS_WHITE);
-    const char* nav_names[]={"C  Compact command bar","A  Top rail","B  Bottom dock"};
-    for(int i=0;i<3;i++){
-        int y=146+i*39;glass6(u,53,y,292,35,10,g_settings.navigation_layout==i?COLOR_ACCENT_DIM:DS_HI,DS_TILE);
-        ui_text_truncated(u,64,y+9,nav_names[i],15,DS_WHITE,245);
-        if(g_settings.navigation_layout==i)ui_circle(u,325,y+17,5,DS_BLUE);
-        touch_add(53,y,292,35,TCH_SETTING,12+i);
+    ui_begin(u);touch_targets_clear();
+    if(ds_theme_picker){ds_draw_themes(u);ui_end(u);return;}
+    orbit_shell(u,4,"Settings","Appearance and device preferences");
+    orbit_panel(u,124,104,354,531,18,false);
+    const int icons[]={9,1,2,3,4};
+    for(int i=0;i<5;i++){
+        int y=127+i*65;
+        if(i==ds_section)ui_rect_rounded(u,140,y,322,61,13,RGBA8(22,67,118,255));
+        orbit_icon(u,164,y+18,icons[i],i==ds_section?ORBIT_B:ORBIT_M);
+        ui_text(u,210,y+18,ds_titles[i],21,ORBIT_W);
+        touch_add(140,y,322,61,TCH_SETTING,20+i);
     }
-    ui_text(u,56,274,"AllNROStore  " APP_VERSION,20,DS_WHITE);
-    char summary[96];snprintf(summary,sizeof summary,"%d catalog entries",g_manifest.count);
-    ui_text(u,56,301,summary,16,DS_DIM);
-    const char* actions[]={"Check store version","Refresh catalog","View app updates"};
-    for(int j=0;j<3;j++){
-        int y=342+j*70;
-        draw_pill(u,53,y,292,56,j?DS_HI:DS_BLUE,j?DS_TILE:DS_BLUE,actions[j],17,j?DS_WHITE:pill_text_color(DS_BLUE,DS_BLUE));
-        touch_add(53,y,292,56,TCH_SETTING,j?9+j:6);
+    ui_orbit_art(u,503,104,739,157,20,1,COLOR_ACCENT_DIM,COLOR_PANEL);
+    ui_text_truncated(u,529,137,ds_section?ds_titles[ds_section]:orbit_theme(g_settings.button_theme),32,ORBIT_W,415);
+    orbit_control(u,530,194,163,"Change theme",ds_inside&&!g_setting_row,TCH_SETTING,30);
+    char density[48];
+    snprintf(density,sizeof density,"3 × %d",rows6());
+    for(int i=0;i<5;i++){
+        int y=274+72*i;
+        const char*value=NULL;
+        int toggle=-1;
+        if(!ds_section){
+            if(i==0)value=g_list_view?"List":"Automatic";
+            if(i==1)toggle=g_settings.animations;
+            if(i==2)toggle=gallery_details;
+            if(i==3)value=density;
+            if(i==4)value=orbit_layouts[g_settings.file_layout];
+        }else if(ds_section==1&&i<3)toggle=i==0?g_settings.wifi_auto:i==1?g_settings.wifi_password:g_settings.usb_auto;
+        else if(ds_section==2&&i==2)value=orbit_layouts[g_settings.file_layout];
+        else if(ds_section==3&&!i)value=APP_VERSION;
+        else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
+        orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);
+        ui_text(u,531,y+20,ds_labels[ds_section][i],21,ORBIT_W);
+        if(toggle>=0){
+            ui_rect_rounded(u,1147,y+17,63,32,16,toggle?ORBIT_B:RGBA8(53,71,99,255));
+            ui_circle(u,toggle?1193:1163,y+33,12,ORBIT_W);
+        }else{
+            if(value)ui_text_truncated(u,1063,y+21,value,18,ORBIT_B,120);
+            orbit_icon(u,1187,y+21,11,ORBIT_M);
+        }
+        touch_add(503,y,739,65,TCH_SETTING,31+i);
     }
-    ui_text(u,56,577,catalog_sync_active()?"Sync in progress":"Stable releases",16,DS_DIM);
-    for(int i=0;i<8;i++){
-        int x=389,y=83+i*68;
-        bool active=g_setting_row==i;
-        glass6(u,x,y,857,62,14,active?COLOR_ACCENT_DIM:DS_TILE,active?DS_HI:DS_BG);
-        if(active)ui_rect_rounded_outline(u,x,y,857,62,14,2,DS_BLUE);
-        ds_icon(u,x+16,y+14,ds_advanced?17:icons[i],i==3?DS_GOLD:DS_BLUE);
-        ui_text_truncated(u,x+66,y+8,ds_advanced?advanced[i]:names[i],19,DS_WHITE,675);
-        const char* note=ds_advanced?info[i]:subs[i];
-        if(!ds_advanced&&i==1&&ds_guest)note="Off / Anyone on your trusted subnet can manage files";
-        ui_text_truncated(u,x+66,y+34,note,15,DS_DIM,680);
-        if(ds_advanced?(i==3||i==4||i==7):i<3){
-            bool on=ds_advanced?(i==3?g_settings.ignore_sha:i==4?g_settings.animations:g_transfer_server!=NULL):states[i];
-            glass6(u,x+770,y+14,64,34,17,on?DS_GREEN:DS_HI,on?RGBA8(17,145,98,255):DS_TILE);
-            ui_circle(u,x+(on?817:787),y+31,13,DS_WHITE);
-        }else ui_text(u,x+803,y+14,">",24,DS_BLUE);
-        touch_add(x,y,857,62,TCH_SETTING,i);
-    }
-    ui_text_truncated(u,42,642,g_status,15,DS_DIM,1170);
-    const char* footer[]={"B   Back","ZR   Repositories",ds_advanced?"X   Connections":"X   Advanced settings","Wi-Fi controls"};
-    for(int i=0;i<4;i++){
-        int x=32+i*306;
-        button6(u,x,669,294,43,DS_HI,DS_TILE);ui_text(u,x+20,679,footer[i],17,DS_WHITE);
-        touch_add(x,669,294,43,i==0?TCH_SETTING_BACK:i==1?TCH_SETTING_REPOS:TCH_SETTING,i+6);
-    }
-    primary_popup(u);
     ui_end(u);
 }

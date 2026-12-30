@@ -63,7 +63,7 @@ int fb_scan(FileBrowser* f,const char* root) {
         struct stat st;
         if(n<0||(size_t)n>=sizeof path||lstat(path,&st)!=0||(!S_ISREG(st.st_mode)&&!S_ISDIR(st.st_mode)))continue;
         FbEntry* row=&f->entries[f->count++];snprintf(row->name,sizeof row->name,"%s",e->d_name);
-        row->dir=S_ISDIR(st.st_mode);row->size=row->dir?0:(uint64_t)st.st_size;
+        row->modified=st.st_mtime;row->dir=S_ISDIR(st.st_mode);row->size=row->dir?0:(uint64_t)st.st_size;
     }
     closedir(d);qsort(f->entries,f->count,sizeof f->entries[0],cmp);return 0;
 }
