@@ -35,6 +35,31 @@ static void orbit_hint(Ui*u,int x,const char*k,const char*label){
     ui_circle(u,x,686,11,RGBA8(195,211,233,255));
     ui_text(u,x-5,678,k,15,ORBIT_D);ui_text(u,x+19,676,label,18,ORBIT_M);
 }
+/* PSM is sampled sparingly on the UI thread, not in the transport workers.
+ * Unknown is explicit rather than displaying a fabricated percentage. */
+static int orbit_battery_percent(void){
+    static u64 last;static int percent=-1;static bool sampled;
+    const u64 now=armGetSystemTick();
+    if(!sampled||now-last>=armNsToTicks(30000000000ULL)){
+        sampled=true;last=now;percent=-1;
+        if(R_SUCCEEDED(psmInitialize())){
+            u32 value=0;
+            if(R_SUCCEEDED(psmGetBatteryChargePercentage(&value))&&value<=100)percent=(int)value;
+            psmExit();
+        }
+    }
+    return percent;
+}
+static void orbit_battery(Ui*u,int x,int y,bool show_label){
+    const int value=orbit_battery_percent();
+    u32 color=value<0?ORBIT_M:value<=15?RGBA8(255,111,113,255):ORBIT_G;
+    ui_rect_rounded_outline(u,x,y,29,15,3,1,ORBIT_M);
+    ui_rect_rounded(u,x+31,y+4,3,7,1,ORBIT_M);
+    if(value>0){int fill=(23*value+99)/100;ui_rect_rounded(u,x+3,y+3,fill,9,2,color);}
+    char label[8]="--%";
+    if(value>=0)snprintf(label,sizeof label,"%d%%",value);
+    if(show_label)ui_text(u,x+44,y-3,label,18,color);
+}
 static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     ui_orbit_art(u,0,0,1280,720,0,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
@@ -55,7 +80,8 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     orbit_icon(u,912,35,5,ORBIT_M);touch_add(898,22,52,48,TCH_PRIMARY,5);
     ui_rect(u,964,30,1,32,ORBIT_E);
     orbit_icon(u,993,35,7,g_network_ready?ORBIT_W:ORBIT_M);
-    /* Actual system time; do not invent battery percentages if unavailable. */
+    orbit_battery(u,1042,39,true);
+    /* Actual system time. */
     time_t now=time(NULL);struct tm tmv;char clock[16]="";
     if(localtime_r(&now,&tmv))strftime(clock,sizeof clock,"%H:%M",&tmv);
     ui_text(u,1161,33,clock,21,ORBIT_W);

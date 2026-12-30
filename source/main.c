@@ -4,6 +4,8 @@
 // them under sdmc:/switch (or an explicit /iz2s module path). No NSP/NAND content.
 #include <switch.h>
 #include <switch/arm/counter.h>
+#include <switch/services/psm.h>
+#include "orbit_focus.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -518,7 +520,7 @@ static void touch_add(int x, int y, int width, int height, TouchKind kind, int i
     /* Scrolled cards/rows may be drawn partly outside the content viewport;
      * never let those offscreen parts steal taps from the header/footer. */
     if (kind == TCH_ITEM || kind == TCH_ITEM_ACTION || kind == TCH_SCROLLBAR) {
-        const int bottom = gallery_live ? 640 : CONTENT_TOP + CONTENT_HEIGHT;
+        const int bottom = gallery_live ? (g_list_view || gallery_details ? 640 : ORBIT_GRID_BOTTOM) : CONTENT_TOP + CONTENT_HEIGHT;
         if (y < CONTENT_TOP) {
             height -= CONTENT_TOP - y;
             y = CONTENT_TOP;
@@ -546,6 +548,54 @@ static const TouchRegion* touch_hit(int x, int y) {
     }
     return NULL;
 }
+
+
+/* Controller focus uses the same visible hit map and dispatch as touch.
+ * A full-screen dismiss layer shadows controls beneath a modal. Never focus
+ * the backdrop itself, a hidden region, or the misleading footer install
+ * target when the visible hint reads Select; use the app card/action instead. */
+static bool orbit_focus_active, orbit_focus_valid;
+static TouchRegion orbit_focus_region;
+static bool orbit_focus_eligible(const TouchRegion* r){
+    if(r->kind==TCH_NONE || (r->width>=UI_WIDTH && r->height>=UI_HEIGHT)) return false;
+    if(gallery_live && !g_list_view && !gallery_details && r->kind==TCH_FOOTER_INSTALL) return false;
+    return touch_hit(r->x+r->width/2,r->y+r->height/2)==r;
+}
+static bool orbit_focus_same(const TouchRegion* a,const TouchRegion* b){
+    return a->kind==b->kind && a->index==b->index && a->x==b->x && a->y==b->y &&
+           a->width==b->width && a->height==b->height;
+}
+static const TouchRegion* orbit_focus_resolve(void){
+    if(!orbit_focus_valid)return NULL;
+    for(int i=0;i<g_touch_region_count;i++){
+        const TouchRegion*r=&g_touch_regions[i];
+        if(orbit_focus_same(r,&orbit_focus_region)&&orbit_focus_eligible(r))return r;
+    }
+    return NULL;
+}
+static void orbit_focus_clear(void){orbit_focus_active=false;orbit_focus_valid=false;}
+static void orbit_focus_move(int dx,int dy){
+    OrbitFocusRect rects[MAX_TOUCH_REGIONS];
+    int ids[MAX_TOUCH_REGIONS],n=0,from=-1,selected=-1;
+    const TouchRegion* prior=orbit_focus_resolve();
+    for(int i=0;i<g_touch_region_count;i++){
+        const TouchRegion*r=&g_touch_regions[i];
+        if(!orbit_focus_eligible(r))continue;
+        if(r==prior)from=n;
+        if(r->kind==TCH_ITEM && r->index==g_selected)selected=n;
+        ids[n]=i;rects[n++]=(OrbitFocusRect){r->x,r->y,r->width,r->height};
+    }
+    if(from<0)from=selected;
+    int next=orbit_focus_pick(rects,n,from,dx,dy);
+    orbit_focus_active=true;orbit_focus_valid=next>=0;
+    if(next>=0)orbit_focus_region=g_touch_regions[ids[next]];
+}
+static void orbit_focus_present(Ui*u){
+    const TouchRegion*r=orbit_focus_active?orbit_focus_resolve():NULL;
+    if(r)ui_rect_rounded_outline(u,r->x,r->y,r->width,r->height,9,2,RGBA8(115,230,255,255));
+    ui_end(u);
+}
+#define ui_end orbit_focus_present
 
 static void touch_mark_handled(void) {
     g_touch_handled = true;
@@ -2903,11 +2953,13 @@ static void primary_tabs(Ui*u,int x,int y,int active){
     int widths[]={135,167,166},icons[]={28,2,1};
     for(int i=0;i<3;i++){primary_chip(u,x,y,widths[i],names[i],icons[i],i,active==i);x+=widths[i]+7;}
 }
+static void orbit_battery(Ui*u,int x,int y,bool show_label);
 static void primary_header(Ui*u,int active){
     glass6(u,18,8,1244,55,14,COLOR_CARD_HOVER,COLOR_BACKGROUND);
     if(g_app_icon_pixels)ui_image_rounded(u,27,15,40,40,10,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     else ds_icon(u,31,19,17,COLOR_ACCENT);
     ui_text(u,78,26,"AllNROStore",20,COLOR_TEXT);
+    orbit_battery(u,active==0&&g_settings.navigation_layout==1?201:207,28,active!=0||g_settings.navigation_layout!=1);
     if(active==0&&g_settings.navigation_layout==1){
         primary_tabs(u,239,14,active);
         primary_chip(u,738,14,146,"Settings",6,3,false);
@@ -5966,6 +6018,7 @@ static void restore_nav_state(void) {
 }
 
 static void refresh_catalogs_preserving_nav(void) {
+    orbit_focus_clear();
     char key[64] = "";
     HbPackage* package = visible_package(g_selected);
     if (package)
@@ -7742,6 +7795,7 @@ int main(int argc, char** argv) {
         bool was_pressed6=g_touch_down&&!g_touch_moved;
         const bool remote_tap6=g_remote_touch_pending;
         const bool touch_tap = touch_poll(&touch_x, &touch_y);
+        if(touch_tap || g_touch_down)orbit_focus_clear();
         if(g_settings.animations&&was_pressed6!=(g_touch_down&&!g_touch_moved)&&!g_screen_off&&!g_icon_load_all_screen&&!g_batch_active&&!g_confirm_action&&!g_context_menu&&!g_versions_screen&&!g_repo_manager&&!g_log_screen){
             if(g_settings_screen)draw_settings(&ui);
             else draw_shop(&ui);
@@ -7911,6 +7965,60 @@ int main(int argc, char** argv) {
         if (!g_show_transfer_panel && !g_sidebar_focus && !g_workspace_view && !g_settings_screen && tick_scroll_inertia(frame_dt_ms, &frame_changed))
             draw_shop(&ui);
         (void)frame_changed;
+
+        /* Spatial focus is opt-in via the right stick. Ordinary D-pad and
+         * button shortcuts retain their existing behavior outside this mode.
+         * Do not turn a wake event or an in-progress transfer into a tap. */
+        static int focus_prev_dir;
+        static u64 focus_repeat_tick;
+        const HidAnalogStickState fs=padGetStickPos(&pad,1);
+        int fd=0;
+        if(!g_touch_down && !touch_tap && !g_batch_active){
+            int ax=abs((int)fs.x),ay=abs((int)fs.y);
+            if(ax>26000&&ax>=ay)fd=fs.x>0?1:2;
+            else if(ay>26000)fd=fs.y>0?3:4;
+        }
+        bool focus_step=false;
+        if(fd!=focus_prev_dir){focus_prev_dir=fd;focus_step=fd!=0;focus_repeat_tick=now_tick+armNsToTicks(350000000ULL);}
+        else if(fd&&now_tick>=focus_repeat_tick){focus_step=true;focus_repeat_tick=now_tick+armNsToTicks(180000000ULL);}
+        if(g_batch_active)orbit_focus_clear();
+        if(!touch_tap&&!g_touch_down&&!g_batch_active&&(focus_step||orbit_focus_active)){
+            bool focus_redraw=false,focus_consume=false;
+            if(orbit_focus_active&&(down&HidNpadButton_B)){
+                orbit_focus_clear();focus_redraw=focus_consume=true;
+            }else if(orbit_focus_active&&(down&HidNpadButton_A)){
+                const TouchRegion*r=orbit_focus_resolve();
+                if(r){
+                    tap_snapshot=*r;touch_region=&tap_snapshot;
+                    touch_x=r->x+r->width/2;touch_y=r->y+r->height/2;
+                    down &= ~HidNpadButton_A;
+                    orbit_focus_clear();
+                }else{orbit_focus_clear();focus_redraw=focus_consume=true;}
+            }else if(!focus_step&&(down&~(nav_mask|HidNpadButton_A|HidNpadButton_B))){
+                if(orbit_focus_active){orbit_focus_clear();focus_redraw=true;}
+            }else{
+                int dx=0,dy=0;
+                if(focus_step){dx=fd==1?1:fd==2?-1:0;dy=fd==3?-1:fd==4?1:0;}
+                else if(nav&HidNpadButton_Left)dx=-1;
+                else if(nav&HidNpadButton_Right)dx=1;
+                else if(nav&HidNpadButton_Up)dy=-1;
+                else if(nav&HidNpadButton_Down)dy=1;
+                if(dx||dy){orbit_focus_move(dx,dy);focus_redraw=focus_consume=true;}
+            }
+            if(focus_redraw){
+                if(g_confirm_action)draw_confirm(&ui);
+                else if(g_context_menu)draw_context(&ui);
+                else if(g_versions_screen)draw_versions(&ui);
+                else if(g_repo_manager)draw_repo_manager(&ui);
+                else if(g_log_screen)draw_log_screen(&ui);
+                else if(g_settings_screen)draw_settings(&ui);
+                else draw_shop(&ui);
+            }
+            if(focus_consume){
+                memcpy(g_previous_keys,keyboard.keys,sizeof(g_previous_keys));
+                continue;
+            }
+        }
 
         if (g_confirm_action != CONFIRM_NONE) {
             if (touch_region && handle_confirm_touch(touch_region)) {
@@ -8357,77 +8465,6 @@ int main(int argc, char** argv) {
 
         bool changed = false;
         const int selection_step = library_list6() ? 1 : VISIBLE_COLUMNS;
-
-        /* Right analog navigates the left rail (library/categories/actions).
-         * This keeps D-pad/left stick for the content grid while making every
-         * sidebar item reachable without touch. */
-        {
-            static u64 rs_next_tick;
-            static int rs_prev_dx;
-            static int rs_prev_dy;
-            const HidAnalogStickState rs = padGetStickPos(&pad, 1);
-            int rs_dx = 0;
-            int rs_dy = 0;
-            /* Ignore right-stick while touching (avoids accidental focus jumps),
-             * and use a firm deadzone so drift cannot move the sidebar. */
-            if (!g_touch_down) {
-                if (rs.x > 26000) rs_dx = 1;
-                else if (rs.x < -26000) rs_dx = -1;
-                if (rs.y > 26000) rs_dy = -1; /* up */
-                else if (rs.y < -26000) rs_dy = 1; /* down */
-            }
-            const int rs_dir_x = rs_dx;
-            const int rs_dir_y = rs_dy;
-            bool rs_fire_x = false;
-            bool rs_fire_y = false;
-            if (rs_dir_x != rs_prev_dx) {
-                rs_prev_dx = rs_dir_x;
-                rs_fire_x = rs_dir_x != 0;
-                rs_next_tick = now_tick + armNsToTicks(300000000ULL);
-            } else if (rs_dir_x != 0 && now_tick >= rs_next_tick) {
-                rs_fire_x = true;
-                rs_next_tick = now_tick + armNsToTicks(180000000ULL);
-            }
-            if (rs_dir_y != rs_prev_dy) {
-                rs_prev_dy = rs_dir_y;
-                rs_fire_y = rs_dir_y != 0;
-                if (!rs_fire_x)
-                    rs_next_tick = now_tick + armNsToTicks(300000000ULL);
-            } else if (rs_dir_y != 0 && !rs_fire_x && now_tick >= rs_next_tick) {
-                rs_fire_y = true;
-                rs_next_tick = now_tick + armNsToTicks(180000000ULL);
-            }
-            if (rs_fire_x || rs_fire_y) {
-                if (!g_sidebar_focus) {
-                    g_sidebar_focus = true;
-                    /* Start from the currently active filter/category. */
-                    if (g_filter == FILTER_UPDATES) g_sidebar_selected = SIDEBAR_NAV_UPDATES;
-                    else if (g_filter == FILTER_INSTALLED) g_sidebar_selected = SIDEBAR_NAV_INSTALLED;
-                    else if (g_filter == FILTER_NOT_INSTALLED) g_sidebar_selected = SIDEBAR_NAV_AVAILABLE;
-                    else if (g_filter == FILTER_FAVORITES) g_sidebar_selected = SIDEBAR_NAV_FAVORITES;
-                    else if (g_filter == FILTER_DISCOVER) g_sidebar_selected = SIDEBAR_NAV_DISCOVER;
-                    else if (g_category >= CAT_SYSTEM) g_sidebar_selected = SIDEBAR_NAV_CATEGORY_FIRST + (g_category - CAT_SYSTEM);
-                    else g_sidebar_selected = SIDEBAR_NAV_ALL;
-                    changed = true;
-                } else {
-                    if (rs_fire_y) {
-                        g_sidebar_selected += rs_dir_y;
-                        if (g_sidebar_selected < 0) g_sidebar_selected = 0;
-                        if (g_sidebar_selected >= SIDEBAR_NAV_COUNT) g_sidebar_selected = SIDEBAR_NAV_COUNT - 1;
-                        changed = true;
-                    }
-                    if (rs_fire_x) {
-                        if (rs_dir_x > 0) {
-                            g_sidebar_focus = false; /* move to content */
-                            changed = true;
-                        } else {
-                            /* already in sidebar; keep focus */
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
 
         if (down & HidNpadButton_StickR) {
             HbPackage* package = visible_package(g_selected);

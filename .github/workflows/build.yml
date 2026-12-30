@@ -33,6 +33,8 @@ jobs:
           python3 tests/mtp_transport_error_test.py tests/mtp_host 1024
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_settings521.c source/settings.c -o test_settings521
           ./test_settings521
+          cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_orbit_focus.c -o test_orbit_focus
+          ./test_orbit_focus
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_transfer_limits.c -o test_transfer_limits
           ./test_transfer_limits
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_cache_cleanup.c source/cache_cleanup.c -o test_cache_cleanup
