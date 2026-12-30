@@ -39,3 +39,5 @@ int http_github_archive_url(const char* url, const char* branch,
 const char* http_result_text(int result);
 
 bool http_sockets_ready(void);
+
+int http_cover_download(const char* url,const char* dest,const char* token,char* err,size_t err_size);

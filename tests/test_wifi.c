@@ -15,6 +15,13 @@ static void request(const char *route,const char *payload,int status,const char 
     assert(n>0 && atoi(response+9)==status);
     if(suffix) assert((size_t)n>=strlen(suffix) && !strcmp(response+n-strlen(suffix),suffix));
 }
+static void key_request(const char *key,int status,bool paired){
+ int f[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,f));
+ assert(dprintf(f[0],"POST /api/cover-key HTTP/1.1\r\nHost: 192.168.178.216:7777\r\nOrigin: http://192.168.178.216:7777\r\n%sX-Cover-Key: %s\r\nContent-Length: 0\r\n\r\n",paired?"Cookie: allnro_session=0123456789abcdef0123456789abcdef\r\n":"",key)>0);
+ shutdown(f[0],SHUT_WR);handle_client(&server,f[1]);close(f[1]);char response[1024]={0};
+ assert(recv(f[0],response,sizeof response-1,MSG_WAITALL)>0);close(f[0]);assert(atoi(response+9)==status);
+ if(strlen(key)==32)assert(!strstr(response,key));
+}
 /* Real concurrent HTTP request bodies, fragmented at TCP-like boundaries. */
 #define LARGE_CHUNK (1024*1024+129)
 static unsigned char expected[LARGE_CHUNK*2];
@@ -46,7 +53,12 @@ int main(void){
     assert(!trusted_lan_peer(inet_addr("192.168.178.2"),inet_addr("192.168.178.216"),inet_addr("255.0.255.0")));
     request("POST /api/mkdir?path=/folder","",401,NULL);
     request("POST /api/login","",401,NULL);
-    server.guest=true;
+    const char *fake="abcdef0123456789abcdef0123456789";char key[33];
+    strcpy(server.session_token,"0123456789abcdef0123456789abcdef");
+    key_request(fake,401,false);key_request("bad",400,true);key_request(fake,200,true);
+    assert(transfer_server_take_cover_key(&server,key)&&!strcmp(key,fake)&&!transfer_server_take_cover_key(&server,key));
+    key_request("clear",200,true);assert(transfer_server_take_cover_key(&server,key)&&!key[0]);
+    server.guest=true;key_request(fake,403,false);
     request("POST /api/login","",200,NULL);
     request("POST /api/mkdir?path=/folder","",200,NULL);
     request("GET /api/info","",200,NULL);

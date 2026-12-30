@@ -919,6 +919,18 @@ void ui_image_rounded(Ui* ui, int x, int y, int width, int height, int radius,
     }
 }
 
+int ui_load_image_memory(const unsigned char* data, size_t length, u32** pixels, int* width, int* height) {
+    *pixels=NULL;*width=0;*height=0;
+    int w=0,h=0,c=0;
+    if(!data||!length||length>4u*1024u*1024u||!stbi_info_from_memory(data,(int)length,&w,&h,&c)||w<=0||h<=0||w>2048||h>2048)return -1;
+    unsigned char* decoded=stbi_load_from_memory(data,(int)length,&w,&h,&c,4);
+    if(!decoded)return -1;
+    u32* out=malloc((size_t)w*h*sizeof(u32));
+    if(!out){stbi_image_free(decoded);return -1;}
+    for(int i=0;i<w*h;i++)out[i]=RGBA8(decoded[4*i],decoded[4*i+1],decoded[4*i+2],decoded[4*i+3]);
+    stbi_image_free(decoded);*pixels=out;*width=w;*height=h;return 0;
+}
+
 int ui_load_image(const char* path, u32** pixels, int* width, int* height) {
     *pixels = NULL;
     *width = 0;

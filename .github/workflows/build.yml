@@ -51,6 +51,8 @@ jobs:
           python3 tests/test_file_extract.py
       - name: Games library regression
         run: cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_game_library.c source/game_library.c -o test_games && ./test_games
+      - name: Artwork API mock regression
+        run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_game_cover_online.c source/game_cover_online.c source/game_library.c source/json_util.c -o test_art && ./test_art
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
       - name: Connection handoff regression

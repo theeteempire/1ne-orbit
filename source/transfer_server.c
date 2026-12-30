@@ -88,6 +88,8 @@ struct TransferServer {
     char bind_ip[64];
     char pair_code[17];
     char session_token[33];
+    char cover_key[33];
+    bool cover_key_pending;
     char last_error[128];
 
     volatile uint64_t bytes_sent;
@@ -1091,7 +1093,7 @@ static void handle_index(int fd) {
     #ifdef APP_VERSION
     static const char new_version[] = "v" APP_VERSION;
 #else
-    static const char new_version[] = "v6.2.0-beta.1";
+    static const char new_version[] = "v6.2.0-beta.2";
 #endif
     const unsigned char* data = transfer_page_html;
     size_t len = transfer_page_html_size, offset = 0, version = len;
@@ -1256,6 +1258,22 @@ void transfer_server_resume(TransferServer* s) {
     mutexUnlock(&s->lock);
 }
 
+bool transfer_server_take_cover_key(TransferServer*s,char out[33]){
+    if(!s||!out)return false;mutexLock(&s->lock);
+    bool ready=s->cover_key_pending;
+    if(ready){memcpy(out,s->cover_key,33);memset(s->cover_key,0,33);s->cover_key_pending=false;}
+    mutexUnlock(&s->lock);return ready;
+}
+static void handle_cover_key(TransferServer*s,int fd,const char*headers){
+    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    char key[64]={0};if(web_header_value(headers,"X-Cover-Key",key,sizeof key)!=1){send_json_error(fd,400,"Missing key");return;}
+    bool clear=!strcmp(key,"clear"),valid=strlen(key)==32;
+    if(valid)for(const char*p=key;*p;p++)if(!isxdigit((unsigned char)*p)){valid=false;break;}
+    if(!valid&&!clear){memset(key,0,sizeof key);send_json_error(fd,400,"Expected 32 hexadecimal characters");return;}
+    mutexLock(&s->lock);memset(s->cover_key,0,33);if(!clear)memcpy(s->cover_key,key,32);s->cover_key_pending=true;mutexUnlock(&s->lock);
+    memset(key,0,sizeof key);send_simple(fd,200,"OK","application/json","{\"ok\":true}");
+}
+
 static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_len, char* body) {
     /* parse request line */
     char method[16] = {0}, url[1024] = {0};
@@ -1300,6 +1318,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     }
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)) { handle_remote(s, fd); return; }
+    if (!strcmp(method,"POST") && !strcmp(path,"/api/cover-key")) {handle_cover_key(s,fd,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/start")) {handle_remote_control(s,fd,query,true);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/stop")) {handle_remote_control(s,fd,query,false);return;}
     if (!strcmp(method,"GET") && !strcmp(path,"/api/remote/frame.png")) {handle_screen(s,fd,query);return;}

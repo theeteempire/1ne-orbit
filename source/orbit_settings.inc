@@ -10,7 +10,7 @@ static const char*ds_labels[][5]={
     {"Check AllNROStore","Application updates","Refresh catalog","Repositories","Download icons"},
     {"Diagnostics","Connection log","Download proxy","Ignore SHA mismatch","Repositories"},
     {"Featured ranking","List density","Installed apps","Favorites","Browse all apps"},
-    {"Enable Games","Library folder","Open Games","Launch engine","Cover artwork"}
+    {"Enable Games","Library folder","Open Games","Launch engine","Artwork API key"}
 };
 static void orbit_layout(int mode){
     int old=g_settings.file_layout;
@@ -52,6 +52,7 @@ static void ds_draw_themes(Ui*u){
 }
 static void draw_settings(Ui*u){
     if(!u)return;
+    game_key_receive();
     ui_begin(u);touch_targets_clear();
     if(ds_theme_picker){ds_draw_themes(u);ui_end(u);return;}
     orbit_shell(u,4,"Settings","Appearance and device preferences");
@@ -83,7 +84,7 @@ static void draw_settings(Ui*u){
         else if(ds_section==2&&i==2)value=orbit_layouts[g_settings.file_layout];
         else if(ds_section==3&&!i)value=APP_VERSION;
         else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
-        else if(ds_section==6){if(i==0)toggle=g_settings.games_enabled;else if(i==1)value=g_settings.games_folder;else if(i==3)value="External handoff";else if(i==4)value="Local JPG/PNG";}
+        else if(ds_section==6){if(i==0)toggle=g_settings.games_enabled;else if(i==1)value=g_settings.games_folder;else if(i==3)value="Native NRO only";else if(i==4)value=game_art_key[0]?"Configured":"Not set";}
         else if(ds_section==5&&i==0){const char*rank[]={"Activity","Stars","Downloads"};value=rank[g_settings.featured_rank];}
         else if(ds_section==5&&i==1){snprintf(density,sizeof density,"%d rows",LIST_VISIBLE_COUNT);value=density;}
         orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);

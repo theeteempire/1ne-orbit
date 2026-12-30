@@ -416,10 +416,12 @@ static int read_response_headers(Reader* reader, Response* response,
     return 0;
 }
 
-static int send_request(Tls* tls, const Url* url, char* err, size_t err_size) {
+static int send_request(Tls* tls, const Url* url, const char* token, char* err, size_t err_size) {
     char request[2048];
     int length;
-    if (url->port == 443) {
+    if(token){
+        length=snprintf(request,sizeof request,"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: AllNROStore\r\nAuthorization: Bearer %s\r\nAccept: application/json\r\nConnection: close\r\n\r\n",url->path,url->host,token);
+    } else if (url->port == 443) {
         length = snprintf(request, sizeof(request),
                           "GET %s HTTP/1.1\r\n"
                           "Host: %s\r\n"
@@ -468,10 +470,10 @@ static void sha_to_hex(const u8 hash[SHA256_HASH_SIZE], char out[65]) {
 
 static int write_body(FILE* file, Sha256Context* sha, unsigned long long* total,
                       unsigned long long expected_total, const void* data, size_t length,
-                      HttpProgressCallback progress, void* user,
+                      unsigned long long limit, HttpProgressCallback progress, void* user,
                       char* err, size_t err_size) {
-    if (*total + length > HTTP_MAX_BODY) {
-        set_error(err, err_size, "download exceeds 1 GiB limit");
+    if (*total > limit || length > limit-*total) {
+        set_error(err, err_size, "download exceeds body limit");
         return -1;
     }
     if (fwrite(data, 1, length, file) != length) {
@@ -488,7 +490,7 @@ static int write_body(FILE* file, Sha256Context* sha, unsigned long long* total,
 static int copy_body(Reader* reader, Response* response, FILE* file,
                      Sha256Context* sha, HttpProgressCallback progress, void* user,
                      HttpCancelCallback cancel, void* cancel_user,
-                     char* err, size_t err_size) {
+                     unsigned long long limit, char* err, size_t err_size) {
     static unsigned char buffer[HTTP_BUFFER_SIZE];
     unsigned long long total = 0;
     if (response->chunked) {
@@ -521,7 +523,7 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
                     return -1;
                 }
                 if (write_body(file, sha, &total, response->content_length, buffer, received,
-                               progress, user, err, err_size) != 0)
+                               limit, progress, user, err, err_size) != 0)
                     return -1;
                 remaining -= received;
             }
@@ -545,7 +547,7 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
                 return -1;
             }
             if (write_body(file, sha, &total, response->content_length, buffer, received,
-                           progress, user, err, err_size) != 0)
+                           limit, progress, user, err, err_size) != 0)
                 return -1;
             remaining -= received;
         }
@@ -564,7 +566,7 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
         if (got == 0 || received == 0)
             return 0;
         if (write_body(file, sha, &total, 0, buffer, received,
-                       progress, user, err, err_size) != 0)
+                       limit, progress, user, err, err_size) != 0)
             return -1;
     }
 }
@@ -572,10 +574,10 @@ static int copy_body(Reader* reader, Response* response, FILE* file,
 static int download_once(const char* url, const char* dest, char sha256_hex[65],
                          char* err, size_t err_size, HttpProgressCallback progress,
                          void* user, HttpCancelCallback cancel, void* cancel_user,
-                         int depth) {
+                         int depth, bool restricted, const char* token, unsigned long long limit) {
     char proxied[1400];
     const char* request_url = url;
-    if (g_proxy_prefix[0] && starts_with(url, "https://") &&
+    if (!restricted && g_proxy_prefix[0] && starts_with(url, "https://") &&
         !starts_with(url, g_proxy_prefix)) {
         const int written = snprintf(proxied, sizeof(proxied), "%s%s",
                                      g_proxy_prefix, url);
@@ -594,7 +596,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
     Tls tls;
     if (tls_open(&tls, parsed.host, parsed.port, err, err_size) != 0)
         return -1;
-    if (send_request(&tls, &parsed, err, err_size) != 0) {
+    if (send_request(&tls, &parsed, token, err, err_size) != 0) {
         tls_close(&tls);
         return -1;
     }
@@ -607,7 +609,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
     }
 
     if (response.status >= 300 && response.status < 400) {
-        if (response.location[0] == '\0' || depth >= HTTP_MAX_REDIRECTS) {
+        if (restricted || response.location[0] == '\0' || depth >= HTTP_MAX_REDIRECTS) {
             set_error(err, err_size, "HTTP %d without usable redirect", response.status);
             tls_close(&tls);
             return -1;
@@ -620,7 +622,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
         }
         tls_close(&tls);
         return download_once(next, dest, sha256_hex, err, err_size, progress, user,
-                             cancel, cancel_user, depth + 1);
+                             cancel, cancel_user, depth + 1, restricted, token, limit);
     }
     if (response.status != 200) {
         set_error(err, err_size, "HTTP status %d", response.status);
@@ -628,6 +630,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
         return -1;
     }
 
+    if(response.content_length>limit){set_error(err,err_size,"download exceeds body limit");tls_close(&tls);return -1;}
     char temporary[644];
     const int written = snprintf(temporary, sizeof(temporary), "%.639s.tmp", dest);
     if (written <= 0 || (size_t)written >= sizeof(temporary)) {
@@ -645,7 +648,7 @@ static int download_once(const char* url, const char* dest, char sha256_hex[65],
     Sha256Context sha;
     sha256ContextCreate(&sha);
     if (copy_body(&reader, &response, file, &sha, progress, user, cancel, cancel_user,
-                  err, err_size) != 0) {
+                  limit, err, err_size) != 0) {
         fclose(file);
         remove(temporary);
         tls_close(&tls);
@@ -735,7 +738,7 @@ int http_download_cancel(const char* url, const char* dest, char sha256_hex[65],
     if (g_download_lock_ready)
         mutexLock(&g_download_lock);
     const int result = download_once(url, dest, sha256_hex, err, err_size, progress,
-                                     progress_user, cancel, cancel_user, 0);
+                                     progress_user, cancel, cancel_user, 0, false, NULL, HTTP_MAX_BODY);
     if (g_download_lock_ready)
         mutexUnlock(&g_download_lock);
     return result;
@@ -760,3 +763,16 @@ const char* http_result_text(int result) {
 
 bool http_sockets_ready(void) { return g_network_ready; }
 
+
+/* Artwork credentials never enter the generic proxy or follow a redirect. */
+int http_cover_download(const char* url,const char* dest,const char* token,char* err,size_t err_size){
+    Url u;
+    if(!g_network_ready||!g_ssl_ready||!g_download_lock_ready||url_parse(url,&u)||u.port!=443)return -1;
+    if(token){
+        if(strcmp(u.host,"www.steamgriddb.com")||strncmp(u.path,"/api/v2/",8)||strlen(token)!=32)return -1;
+        for(const char*p=token;*p;p++)if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')||(*p>='A'&&*p<='F')))return -1;
+    }else if(strcmp(u.host,"cdn.steamgriddb.com")&&strcmp(u.host,"cdn2.steamgriddb.com"))return -1;
+    char sha[65];mutexLock(&g_download_lock);
+    int rc=download_once(url,dest,sha,err,err_size,NULL,NULL,NULL,NULL,0,true,token,4u*1024u*1024u);
+    mutexUnlock(&g_download_lock);return rc;
+}

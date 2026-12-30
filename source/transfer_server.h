@@ -63,3 +63,6 @@ bool transfer_server_poll_input(TransferServer* server, uint64_t* buttons_down,
 
 bool transfer_server_pause_for_store(TransferServer* s);
 void transfer_server_resume(TransferServer* s);
+
+/* Volatile paired-LAN import, never writes credentials to the SD. */
+bool transfer_server_take_cover_key(TransferServer* s,char out[33]);
