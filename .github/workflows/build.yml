@@ -88,8 +88,18 @@ jobs:
           test "$(git -C /tmp/ounce-devkit rev-parse HEAD)" = 707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b
           apt-get update -qq
           apt-get install -y --no-install-recommends python3-venv glslang-tools curl ca-certificates
-          dkp-pacman -Sy --noconfirm devkitA64
-          sh /tmp/ounce-devkit/install.sh
+          # Signed SDK endpoints occasionally return a transient HTTP 403.
+          # Retry the same trusted repositories; do not bypass signature checks.
+          retry() {
+            attempt=0
+            until "$@"; do
+              attempt=$((attempt + 1))
+              test "$attempt" -lt 3 || return 1
+              sleep $((attempt * 15))
+            done
+          }
+          retry dkp-pacman -Sy --noconfirm devkitA64
+          retry sh /tmp/ounce-devkit/install.sh
           mkdir -p engine-output
           dkp-pacman -Q > engine-output/sdk-packages.txt
           /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ --version >> engine-output/sdk-packages.txt
