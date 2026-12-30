@@ -59,6 +59,9 @@ def main():
     shutil.copyfile(HERE/"source/engine_request.h",up/"src/engine_request.h")
     f=up/"tools/build_gui.py"
     patch_exact(f,"'src/gui_switch.cpp'","'src/orbit_engine.cpp'")
+    # The upstream GUI probe needs an untracked synthetic fixture. Our entry point
+    # never calls it; omit only the optional diagnostic, not any runtime.
+    patch_exact(f,"'src/loader_probe.cpp',", "")
     patch_exact(f,"'--create','N Launcher','David Kalil Braga'","'--create','AllNROStore - Internal Engine','theeteempire / David Kalil Braga'")
     # All source material and modifications necessary to rebuild the GPL component
     # are supplied alongside the binary; no generated proprietary content.
