@@ -35,6 +35,8 @@ jobs:
           ./test_settings521
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_orbit_focus.c -o test_orbit_focus
           ./test_orbit_focus
+          cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_package_bundle.c source/package_bundle.c source/path_safe.c -o test_package_bundle
+          ./test_package_bundle
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_transfer_limits.c -o test_transfer_limits
           ./test_transfer_limits
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_cache_cleanup.c source/cache_cleanup.c -o test_cache_cleanup
@@ -131,3 +133,31 @@ jobs:
 
 
 
+
+  publish-package-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/orbit-compact-web-history'
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: allnrostore-nro-candidate
+          path: release
+      - name: Publish reviewed v6.0.3 preview (no automatic stable upgrade)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd release
+          test -s allnrostore.nro
+          sha256sum -c SHA256SUMS.txt
+          if gh release view v6.0.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v6.0.3 already exists; refusing to replace assets"
+            exit 0
+          fi
+          gh release create v6.0.3 allnrostore.nro SHA256SUMS.txt build-provenance.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "AllNROStore v6.0.3 — Orbit Compact package preview" \
+            --notes "Orbit Compact and Orbit LAN 7777 preserved. Adds verified NUPlay and IZ2S SD package installation with no overwrite of differing existing files. IZ2S still needs its official PC setup. CI and host archive tests passed; Switch 2 hardware, battery, remote control and live USB/Wi-Fi validation remain pending."

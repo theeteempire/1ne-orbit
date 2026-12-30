@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "archive.h"
+#include "package_bundle.h"
 #include "cache_cleanup.h"
 #include "favorites.h"
 #include "file_browser.h"
@@ -316,7 +317,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.2"
+#define APP_VERSION "6.0.3"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -1361,6 +1362,14 @@ static bool find_installed_nro(const HbPackage* package, char* out, size_t out_s
 }
 
 static bool is_installed(const HbPackage* package) {
+    const BundleSpec* bundle=bundle_for(package);
+    if(bundle){
+        char ver[64],hash[65],file[512],expected[512];
+        snprintf(expected,sizeof expected,"sdmc:/%s",bundle->main_file);
+        return read_state(package,ver,sizeof ver,hash,sizeof hash,file,sizeof file,NULL,NULL)&&
+               !strcmp(ver,bundle->version)&&!strcasecmp(hash,bundle->sha256)&&
+               !strcmp(file,expected)&&access(expected,F_OK)==0;
+    }
     const char* plugin = catalog_plugin_path(package);
     if (plugin) return access(plugin,F_OK)==0;
     char path[512];
@@ -1388,6 +1397,7 @@ static bool is_installed(const HbPackage* package) {
 }
 
 static bool is_installed_deep(const HbPackage* package) {
+    if(bundle_for(package))return is_installed(package);
     if (catalog_plugin_path(package)) return is_installed(package);
     if (is_installed(package))
         return true;
@@ -2627,7 +2637,14 @@ static bool package_is_new(const HbPackage* package) {
 }
 
 static bool package_touch_installable(const HbPackage* package) {
-    return package && !package->local_only && !package->protected_entry;
+    return package && (bundle_for(package) || (!package->local_only && !package->protected_entry));
+}
+
+static const char* package_reference_label(const HbPackage* p){
+    if(!p||!p->local_only)return "Protected";
+    const char* manual[]={"kaihen-runtime","izpsx","jellyfin-civswitch","minecraft-rust-horizon","web-file-manager"};
+    for(size_t i=0;i<sizeof manual/sizeof manual[0];i++)if(!strcmp(p->name,manual[i]))return "Manual";
+    return "Info";
 }
 
 static bool package_has_update(const HbPackage* package) {
@@ -2642,8 +2659,9 @@ static bool package_is_installed(const HbPackage* package) {
 
 static const char* package_action_label(const HbPackage* package) {
     if(own_store_identity(package))return "Running";
+    if(bundle_for(package))return "Install Package";
     if (!package_touch_installable(package))
-        return "Local";
+        return package_reference_label(package);
     const InstalledState* state = package_state(package);
     if (!state || !state->installed)
         return "Install";
@@ -4505,11 +4523,101 @@ static void install_curated_plugin(const HbPackage* package, PadState* pad) {
     remove(cache);install_redraw();
 }
 
+
+/* Full packages never use the generic root extractor or marked-app queue.
+ * Only bundle_for's reviewed release identity, mandatory SHA-256 and exact
+ * staged file counts are accepted; conflicting SD content is preserved. */
+static void bundle_progress_zip(int current,int total,const char* name,void* user){
+    const BundleSpec*b=user;
+    int stride=total/35;if(stride<1)stride=1;
+    if(current!=total&&current%stride)return;
+    char step[250];
+    snprintf(step,sizeof step,"Staging %d / %d  %.180s",current,total,name);
+    draw_install_progress(g_ui,b->name,step,total?40+current*25/total:40);
+}
+static void bundle_progress_commit(size_t current,size_t total,const char* name,void* user){
+    const BundleSpec*b=user;size_t stride=total/35;if(!stride)stride=1;
+    if(current!=total&&current%stride)return;
+    char step[250];snprintf(step,sizeof step,"Installing %zu / %zu  %.180s",current,total,name);
+    draw_install_progress(g_ui,b->name,step,total?65+(int)(current*30/total):65);
+}
+static void install_reviewed_bundle(const HbPackage* package,PadState* pad,const BundleSpec*b){
+    if(!has_free_space(b->size+2*b->unpacked+(unsigned long long)b->files*131072ULL)){
+        set_status("Not enough SD space for verified package staging.");install_redraw();return;
+    }
+    const char* pool=BREWSTORE_ROOT "/packages";
+    char stage[256],tree[320],download[320],saved[512],extract[384],error[256]="";
+    snprintf(stage,sizeof stage,CACHE_DIR "/bundle-%s-%llu",b->name,(unsigned long long)svcGetSystemTick());
+    snprintf(tree,sizeof tree,"%s/tree",stage);
+    snprintf(download,sizeof download,"%s/download.zip",stage);
+    snprintf(saved,sizeof saved,"%s/%s",pool,b->asset);
+    if(path_mkdirs(pool)!=0||mkdir(stage,0777)!=0){
+        set_status("Cannot create package workspace.");install_redraw();return;
+    }
+    bool ok=false,valid_saved=false;
+    struct stat status;
+    if(lstat(saved,&status)==0){
+        char hash[65]="";
+        valid_saved=S_ISREG(status.st_mode)&&(unsigned long long)status.st_size==b->size&&
+                    file_sha256(saved,hash)&&!strcasecmp(hash,b->sha256);
+        if(!valid_saved){set_status("Existing package ZIP is different; rename it first in Files.");goto done;}
+    }else if(errno!=ENOENT){set_status("Cannot inspect package download folder.");goto done;}
+    if(!valid_saved){
+        if(!g_network_ready){set_status("Network unavailable for package download.");goto done;}
+        DownloadJob job;memset(&job,0,sizeof job);
+        snprintf(job.url,sizeof job.url,"%s",b->url);
+        snprintf(job.cache,sizeof job.cache,"%s",download);
+        job.expected_total=b->size;job.size_limit=b->size;job.title=package->title;
+        int rc=run_download(&job,pad);
+        if(rc==-2||job.cancel){g_ignore_b=true;set_status("Package download cancelled.");goto done;}
+        if(rc||strcasecmp(job.hash,b->sha256)||lstat(download,&status)||
+           !S_ISREG(status.st_mode)||(unsigned long long)status.st_size!=b->size){
+            set_status("Package download or mandatory SHA-256 check failed.");goto done;
+        }
+        if(lstat(saved,&status)==0||errno!=ENOENT||rename(download,saved)!=0){
+            set_status("Cannot retain verified package ZIP.");goto done;
+        }
+    }
+    if(mkdir(tree,0777)!=0){set_status("Cannot create extraction tree.");goto done;}
+    if(b->switch_only){
+        snprintf(extract,sizeof extract,"%s/switch",tree);
+        if(mkdir(extract,0777)!=0){set_status("Cannot create switch staging folder.");goto done;}
+    }else snprintf(extract,sizeof extract,"%s",tree);
+    draw_install_progress(g_ui,package->title,"Verifying and staging package",40);
+    if(zip_extract(saved,extract,b->switch_only?"switch/":"","","",error,sizeof error,bundle_progress_zip,(void*)b)!=0){
+        set_status("Package extraction failed: %.160s",error);goto done;
+    }
+    draw_install_progress(g_ui,package->title,"Checking every destination; no overwrites",65);
+    if(bundle_apply(b,tree,"sdmc:/",error,sizeof error,bundle_progress_commit,(void*)b)!=0){
+        log_event("FAIL package %s: %s",b->name,error);
+        set_status("%.190s. Verified ZIP kept in /allnrostore/packages.",error);
+        goto done;
+    }
+    char installed[512],ver[64],hash[65],file[512];
+    unsigned long long installed_at=0,updated_at=0,now=(unsigned long long)time(NULL);
+    snprintf(installed,sizeof installed,"sdmc:/%s",b->main_file);
+    read_state(package,ver,sizeof ver,hash,sizeof hash,file,sizeof file,&installed_at,&updated_at);
+    write_state(package,b->sha256,installed,installed_at?installed_at:now,now);
+    log_event("PASS package %s %s, existing files preserved",b->name,b->version);
+    invalidate_visible();ok=true;
+    if(b->switch_only)set_status("Package installed: %s. Existing files preserved.",package->title);
+    else set_status("IZ2S SD files installed. Complete official Linux panel setup before use.");
+done:
+    path_remove_tree(stage);
+    if(ok)draw_install_progress(g_ui,package->title,"Package installed",100);
+    install_redraw();
+}
+
 static void install_package(const HbPackage* package, PadState* pad,
                             const ReleaseChoice* choice) {
     if (store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");install_redraw();return;}
+    const BundleSpec* bundle=bundle_for(package);
+    if(bundle){
+        if(choice){set_status("Use Install Package for the reviewed release.");install_redraw();return;}
+        install_reviewed_bundle(package,pad,bundle);return;
+    }
     if (package->local_only || package->protected_entry) {
-        set_status("%s is shown from the SD card and cannot be installed here.",
+        set_status("%s is a reference or manual-install project, not a standalone NRO.",
                    package->title);
         install_redraw();
         return;
@@ -5509,7 +5617,7 @@ static void draw_context(Ui* ui) {
     snprintf(category_option, sizeof(category_option), "Category: %s",
              kCategoryNames[g_category]);
     const char* options[] = {
-        "Install / Update", "Remove", "Sync GitHub catalog", sort_option,
+        bundle_for(visible_package(g_selected))?"Install Package":"Install / Update", "Remove", "Sync GitHub catalog", sort_option,
         category_option,
         visible_package(g_selected) && favorites_has(&g_favorites, visible_package(g_selected)->name) ? "Remove from favorites" : "Add to favorites",
         "Plugin boot setting"

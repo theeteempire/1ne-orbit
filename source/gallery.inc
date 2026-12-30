@@ -206,7 +206,7 @@ static void gallery(Ui*u,int total,int first){
         bool enabled=package_touch_installable(p);
         if(installed)orbit_icon(u,bx,by,10,ORBIT_G);
         else if(enabled)orbit_icon(u,bx,by,3,ORBIT_B);
-        else ui_text(u,x+292,by+3,"Manual",15,ORBIT_B);
+        else ui_text(u,x+292,by+3,package_reference_label(p),15,ORBIT_B);
         if(enabled&&!installed&&by>=ORBIT_GRID_TOP&&by+24<=ORBIT_GRID_BOTTOM)
             touch_add(x+302,y+(h-46)/2,60,46,TCH_ITEM_ACTION,id);
     }
