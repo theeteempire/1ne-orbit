@@ -1,5 +1,5 @@
-/* Orbit Games beta: explicit local-folder scan, no background service and no
- * changes to save data or to an installed launcher. */
+/* Orbit Games: local library and bundled engine. No background game work. */
+#include "orbit_engine.inc"
 static GameLibrary game_library;
 static int game_page=-1;
 static bool game_scan_ok,game_confirm;
@@ -42,6 +42,7 @@ static void game_draw(Ui*u){
  orbit_control(u,287,91,175,"Library folder",false,TCH_SECTION_ACTION,61);
  orbit_control(u,475,91,200,"Find cover  Y",false,TCH_SECTION_ACTION,65);
  orbit_control(u,688,91,200,"Sync missing  ZR",false,TCH_SECTION_ACTION,66);
+ if(game_library.count)orbit_control(u,901,91,220,"Game options  R",false,TCH_SECTION_ACTION,67);
  if(!game_library.count){
    orbit_panel(u,124,153,1118,388,18,false);
    orbit_title(u,160,192,game_scan_ok?"No games in this folder":"Select a readable game folder",27,ORBIT_W);
@@ -67,10 +68,11 @@ static void game_draw(Ui*u){
    GameEntry*g=&game_library.entries[g_section_selected];
    orbit_panel(u,124,553,1118,85,16,false);
    orbit_label(u,148,570,g->title,24,ORBIT_W,710);
-   ui_text(u,148,606,g->type==1?"Local homebrew":"Native game engine not enabled in this beta",17,ORBIT_M);
-   orbit_control(u,1010,574,206,g->type==1?"Play":"Game info",true,TCH_SECTION_ACTION,62);
+   engine_options_load(g->path);
+   ui_text(u,148,606,g->type==1?"Local homebrew":engine_available()?engine_mode_label(game_engine_options.mode):"Engine not packaged",17,ORBIT_M);
+   orbit_control(u,1010,574,206,"Play",true,TCH_SECTION_ACTION,62);
  }
- if(game_confirm){touch_targets_clear();orbit_panel(u,375,235,550,220,18,true);orbit_title(u,405,262,"Leave AllNROStore?",27,ORBIT_W);ui_text(u,405,305,"The selected app will open via hbmenu.",19,ORBIT_M);
+ if(game_confirm){touch_targets_clear();orbit_panel(u,375,235,550,220,18,true);orbit_title(u,405,262,"Start selected game?",27,ORBIT_W);ui_text(u,405,305,"Active transfers must finish first.",19,ORBIT_M);
  orbit_control(u,415,375,203,"Cancel",!game_confirm_yes,TCH_SECTION_ACTION,63);orbit_control(u,637,375,203,"Continue",game_confirm_yes,TCH_SECTION_ACTION,64);}
 }
 static void game_folder_edit(void){
@@ -84,7 +86,12 @@ static bool game_nro_valid(const char *p){unsigned char magic[4];FILE*f=fopen(p,
 static void game_launch(void){
  if(!game_library.count)return;
  GameEntry*g=&game_library.entries[g_section_selected];const char*p=g->path;
- if(g->type!=1){set_status("Native game engine is not available in this beta");return;}
+ if(g->type!=1){
+  if(!engine_available()){set_status("Internal engine not packaged");return;}
+  if(engine_needs_recovery()||access(ORBIT_ENGINE_STATE,F_OK)==0||access(ORBIT_ENGINE_FOREIGN,F_OK)==0||access(ORBIT_ENGINE_FOREIGN2,F_OK)==0){set_status("Restore previous LayeredFS session first");return;}
+  if(store_busy()){set_status("Stop active transfers before launching");return;}
+  engine_options_load(p);if(!engine_handoff(&game_engine_options)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");}return;
+ }
  if(!game_nro_valid(p)){set_status("Invalid NRO");return;}
  if(store_busy()){set_status("Stop active transfers before launching");return;}
  char args[GAME_PATH+4];snprintf(args,sizeof args,"\"%s\"",p);
@@ -133,8 +140,9 @@ static void game_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exi
  else if(action==61||(down&HidNpadButton_Minus)){game_folder_edit();}
  else if(action==66||(down&HidNpadButton_ZR)){game_sync_missing();}
  else if(action==65||(down&HidNpadButton_Y)){game_find_cover();}
+ else if(game_library.count&&(action==67||(down&HidNpadButton_R))){engine_options_edit(game_library.entries[g_section_selected].path);}
  else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<(int)game_library.count)g_section_selected=r->index;}
- else if(game_library.count&&(action==62||(down&HidNpadButton_A)||accept)){if(game_library.entries[g_section_selected].type==1){game_confirm=true;game_confirm_yes=false;}else set_status("Game metadata ready. Native boot not enabled in this beta.");}
+ else if(game_library.count&&(action==62||(down&HidNpadButton_A)||accept)){game_confirm=true;game_confirm_yes=false;}
  else if(game_library.count){int change=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:(nav&HidNpadButton_Down)?5:(nav&HidNpadButton_Up)?-5:0;if(!change)return;g_section_selected+=change;if(g_section_selected<0)g_section_selected=0;if(g_section_selected>=(int)game_library.count)g_section_selected=game_library.count-1;}
  else return;
  draw_shop(g_ui);

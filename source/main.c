@@ -3295,6 +3295,7 @@ static void draw_versions(Ui* ui) {
     ui_end(ui);
 }
 
+static bool engine_available(void);
 #include "orbit_settings.inc"
 
 static void select_button_theme(int next) {
@@ -6591,7 +6592,7 @@ static void ds_activate_row(int row){
         if(i==0){g_settings.games_enabled=!g_settings.games_enabled;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings.games_enabled=!g_settings.games_enabled;set_status("Cannot save preference");}}
         else if(i==1){game_folder_edit();}
         else if(i==2){if(g_settings.games_enabled){g_settings_screen=false;section_open(6);return;}else set_status("Enable Games first");}
-        else if(i==3)set_status("Native NRO launch is enabled. Game backup engines are not enabled in this beta.");
+        else if(i==3){if(g_settings.games_enabled){g_settings_screen=false;section_open(6);return;}else set_status("Enable Games first");}
         else if(i==4)game_key_edit();
     }else if(ds_section==5){
         if(i==0){g_settings.featured_rank=(g_settings.featured_rank+1)%3;}
@@ -6727,6 +6728,12 @@ int main(int argc, char** argv) {
     g_pad = &pad;
 
     self_nro_detect(argc, argv);
+    if(engine_needs_recovery()){
+        if(!engine_recover()){draw_loading(&ui,"LayeredFS recovery pending. No transfers started.",100);svcSleepThread(3000000000LL);}
+        if(g_keep_awake)appletSetMediaPlaybackState(false);
+        ui_exit(&ui);
+        return 0;
+    }
     migrate_brewstore_root();
     path_mkdirs(BREWSTORE_ROOT);
     g_favorites_ready = favorites_load(&g_favorites, FAVORITES_PATH);
@@ -6779,6 +6786,7 @@ int main(int argc, char** argv) {
     /* Start the preferred service after first paint. */
     if(g_network_ready) set_status("Ready.");
     else set_status("Ready. No network.");
+    {FILE*f=fopen(ORBIT_ENGINE_RESULT,"r");if(f){char line[192];if(fgets(line,sizeof line,f)){line[strcspn(line,"\r\n")]=0;set_status("%s",line);}fclose(f);remove(ORBIT_ENGINE_RESULT);}}
     draw_shop(&ui);
     if(g_settings.wifi_auto && !g_settings.usb_auto){toggle_transfer_server();wifi_boot_retry=!g_transfer_server;}
     if(!g_manifest.count)g_auto_sync_next_tick=armGetSystemTick();

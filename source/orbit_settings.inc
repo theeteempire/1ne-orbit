@@ -84,7 +84,7 @@ static void draw_settings(Ui*u){
         else if(ds_section==2&&i==2)value=orbit_layouts[g_settings.file_layout];
         else if(ds_section==3&&!i)value=APP_VERSION;
         else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
-        else if(ds_section==6){if(i==0)toggle=g_settings.games_enabled;else if(i==1)value=g_settings.games_folder;else if(i==3)value="Native NRO only";else if(i==4)value=game_art_key[0]?"Configured":"Not set";}
+        else if(ds_section==6){if(i==0)toggle=g_settings.games_enabled;else if(i==1)value=g_settings.games_folder;else if(i==3)value=engine_available()?"Internal / Beta":"NRO only";else if(i==4)value=game_art_key[0]?"Configured":"Not set";}
         else if(ds_section==5&&i==0){const char*rank[]={"Activity","Stars","Downloads"};value=rank[g_settings.featured_rank];}
         else if(ds_section==5&&i==1){snprintf(density,sizeof density,"%d rows",LIST_VISIBLE_COUNT);value=density;}
         orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);

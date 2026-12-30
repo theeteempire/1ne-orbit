@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #define HTTP_MAX_BODY (1024ull * 1024ull * 1024ull)
+#define PUBLIC_MAX_BODY (64ull * 1024ull * 1024ull * 1024ull)
 #define HTTP_MAX_HEADER 16384
 #define HTTP_MAX_REDIRECTS 4
 #define HTTP_CONNECT_TIMEOUT_MS 15000
@@ -797,6 +798,60 @@ int http_cover_download(const char* url,const char* dest,const char* token,char*
 int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user){
     if(!g_network_ready||!g_ssl_ready||!g_download_lock_ready||!public_https_url(url))return -1;
     char sha[65];mutexLock(&g_download_lock);
-    int rc=download_once(url,dest,sha,err,err_n,progress,user,cancel,cancel_user,0,false,NULL,HTTP_MAX_BODY,true);
+    int rc=download_once(url,dest,sha,err,err_n,progress,user,cancel,cancel_user,0,false,NULL,PUBLIC_MAX_BODY,true);
     mutexUnlock(&g_download_lock);return rc;
+}
+
+
+/* Fixed-origin TorBox API. API response and keys remain in RAM; no proxy,
+ * redirects, bearer forwarding or diagnostic payload logging. */
+int http_torbox_json(const char*path,const char*key,const char*form,char*out,size_t cap){
+    if(!g_network_ready||!g_ssl_ready||!g_download_lock_ready||!path||!key||!out||cap<2||
+       strncmp(path,"/v1/api/",8)||strlen(path)>1023||strlen(key)>128||!key[0]||
+       (form&&strlen(form)>4096))return -1;
+    for(const char*p=key;*p;p++)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='_'||*p=='.'))return -1;
+    for(const char*p=path;*p;p++)if((unsigned char)*p<=32||(unsigned char)*p>=127)return -1;
+    out[0]=0;
+    char err[128];Tls tls;int rc=-1;
+    mutexLock(&g_download_lock);
+    if(tls_open(&tls,"api.torbox.app",443,true,err,sizeof err))goto end;
+    char request[2048];
+    int n=snprintf(request,sizeof request,"%s %s HTTP/1.1\r\nHost: api.torbox.app\r\nAuthorization: Bearer %s\r\nUser-Agent: AllNROStore\r\nAccept: application/json\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",form?"POST":"GET",path,key,form?"Content-Type: application/x-www-form-urlencoded\r\n":"",form?strlen(form):0);
+    if(n<=0||(size_t)n>=sizeof request)goto close_tls;
+    for(int phase=0;phase<(form?2:1);phase++){
+        const char*data=phase?form:request;size_t len=phase?strlen(form):(size_t)n;
+        for(size_t at=0;at<len;){u32 done=0;if(R_FAILED(sslConnectionWrite(&tls.connection,data+at,(u32)(len-at),&done))||!done)goto close_tls;at+=done;}
+    }
+    Reader reader={.connection=&tls.connection,.buffer=g_reader_buffer};Response response;
+    if(read_response_headers(&reader,&response,err,sizeof err))goto close_tls;
+    if(response.status!=200){rc=response.status;goto close_tls;}
+    if(response.content_length>=cap)goto close_tls;
+    size_t used=0;unsigned long long remain=response.content_length;
+    for(;;){
+        if(response.chunked){
+            char line[128],*tail=NULL;if(reader_line(&reader,line,sizeof line)<=0)goto close_tls;
+            remain=strtoull(line,&tail,16);if(tail==line||(*tail&&*tail!=';'))goto close_tls;
+            if(!remain)break;
+        }
+        if(remain){
+            if(remain>=cap-used)goto close_tls;
+            while(remain){size_t got=0;size_t want=remain>HTTP_BUFFER_SIZE?HTTP_BUFFER_SIZE:(size_t)remain;
+                if(reader_read(&reader,out+used,want,&got)<=0||!got)goto close_tls;
+                used+=got;remain-=got;
+            }
+            if(response.chunked){char line[4];if(reader_line(&reader,line,sizeof line)<=0||line[0])goto close_tls;continue;}
+            break;
+        }
+        /* Close-delimited body when the provider omits Content-Length. */
+        while(used<cap-1){size_t got=0;size_t want=cap-1-used;if(want>HTTP_BUFFER_SIZE)want=HTTP_BUFFER_SIZE;
+            int r=reader_read(&reader,out+used,want,&got);if(r<0)goto close_tls;if(!r||!got)break;used+=got;
+        }
+        if(used==cap-1)goto close_tls;
+        break;
+    }
+    out[used]=0;rc=used?0:-1;
+close_tls:
+    memset(request,0,sizeof request);tls_close(&tls);
+end:
+    mutexUnlock(&g_download_lock);if(rc)out[0]=0;return rc;
 }

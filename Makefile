@@ -16,12 +16,13 @@ DATA		:=	assets
 INCLUDES	:=	include
 APP_TITLE	:=	AllNROStore
 APP_AUTHOR	:=	theeteempire
-APP_VERSION	:=	6.2.0-beta.3
+APP_VERSION	:=	6.2.0-beta.4
 
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
 ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
+ENGINE_DEFINE = $(if $(filter orbit_engine.bin.o,$(OFILES_BIN)),-DORBIT_ENGINE_EMBEDDED,)
 LD	:=	$(PREFIX)gcc
 
 CFLAGS	:=	-Wall -Wextra -O2 -std=gnu11 \
@@ -100,7 +101,7 @@ $(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
 	@elf2nro $< $@ --nacp=$(OUTPUT).nacp --icon=$(TOPDIR)/icon.jpg
 
 $(OUTPUT).elf	:	$(wildcard $(TOPDIR)/source/*.c) $(wildcard $(TOPDIR)/source/usbmtp/*.c) $(wildcard $(TOPDIR)/source/*.inc $(TOPDIR)/source/*.h $(TOPDIR)/source/usbmtp/*.h) $(OFILES_BIN)
-	$(PREFIX)gcc $(ARCH) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib -lminizip -lz -llzma -lounce_core -lm -o $@
+	$(PREFIX)gcc $(ARCH) $(ENGINE_DEFINE) -std=gnu11 -O2 -Wall -Wextra -DNS2USB_BUFFER_MIB=4 -DNS2USB_RX_MIB=8 -D__SWITCH__ -D__SWITCH2__ -D_GNU_SOURCE -DAPP_VERSION=\"$(APP_VERSION)\" -I$(DEVKITPRO)/libounce/include -I$(DEVKITPRO)/portlibs/switch2/include -I$(PORTLIBS)/include -I$(TOPDIR)/include -I$(TOPDIR)/source -I$(CURDIR) -specs=$(DEVKITPRO)/libounce/switch.specs -Wl,--gc-sections $(TOPDIR)/source/*.c $(TOPDIR)/source/usbmtp/*.c $(OFILES_BIN) -L$(DEVKITPRO)/libounce/lib -L$(DEVKITPRO)/portlibs/switch2/lib -L$(PORTLIBS)/lib -lminizip -lz -llzma -lounce_core -lm -o $@
 
 #---------------------------------------------------------------------------------
 %.o: %.png

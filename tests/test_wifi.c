@@ -1,6 +1,21 @@
 #include <assert.h>
 #include "../source/transfer_server.c"
 static TransferServer server;
+int http_torbox_json(const char*path,const char*key,const char*form,char*out,size_t cap){
+ (void)form;
+ if(strcmp(key,"test-credential-123456789"))return 401;
+ const char*response=strstr(path,"/user/me")?"{\"success\":true,\"data\":{}}":strstr(path,"/mylist")?"{\"success\":true,\"data\":[]}":NULL;
+ if(!response)return 404;
+ snprintf(out,cap,"%s",response);return 0;
+}
+static void tb_key_request(const char*key,int status,bool paired){
+ int f[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,f));
+ assert(dprintf(f[0],"POST /api/torbox/key HTTP/1.1\r\nHost: 192.168.178.216:7777\r\nOrigin: http://192.168.178.216:7777\r\n%sX-TorBox-Key: %s\r\nContent-Length: 0\r\n\r\n",paired?"Cookie: allnro_session=0123456789abcdef0123456789abcdef\r\n":"",key)>0);
+ shutdown(f[0],SHUT_WR);handle_client(&server,f[1]);close(f[1]);char response[1024]={0};
+ assert(recv(f[0],response,sizeof response-1,MSG_WAITALL)>0);close(f[0]);assert(atoi(response+9)==status);
+ if(strcmp(key,"clear"))assert(!strstr(response,key));
+}
+
 /* Host-only HTTPS mock: real console SSL is tested separately on hardware. */
 int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user){
  (void)err;(void)err_n;(void)cancel;(void)cancel_user;
@@ -79,7 +94,10 @@ int main(void){
     internet_request("/internet.zip","http://example.com/file.zip",400,true);
     internet_request("/internet.zip","https://example.com/file.zip",200,true);
     internet_request("/internet.zip","https://example.com/file.zip",409,true);
-    server.guest=true;key_request(fake,403,false);
+    tb_key_request("test-credential-123456789",401,false);tb_key_request("test-credential-123456789",200,true);
+    assert(!strcmp(server.torbox_key,"test-credential-123456789"));
+    tb_key_request("clear",200,true);assert(!server.torbox_key[0]);
+    server.guest=true;key_request(fake,403,false);tb_key_request("test-credential-123456789",403,false);
     internet_request("/other.zip","https://example.com/file.zip",403,false);
     request("POST /api/login","",200,NULL);
     request("POST /api/mkdir?path=/folder","",200,NULL);

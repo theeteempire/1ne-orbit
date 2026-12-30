@@ -26,6 +26,8 @@
 #include "remote_png.h"
 #include "http.h"
 #include "public_download.h"
+#include "torbox.h"
+#include <inttypes.h>
 
 #define TS_MAX_CLIENTS 4
 #define TS_MAX_CONN 24
@@ -91,6 +93,7 @@ struct TransferServer {
     char pair_code[17];
     char session_token[33];
     char cover_key[33];
+    char torbox_key[TORBOX_KEY_CAP];
     bool cover_key_pending;
     char last_error[128];
 
@@ -1284,12 +1287,8 @@ static void internet_progress(unsigned long long received,unsigned long long tot
     if(received>j->last){uint64_t delta=received-j->last;ts_account_up(delta);job_add_bytes(j->s,j->path,delta,1);j->last=received;}
 }
 static bool internet_cancel(void*user){return !((TransferServer*)user)->running;}
-static void handle_internet(TransferServer*s,int fd,const char*query,const char*headers){
-    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
-    char url[1024]={0},req[512]={0},fs[TS_MAX_PATH]={0};
-    if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)){
-        send_json_error(fd,400,"Use a public HTTPS file URL");return;
-    }
+static void internet_save(TransferServer*s,int fd,const char*query,const char*url){
+    char req[512]={0},fs[TS_MAX_PATH]={0};
     query_get(query,"path",req,sizeof req);
     if(!req[0]||strlen(req)>=500||!safe_path(req,fs,sizeof fs)||strlen(fs)>=500||strlen(fs)<=6){
         send_json_error(fd,400,"Invalid destination path");return;
@@ -1310,11 +1309,86 @@ static void handle_internet(TransferServer*s,int fd,const char*query,const char*
         rc=http_public_download(url,fs,err,sizeof err,internet_progress,&j,internet_cancel,s);
         if(!rc)job_set_total(s,fs,1,j.last);
         job_finish(s,fs,1,rc!=0);
-        if(rc)send_json_error(fd,502,"Download failed; check the URL, available space and 1 GiB limit");
+        if(rc)send_json_error(fd,502,"Download failed; check URL, free space and filesystem limits");
         else send_simple(fd,200,"OK","application/json","{\"ok\":true}");
     }
-    memset(url,0,sizeof url);
     mutexLock(&s->lock);s->internet_active=false;mutexUnlock(&s->lock);
+}
+static void handle_internet(TransferServer*s,int fd,const char*query,const char*headers){
+    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    char url[1024]={0};
+    if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)){
+        send_json_error(fd,400,"Use a public HTTPS file URL");return;
+    }
+    internet_save(s,fd,query,url);memset(url,0,sizeof url);
+}
+static void tb_error(int fd,int rc){
+    const char*msg=rc==401?"TorBox key invalid or expired":rc==403?"TorBox plan or permissions do not allow this action":rc==429?"TorBox rate limit, wait before retrying":"TorBox request failed";
+    send_json_error(fd,rc==429?429:rc==401||rc==403?403:502,msg);
+}
+static bool tb_num(const char*query,const char*field,uint64_t*out){
+    char value[32]={0};query_get(query,field,value,sizeof value);if(!value[0])return false;
+    for(char*p=value;*p;p++)if(*p<'0'||*p>'9')return false;
+    errno=0;char*e;*out=strtoull(value,&e,10);return !errno&&!*e;
+}
+static void tb_response(int fd,const char*json){
+    send_fmt(fd,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",strlen(json));send_all(fd,json,strlen(json));
+}
+static void handle_torbox(TransferServer*s,int fd,const char*method,const char*path,const char*query,const char*headers){
+    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    bool post=!strcmp(method,"POST");char key[TORBOX_KEY_CAP]={0};
+    if(post&&!strcmp(path,"/api/torbox/key")){
+        if(web_header_value(headers,"X-TorBox-Key",key,sizeof key)!=1){send_json_error(fd,400,"Missing key");return;}
+        if(!strcmp(key,"clear")){mutexLock(&s->lock);memset(s->torbox_key,0,sizeof s->torbox_key);mutexUnlock(&s->lock);tb_response(fd,"{\"ok\":true}");return;}
+        if(!torbox_key_valid(key)){memset(key,0,sizeof key);send_json_error(fd,400,"Invalid key format");return;}
+        int rc=torbox_verify(key);
+        if(!rc){mutexLock(&s->lock);memcpy(s->torbox_key,key,sizeof key);mutexUnlock(&s->lock);}
+        memset(key,0,sizeof key);
+        if(rc)tb_error(fd,rc);else tb_response(fd,"{\"ok\":true}");
+        return;
+    }
+    mutexLock(&s->lock);memcpy(key,s->torbox_key,sizeof key);bool idle=s->active_transfers==1;mutexUnlock(&s->lock);
+    if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/status")){tb_response(fd,key[0]?"{\"ok\":true,\"configured\":true}":"{\"ok\":true,\"configured\":false}");goto finish;}
+    if(!key[0]){send_json_error(fd,403,"Configure a TorBox API key in Settings");goto finish;}
+    if(!idle){send_json_error(fd,409,"Wait for other SD operations to finish");goto finish;}
+    if(post&&!strcmp(path,"/api/torbox/create")){
+        char url[1024]={0},pw[128]={0};
+        if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)||web_header_value(headers,"X-Link-Password",pw,sizeof pw)<0){
+            send_json_error(fd,400,"Invalid link or password");goto finish;
+        }
+        uint64_t id=0;int rc=torbox_create(key,url,pw,&id);memset(url,0,sizeof url);memset(pw,0,sizeof pw);
+        if(rc)tb_error(fd,rc);else {char json[100];snprintf(json,sizeof json,"{\"ok\":true,\"id\":\"%" PRIu64 "\"}",id);tb_response(fd,json);}
+    }else if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/list")){
+        uint64_t offset=0;tb_num(query,"offset",&offset);
+        if(offset>100000){send_json_error(fd,400,"Invalid offset");goto finish;}
+        TorBoxItem*items=calloc(TORBOX_MAX_ITEMS,sizeof *items);char*json=malloc(65536);
+        if(!items||!json){free(items);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
+        size_t count=0;int rc=torbox_list(key,(unsigned)offset,items,&count);
+        if(rc)tb_error(fd,rc);else{
+            size_t n=(size_t)snprintf(json,65536,"{\"ok\":true,\"items\":[");
+            for(size_t i=0;i<count;i++){char name[1200],state[400];json_escape(items[i].name,name,sizeof name);json_escape(items[i].state,state,sizeof state);
+                n+=(size_t)snprintf(json+n,65536-n,"%s{\"id\":\"%" PRIu64 "\",\"name\":\"%s\",\"state\":\"%s\",\"size\":%" PRIu64 ",\"progress\":%.4f}",i?",":"",items[i].id,name,state,items[i].size,items[i].progress);
+            }snprintf(json+n,65536-n,"]}");tb_response(fd,json);
+        }free(items);free(json);
+    }else if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/files")){
+        uint64_t id;if(!tb_num(query,"id",&id)||!id){send_json_error(fd,400,"Invalid download ID");goto finish;}
+        TorBoxFile*files=calloc(TORBOX_MAX_FILES,sizeof *files);char*json=malloc(262144);
+        if(!files||!json){free(files);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
+        size_t count=0;bool ready=false;int rc=torbox_files(key,id,files,&count,&ready);
+        if(rc)tb_error(fd,rc);else{
+            size_t n=(size_t)snprintf(json,262144,"{\"ok\":true,\"ready\":%s,\"files\":[",ready?"true":"false");
+            for(size_t i=0;i<count;i++){char name[1600];json_escape(files[i].name,name,sizeof name);
+                n+=(size_t)snprintf(json+n,262144-n,"%s{\"id\":\"%" PRIu64 "\",\"name\":\"%s\",\"size\":%" PRIu64 "}",i?",":"",files[i].id,name,files[i].size);
+            }snprintf(json+n,262144-n,"]}");tb_response(fd,json);
+        }free(files);free(json);
+    }else if(post&&!strcmp(path,"/api/torbox/download")){
+        uint64_t id,file;if(!tb_num(query,"id",&id)||!id||!tb_num(query,"file",&file)){send_json_error(fd,400,"Invalid file or download ID");goto finish;}
+        char url[1024]={0};int rc=torbox_link(key,id,file,url,sizeof url);
+        if(rc)tb_error(fd,rc);else internet_save(s,fd,query,url);
+        memset(url,0,sizeof url);
+    }else send_json_error(fd,404,"Unknown TorBox action");
+finish:
+    memset(key,0,sizeof key);
 }
 
 static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_len, char* body) {
@@ -1354,6 +1428,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     if (strcmp(path, "/api/logout") == 0 && strcmp(method, "POST") == 0) {
         mutexLock(&s->lock);
         random_hex(s->session_token, 16);
+        memset(s->torbox_key,0,sizeof s->torbox_key);
         mutexUnlock(&s->lock);
         const char* body = "{\"ok\":true}";
         send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: allnro_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", strlen(body));
@@ -1361,6 +1436,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     }
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)) { handle_remote(s, fd); return; }
+    if (!strncmp(path,"/api/torbox/",12)){handle_torbox(s,fd,method,path,query,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/internet-download")) {handle_internet(s,fd,query,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/cover-key")) {handle_cover_key(s,fd,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/start")) {handle_remote_control(s,fd,query,true);return;}
@@ -1465,7 +1541,7 @@ static void handle_client(TransferServer* s, int fd) {
         send_json_error(fd, 503, "Store busy, retry shortly");
         return;
     }
-    bool file_request=!strncmp(buf,"GET /dl/",8)||!strncmp(buf,"PUT /ul/",8)||!strncmp(buf,"POST /api/create?",17)||!strncmp(buf,"POST /api/internet-download?",28);
+    bool file_request=!strncmp(buf,"GET /dl/",8)||!strncmp(buf,"PUT /ul/",8)||!strncmp(buf,"POST /api/create?",17)||!strncmp(buf,"POST /api/internet-download?",28)||!strncmp(buf,"POST /api/torbox/download?",26);
     if(file_request){s->remote_file_requests++;s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);}
     dispatch_request(s, fd, buf, hdr_len, body);
     if(file_request){s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);s->remote_file_requests--;}
