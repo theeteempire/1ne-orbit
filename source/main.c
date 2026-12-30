@@ -284,7 +284,7 @@ static bool g_log_screen;
 static int g_log_scroll;
 
 #ifndef APP_VERSION
-#define APP_VERSION "6.0.4"
+#define APP_VERSION "6.0.5"
 #endif
 #define SELF_UPDATE_REPO "https://github.com/theeteempire/allnrostore"
 #define LEGACY_SELF_UPDATE_REPO "https://github.com/theeteempire/sw2store"
@@ -6661,6 +6661,11 @@ static bool handle_repo_touch(const TouchRegion* region) {
 }
 
 
+/* Copy before framebufferEnd, never from a released/rotating back buffer. */
+static void remote_frame_hook(const Ui* ui) {
+    if(g_transfer_server && transfer_server_remote_wanted(g_transfer_server))
+        transfer_server_capture_frame(g_transfer_server,ui->pixels,ui->stride/4);
+}
 int main(int argc, char** argv) {
     Ui ui;
     char error[256] = {0};
@@ -6670,6 +6675,7 @@ int main(int argc, char** argv) {
     if (ui_init(&ui, error, sizeof(error)) != 0)
         return 1;
     g_ui = &ui;
+    ui_set_frame_hook(remote_frame_hook);
     mutexInit(&g_icon_lock);
     mutexInit(&g_icon_snapshot_lock);
     draw_loading(&ui, "Starting...", 10);
@@ -6748,26 +6754,23 @@ int main(int argc, char** argv) {
 
     while (!g_quit && appletMainLoop()) {
         if (!catalog_sync_active()) transfer_server_resume(g_transfer_server);
-        /* Remote View is on-demand only (saves CPU/transfer speed). */
-        static u64 last_frame_pub;
+        /* Initial/after-transfer snapshot even when the current UI is idle.
+         * Normal updates are captured by ui_end before presentation. */
         if (g_transfer_server) {
-            u64 nowp = armGetSystemTick();
-            if (transfer_server_remote_wanted(g_transfer_server) &&
-                (!last_frame_pub || (nowp - last_frame_pub) > armNsToTicks(1000000000ULL))) {
-                transfer_server_capture_frame(g_transfer_server, ui.pixels, ui.stride / 4);
-                last_frame_pub = nowp;
+            if(transfer_server_remote_needs_frame(g_transfer_server) && !g_screen_off){
+                if(g_icon_load_all_screen)draw_icon_loading(&ui,g_icon_prefetch.done,g_icon_prefetch.total,"Loading remaining icons...");
+                else if(g_confirm_action)draw_confirm(&ui);
+                else if(g_context_menu)draw_context(&ui);
+                else if(g_versions_screen)draw_versions(&ui);
+                else if(g_repo_manager)draw_repo_manager(&ui);
+                else if(g_log_screen)draw_log_screen(&ui);
+                else if(g_settings_screen)draw_settings(&ui);
+                else draw_shop(&ui);
             }
-            /* remote button input (from web page) */
-            uint64_t rbtn = 0; int rtx=0,rty=0; bool rtap=false;
-            while (transfer_server_poll_input(g_transfer_server, &rbtn, &rtx, &rty, &rtap)) {
-                if (rbtn) {
-                    g_remote_buttons_down |= rbtn;
-                }
-                if (rtap) {
-                    g_remote_touch_pending = true;
-                    g_remote_touch_x = rtx;
-                    g_remote_touch_y = rty;
-                }
+            uint64_t rbtn=0;int rtx=0,rty=0;bool rtap=false;
+            if(transfer_server_poll_input(g_transfer_server,&rbtn,&rtx,&rty,&rtap)){
+                g_remote_buttons_down|=rbtn;
+                if(rtap){g_remote_touch_pending=true;g_remote_touch_x=rtx;g_remote_touch_y=rty;}
             }
         }
         if(!g_screen_off)ui_orbit_tick(&ui);

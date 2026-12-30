@@ -54,14 +54,12 @@ void transfer_server_get_status(TransferServer* server, TransferServerStatus* ou
 void transfer_server_capture_frame(TransferServer* server, const unsigned int* pixels, unsigned int stride_pixels);
 bool transfer_server_remote_wanted(TransferServer* server);
 
-/* Provide the latest frame for /api/screen.bmp. The server copies it. */
-void transfer_server_publish_frame(TransferServer* server, const Ui* ui);
+bool transfer_server_remote_needs_frame(TransferServer* server);
 
 /* Queue a remote input event (consumed by main loop). Returns false if full. */
 bool transfer_server_poll_input(TransferServer* server, uint64_t* buttons_down,
                                 int* touch_x, int* touch_y, bool* touch_tap);
-void transfer_server_push_button(TransferServer* server, uint64_t buttons);
-void transfer_server_push_touch_tap(TransferServer* server, int x, int y);
+
 
 bool transfer_server_pause_for_store(TransferServer* s);
 void transfer_server_resume(TransferServer* s);

@@ -576,8 +576,12 @@ void ui_begin(Ui* ui) {
     ui_clip_clear(ui);
 }
 
+static void (*frame_hook)(const Ui*);
+void ui_set_frame_hook(void (*hook)(const Ui*)) { frame_hook=hook; }
+
 void ui_end(Ui* ui) {
     if (ui->active) {
+        if(frame_hook)frame_hook(ui);
         if(motion.capture){
             if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
             if(motion.image){

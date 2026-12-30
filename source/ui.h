@@ -33,6 +33,8 @@ void ui_exit(Ui* ui);
 
 void ui_begin(Ui* ui);
 void ui_end(Ui* ui);
+/* Callback receives a live framebuffer before presentation. */
+void ui_set_frame_hook(void (*hook)(const Ui*));
 void ui_orbit_enter(int page,bool enabled);
 void ui_orbit_tick(Ui*ui);
 void ui_clear(Ui* ui, u32 color);

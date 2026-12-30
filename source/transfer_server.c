@@ -22,6 +22,8 @@
 #include <unistd.h>
 #include <netinet/tcp.h>
 #include <sys/statvfs.h>
+#include <zlib.h>
+#include "remote_png.h"
 
 #define TS_MAX_CLIENTS 4
 #define TS_MAX_CONN 24
@@ -105,12 +107,15 @@ struct TransferServer {
     u64 hist_last_tick;
     uint64_t down_bps;
     uint64_t up_bps;
-    volatile u64 remote_wanted_until;
+    _Atomic u64 remote_wanted_until;
+    _Atomic u64 remote_quiet_until;
+    _Atomic int remote_file_requests;
+    char remote_client[33];
+    uint32_t frame_id;
 
     /* latest frame (BMP-ready RGBA copy) */
     Mutex frame_lock;
-    u32* frame;
-    u32 frame_stride;
+    unsigned char* frame;
     bool frame_valid;
     bool frame_sending;
 
@@ -882,30 +887,30 @@ static void handle_ul(TransferServer* s, int fd, const char* url_path, char* hea
     int failed = 0;
     char* buf = (char*)malloc(TS_RECV_BUF);
     if (!buf) { ul_release(s, uf); job_finish(s, fs, 1, 1); send_json_error(fd, 500, "oom"); return; }
+    /* Coalesce small socket reads into the existing 512 KiB buffer before
+     * acquiring the SD file lock. Parallel chunks no longer force a seek
+     * and a tiny write for every TCP packet. No new buffers or offsets. */
+    size_t filled=0;
     if (already > 0) {
         size_t take = already > (size_t)remaining ? (size_t)remaining : already;
         remaining -= (int64_t)take;
-        if (ul_write(uf, woff, body_start, take) != 0) failed = 1;
-        else { woff += take; pending += take; }
+        memcpy(buf,body_start,take);filled=take;
     }
-    /* Keep reading the body even after a write error: answering while the
-     * client is still sending makes the browser report "Failed to fetch"
-     * instead of showing the real error. */
-    while (remaining > 0) {
-        size_t want = remaining > (int64_t)TS_RECV_BUF ? (size_t)TS_RECV_BUF : (size_t)remaining;
-        ssize_t n = recv(fd, buf, want, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { failed = 1; break; }
-        remaining -= (int64_t)n;
-        if (failed) continue;
-        if (ul_write(uf, woff, buf, (size_t)n) != 0) { failed = 1; continue; }
-        woff += (uint64_t)n;
-        pending += (size_t)n;
-        if (pending >= 1048576) {
-            ts_account_up(pending);
-            job_add_bytes(s, fs, pending, 1);
-            pending = 0;
+    while (remaining > 0 || filled > 0) {
+        if (filled && (filled==TS_RECV_BUF || remaining==0)) {
+            if (!failed && ul_write(uf,woff,buf,filled)!=0) failed=1;
+            if (!failed) {woff+=filled;pending+=filled;}
+            filled=0;
+            if (pending>=1048576){ts_account_up(pending);job_add_bytes(s,fs,pending,1);pending=0;}
         }
+        if (remaining==0) break;
+        size_t room=TS_RECV_BUF-filled;
+        size_t want=remaining>(int64_t)room?room:(size_t)remaining;
+        ssize_t n=recv(fd,buf+filled,want,0);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0){failed=1;break;}
+        remaining-=(int64_t)n;
+        if(!failed)filled+=(size_t)n;
     }
     if (pending > 0) { ts_account_up(pending); job_add_bytes(s, fs, pending, 1); pending = 0; }
     free(buf);
@@ -977,11 +982,11 @@ static void handle_dl(TransferServer* s, int fd, const char* url_path, const cha
     if (q) query_get(q + 1, "x", xsess, sizeof(xsess));
     job_begin(s, fs, 0, xsess);
     job_set_total(s, fs, 0, file_size);
+    setvbuf(f, NULL, _IOFBF, TS_RECV_BUF);
     if (start > 0) fseek(f, (long)start, SEEK_SET);
 
     char* buf = (char*)malloc(TS_RECV_BUF);
     if (!buf) { fclose(f); job_finish(s, fs, 0, 1); send_json_error(fd, 500, "oom"); return; }
-    setvbuf(f, NULL, _IOFBF, TS_RECV_BUF);
     uint64_t left = len;
     size_t pending = 0;
     int failed = 0;
@@ -1000,135 +1005,90 @@ static void handle_dl(TransferServer* s, int fd, const char* url_path, const cha
     fclose(f);
 }
 
-static void handle_screen(TransferServer* s, int fd) {
-    /* mark remote view as wanted for 5 seconds (on-demand capture) */
-    s->remote_wanted_until = armGetSystemTick() + armNsToTicks(5000000000ULL);
-    /* Serve current frame as a simple 32-bit BMP (BGRX, bottom-up). */
+/* A browser must explicitly acquire a short lease. A stale/hidden tab cannot
+ * renew it after Stop; file transfers always have scheduling priority. */
+#define REMOTE_LEASE_NS 10000000000ULL
+#define REMOTE_QUIET_NS 2000000000ULL
+static bool remote_busy(TransferServer* s) {
+    return s->remote_file_requests > 0 || armGetSystemTick() < s->remote_quiet_until;
+}
+static bool remote_owner_locked(TransferServer* s, const char* client) {
+    return client[0] && !strcmp(client,s->remote_client) &&
+        armGetSystemTick() < s->remote_wanted_until;
+}
+static void remote_clear_locked(TransferServer* s) {
+    s->remote_wanted_until=0;
+    s->remote_client[0]=0;
+    s->frame_valid=false;
+    free(s->frame); s->frame=NULL;
+    mutexLock(&s->input_lock);
+    s->input_head=s->input_tail=0;
+    mutexUnlock(&s->input_lock);
+}
+static bool remote_client_id(const char* query,char client[33]) {
+    char raw[64]={0}; query_get(query,"client",raw,sizeof raw);
+    if(strlen(raw)!=32) return false;
+    for(int i=0;i<32;i++)if(!isxdigit((unsigned char)raw[i]))return false;
+    memcpy(client,raw,33);return true;
+}
+static void handle_remote_control(TransferServer* s,int fd,const char* query,bool start) {
+    char client[33]={0};
+    if(!remote_client_id(query,client)){send_json_error(fd,400,"invalid client");return;}
     mutexLock(&s->frame_lock);
-    if (!s->frame_valid || !s->frame) { mutexUnlock(&s->frame_lock); send_json_error(fd, 503, "no frame"); return; }
-    const uint32_t w = UI_WIDTH, h = UI_HEIGHT;
-    const uint32_t row_bytes = w * 4;
-    const uint32_t pixel_bytes = row_bytes * h;
-    const uint32_t file_size = 54 + pixel_bytes;
-    if (s->frame_sending) { mutexUnlock(&s->frame_lock); send_json_error(fd, 503, "frame busy"); return; }
-    u32* snapshot = malloc(pixel_bytes);
-    if (!snapshot) { mutexUnlock(&s->frame_lock); send_json_error(fd, 503, "frame memory"); return; }
-    memcpy(snapshot, s->frame, pixel_bytes);
-    s->frame_sending = true;
-    mutexUnlock(&s->frame_lock);
-    unsigned char hdr[54];
-    memset(hdr, 0, sizeof(hdr));
-    hdr[0]='B'; hdr[1]='M';
-    memcpy(hdr+2, &file_size, 4);
-    uint32_t off = 54; memcpy(hdr+10, &off, 4);
-    uint32_t dib=40; memcpy(hdr+14, &dib, 4);
-    memcpy(hdr+18, &w, 4);
-    uint32_t hneg = h; /* top-down negative height not always loved; use bottom-up */
-    memcpy(hdr+22, &hneg, 4);
-    uint16_t planes=1; memcpy(hdr+26,&planes,2);
-    uint16_t bpp=32; memcpy(hdr+28,&bpp,2);
-    memcpy(hdr+34, &pixel_bytes, 4);
-    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", (unsigned)file_size);
-    send_all(fd, hdr, sizeof(hdr));
-    /* bottom-up rows, convert RGBA->BGRA */
-    unsigned char* row = (unsigned char*)malloc(row_bytes);
-    if (row) {
-        for (int y = (int)h - 1; y >= 0; y--) {
-            const u32* src = snapshot + (size_t)y * w;
-            for (uint32_t x = 0; x < w; x++) {
-                u32 px = src[x];
-                row[x*4+0] = (unsigned char)(px & 0xFF);          /* B */
-                row[x*4+1] = (unsigned char)((px >> 8) & 0xFF);   /* G */
-                row[x*4+2] = (unsigned char)((px >> 16) & 0xFF);  /* R */
-                row[x*4+3] = 0xFF;
-            }
-            if (send_all(fd, row, row_bytes) != 0) break;
+    if(start){
+        if(s->remote_wanted_until && armGetSystemTick()<s->remote_wanted_until && !remote_owner_locked(s,client)){
+            mutexUnlock(&s->frame_lock);send_json_error(fd,409,"Remote already open in another tab");return;
         }
-        free(row);
-    }
+        remote_clear_locked(s);
+        memcpy(s->remote_client,client,33);
+        s->remote_wanted_until=armGetSystemTick()+armNsToTicks(REMOTE_LEASE_NS);
+    }else if(!strcmp(client,s->remote_client))remote_clear_locked(s);
+    mutexUnlock(&s->frame_lock);
+    send_simple(fd,200,"OK","application/json","{\"ok\":true}");
+}
+static void remote_empty(int fd,const char* state) {
+    send_fmt(fd,"HTTP/1.1 204 No Content\r\nX-Remote-State: %s\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",state);
+}
+static void handle_screen(TransferServer* s,int fd,const char* query) {
+    char client[33]={0},since[24]={0};
+    if(!remote_client_id(query,client)){send_json_error(fd,403,"Start Remote View first");return;}
+    query_get(query,"since",since,sizeof since);
+    mutexLock(&s->frame_lock);
+    if(!remote_owner_locked(s,client)){mutexUnlock(&s->frame_lock);send_json_error(fd,403,"Remote stopped or expired");return;}
+    s->remote_wanted_until=armGetSystemTick()+armNsToTicks(REMOTE_LEASE_NS);
+    if(remote_busy(s)){s->frame_valid=false;mutexUnlock(&s->frame_lock);remote_empty(fd,"transfer");return;}
+    if(!s->frame_valid || !s->frame){mutexUnlock(&s->frame_lock);remote_empty(fd,"waiting");return;}
+    uint32_t id=s->frame_id;
+    if(s->frame_sending || id==strtoul(since,NULL,10)){mutexUnlock(&s->frame_lock);remote_empty(fd,"unchanged");return;}
+    unsigned char* snapshot=malloc(REMOTE_RGB_SIZE);
+    if(!snapshot){mutexUnlock(&s->frame_lock);send_json_error(fd,503,"frame memory");return;}
+    memcpy(snapshot,s->frame,REMOTE_RGB_SIZE);s->frame_sending=true;
+    mutexUnlock(&s->frame_lock);
+    size_t size=0;unsigned char* png=remote_png_encode(snapshot,&size);
     free(snapshot);
     mutexLock(&s->frame_lock);
-    s->frame_sending = false;
+    bool allowed=remote_owner_locked(s,client) && !remote_busy(s);
     mutexUnlock(&s->frame_lock);
+    if(!allowed)remote_empty(fd,"transfer");
+    else if(!png)send_json_error(fd,503,"encode failed");
+    else {
+        /* A slow screen client must not hold a worker/socket for ten seconds. */
+        struct timeval short_timeout={.tv_sec=1,.tv_usec=0};
+        setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&short_timeout,sizeof short_timeout);
+        if(send_fmt(fd,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %zu\r\nX-Frame-Id: %u\r\nX-Remote-State: live\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",size,id)==0)send_all(fd,png,size);
+    }
+    free(png);mutexLock(&s->frame_lock);s->frame_sending=false;mutexUnlock(&s->frame_lock);
 }
-
 #include "transfer_page.h"
-
-static const char REMOTE_HTML[] =
-"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-"<title>All NRO Store - Remote</title>"
-"<style>"
-"body{margin:0;background:#141720;color:#d9dbe8;font:14px system-ui,sans-serif}"
-".top{display:flex;gap:10px;align-items:center;padding:10px 14px;background:#1d2233;border-bottom:1px solid #333a55;flex-wrap:wrap}"
-".brand{font-weight:800;font-size:18px;margin-right:10px}.brand span{color:#9a7bff}"
-".btn{display:inline-flex;align-items:center;gap:8px;background:linear-gradient(180deg,#708cff,#b27cff);color:#fff;text-decoration:none;font-size:13px;font-weight:700;padding:9px 18px;border-radius:999px;border:0;cursor:pointer}"
-".btn2{background:#2a314a;color:#d9dbe8}"
-".wrap{display:flex;gap:18px;padding:16px;flex-wrap:wrap;align-items:flex-start;justify-content:center}"
-".screenBox{background:#111522;border:1px solid #333a55;border-radius:14px;padding:12px}"
-"#shot{width:min(960px,72vw);aspect-ratio:16/9;display:block;background:#000;border-radius:8px;border:2px solid #2e3550;object-fit:contain;cursor:crosshair;touch-action:none}"
-".hint{color:#9aa3ba;font-size:12px;margin:8px 0 0 0}"
-".ctrl{background:#1b2030;border:1px solid #333a55;border-radius:18px;padding:16px;min-width:340px}"
-".ctrl h3{margin:0 0 10px 0;font-size:14px;color:#cfd5ea;text-align:center}"
-"svg .k{fill:#2a314a;stroke:#59627d;stroke-width:2;cursor:pointer}svg .k:hover{fill:#3a4568}svg .k:active{fill:#708cff}"
-"svg .kl{fill:#35306a;stroke:#7a6ad0}svg .kl:hover{fill:#4a4090}"
-"svg .abxy-a{fill:#2f6b4f;stroke:#6fd3a0}svg .abxy-b{fill:#6b3a3a;stroke:#ff9a9a}svg .abxy-x{fill:#3a4f7a;stroke:#9ac0ff}svg .abxy-y{fill:#6a5a2f;stroke:#ffd37a}"
-"svg text{fill:#eef1ff;font:700 15px system-ui,sans-serif;pointer-events:none;dominant-baseline:middle;text-anchor:middle}"
-"svg .sm{font-size:11px}"
-"</style></head><body>"
-"<div class='top'><div class='brand'>All NRO <span>Store</span></div>"
-"<a class='btn btn2' href='/'>Files</a><a class='btn' href='/remote'>Remote View</a>"
-"<button class='btn btn2' onclick='reloadShot()'>Refresh</button><span id='st' class='hint'>Click image = touch</span></div>"
-"<div class='wrap'>"
-"<div class='screenBox'><img id='shot' src='/api/screen.bmp?ts=0' alt='screen'><p class='hint'>Screen (16:9) ? click to send touch.</p></div>"
-"<div class='ctrl'><h3>Controller</h3>"
-"<svg viewBox='0 0 520 320' width='520' style='max-width:100%;height:auto;display:block'>"
-"<defs><linearGradient id='bg' x1='0' x2='0' y1='0' y2='1'><stop offset='0%' stop-color='#4a5268'/><stop offset='100%' stop-color='#2a3142'/></linearGradient></defs>"
-"<!-- body -->"
-"<rect x='70' y='70' rx='50' ry='50' width='380' height='170' fill='url(#bg)' stroke='#6a748f' stroke-width='2'/>"
-"<rect x='95' y='85' rx='24' ry='24' width='330' height='140' fill='#1a2030' stroke='#3f4863'/>"
-"<!-- shoulders -->"
-"<g onclick=\"press('ZL')\"><path class='k' d='M95 42 h75 l10 24 h-100 z'/><text x='132' y='56' class='sm'>ZL</text></g>"
-"<g onclick=\"press('L')\"><rect class='k' x='185' y='40' rx='10' width='55' height='28'/><text x='212' y='54'>L</text></g>"
-"<g onclick=\"press('R')\"><rect class='k' x='280' y='40' rx='10' width='55' height='28'/><text x='308' y='54'>R</text></g>"
-"<g onclick=\"press('ZR')\"><path class='k' d='M350 42 h75 l15 24 h-100 z'/><text x='392' y='56' class='sm'>ZR</text></g>"
-"<!-- dpad -->"
-"<g onclick=\"press('Up')\"><rect class='k' x='150' y='110' rx='8' width='36' height='36'/><text x='168' y='128'>&#9650;</text></g>"
-"<g onclick=\"press('Left')\"><rect class='k' x='114' y='146' rx='8' width='36' height='36'/><text x='132' y='164'>&#9664;</text></g>"
-"<g onclick=\"press('Right')\"><rect class='k' x='186' y='146' rx='8' width='36' height='36'/><text x='204' y='164'>&#9654;</text></g>"
-"<g onclick=\"press('Down')\"><rect class='k' x='150' y='182' rx='8' width='36' height='36'/><text x='168' y='200'>&#9660;</text></g>"
-"<rect x='150' y='146' rx='6' width='36' height='36' fill='#262c42' stroke='#3f4863' stroke-width='2'/>"
-"<!-- abxy -->"
-"<g onclick=\"press('X')\"><circle class='k abxy-x' cx='372' cy='118' r='22'/><text x='372' y='118'>X</text></g>"
-"<g onclick=\"press('Y')\"><circle class='k abxy-y' cx='332' cy='154' r='22'/><text x='332' y='154'>Y</text></g>"
-"<g onclick=\"press('A')\"><circle class='k abxy-a' cx='412' cy='154' r='22'/><text x='412' y='154'>A</text></g>"
-"<g onclick=\"press('B')\"><circle class='k abxy-b' cx='372' cy='190' r='22'/><text x='372' y='190'>B</text></g>"
-"<!-- minus plus -->"
-"<g onclick=\"press('Minus')\"><rect class='k kl' x='238' y='126' rx='10' width='34' height='22'/><text x='255' y='137' class='sm'>-</text></g>"
-"<g onclick=\"press('Plus')\"><rect class='k kl' x='288' y='126' rx='10' width='34' height='22'/><text x='305' y='137' class='sm'>+</text></g>"
-"<!-- sticks -->"
-"<circle cx='250' cy='196' r='22' fill='#1a1f30' stroke='#59627d' stroke-width='3'/><circle cx='250' cy='196' r='10' fill='#2b334a'/>"
-"<circle cx='300' cy='196' r='22' fill='#1a1f30' stroke='#59627d' stroke-width='3'/><circle cx='300' cy='196' r='10' fill='#2b334a'/>"
-"</svg>"
-"<p class='hint' style='text-align:center'>Click a button to send input.</p>"
-"</div></div>"
-"<script>"
-"const shot=document.getElementById('shot'); const st=document.getElementById('st');"
-"function reloadShot(){ shot.src='/api/screen.bmp?ts='+Date.now(); }"
-"shot.onerror=function(){ st.textContent='No frame yet (open app screen and wait)...'; };"
-"setInterval(reloadShot, 1000);"
-"shot.addEventListener('click', async (e)=>{ const r=shot.getBoundingClientRect(); const x=Math.max(0,Math.min(1279,Math.round((e.clientX-r.left)*1280/r.width))); const y=Math.max(0,Math.min(719,Math.round((e.clientY-r.top)*720/r.height))); st.textContent='touch '+x+','+y; try{ await fetch('/api/touch?x='+x+'&y='+y,{method:'POST'}); }catch(err){ st.textContent='touch failed'; } });"
-"async function press(b){ st.textContent='button '+b; try{ await fetch('/api/input?button='+encodeURIComponent(b),{method:'POST'}); }catch(err){ st.textContent='input failed'; } }"
-"</script></body></html>";
-
-static void handle_remote(TransferServer* s, int fd) { s->remote_wanted_until = armGetSystemTick() + armNsToTicks(8000000000ULL); send_simple(fd, 200, "OK", "text/html; charset=utf-8", REMOTE_HTML); }
-
+#include "remote_page.inc"
+static void handle_remote(TransferServer* s,int fd) { (void)s; send_simple(fd,200,"OK","text/html; charset=utf-8",REMOTE_HTML); }
 
 static void handle_index(int fd) {
     /* Insert a small first-party diagnostic link into the existing web manager,
      * without modifying its upload / download implementation. */
     static const char link[] = "<a href='/diagnostics/windows.cmd' download style='display:inline-flex;align-items:center;color:#8dc4ff;padding:9px 14px;text-decoration:none;font-weight:700'>USB Diagnostics (Windows)</a>";
     static const char old_version[] = "v4.0.2";
-    static const char new_version[] = "v6.0.2";
+    static const char new_version[] = "v6.0.5";
     const unsigned char* data = transfer_page_html;
     size_t len = transfer_page_html_size, offset = 0, version = len;
     const char* marker = "<span class=\"meta\" id=\"free\">";
@@ -1154,6 +1114,16 @@ static void handle_windows_diagnostics(int fd) {
 }
 
 
+static bool remote_queue_input(TransferServer* s,const char* client,uint64_t mask,int x,int y,bool tap){
+    bool ok=false;mutexLock(&s->frame_lock);
+    if(remote_owner_locked(s,client)&&!remote_busy(s)){
+        mutexLock(&s->input_lock);
+        int next=(s->input_tail+1)%32;
+        if(next!=s->input_head){s->input[s->input_tail]=(InputEvent){.buttons=mask,.touch_x=x,.touch_y=y,.touch_tap=tap,.valid=true};s->input_tail=next;ok=true;}
+        mutexUnlock(&s->input_lock);
+    }
+    mutexUnlock(&s->frame_lock);return ok;
+}
 static void handle_input(TransferServer* s, int fd, const char* query) {
     char btn[64] = {0};
     query_get(query, "button", btn, sizeof(btn));
@@ -1173,7 +1143,8 @@ static void handle_input(TransferServer* s, int fd, const char* query) {
     else if (strcasecmp(btn, "Left")==0) mask = HidNpadButton_Left;
     else if (strcasecmp(btn, "Right")==0) mask = HidNpadButton_Right;
     else { send_json_error(fd, 400, "unknown button"); return; }
-    transfer_server_push_button(s, mask);
+    char client[33]={0};
+    if(!remote_client_id(query,client) || !remote_queue_input(s,client,mask,0,0,false)) {send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
     send_simple(fd, 200, "OK", "application/json", "{\"ok\":true}");
 }
 
@@ -1325,7 +1296,10 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
     }
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)) { handle_remote(s, fd); return; }
-    if (strcmp(method, "GET") == 0 && strcmp(path, "/api/screen.bmp") == 0) { handle_screen(s, fd); return; }
+    if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/start")) {handle_remote_control(s,fd,query,true);return;}
+    if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/stop")) {handle_remote_control(s,fd,query,false);return;}
+    if (!strcmp(method,"GET") && !strcmp(path,"/api/remote/frame.png")) {handle_screen(s,fd,query);return;}
+    if (!strcmp(method,"GET") && !strcmp(path,"/api/screen.bmp")) {send_json_error(fd,410,"Open the new Remote View");return;}
     if (strcmp(method, "GET") == 0 && strcmp(path, "/api/list") == 0) { handle_api_list(fd, query); return; }
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/api/log") == 0 || strcmp(path, "/api/usb.log") == 0)) {
         if (strcmp(path, "/api/usb.log") == 0)
@@ -1351,7 +1325,8 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
         char xs[16]={0}, ys[16]={0}; query_get(query, "x", xs, sizeof(xs)); query_get(query, "y", ys, sizeof(ys));
         int x = atoi(xs), y = atoi(ys);
         if (x < 0) x = 0; if (x >= 1280) x = 1279; if (y < 0) y = 0; if (y >= 720) y = 719;
-        transfer_server_push_touch_tap(s, x, y);
+        char client[33]={0};
+        if(!xs[0] || !ys[0] || !remote_client_id(query,client) || !remote_queue_input(s,client,0,x,y,true)){send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
         send_simple(fd, 200, "OK", "application/json", "{\"ok\":true}");
         return;
     }
@@ -1423,7 +1398,10 @@ static void handle_client(TransferServer* s, int fd) {
         send_json_error(fd, 503, "Store busy, retry shortly");
         return;
     }
+    bool file_request=!strncmp(buf,"GET /dl/",8)||!strncmp(buf,"PUT /ul/",8)||!strncmp(buf,"POST /api/create?",17);
+    if(file_request){s->remote_file_requests++;s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);}
     dispatch_request(s, fd, buf, hdr_len, body);
+    if(file_request){s->remote_quiet_until=armGetSystemTick()+armNsToTicks(REMOTE_QUIET_NS);s->remote_file_requests--;}
     mutexLock(&s->lock);
     s->active_transfers--;
     mutexUnlock(&s->lock);
@@ -1625,31 +1603,26 @@ void transfer_server_stop(TransferServer* s) {
 
 
 bool transfer_server_remote_wanted(TransferServer* s) {
-    if (!s) return false;
-    return armGetSystemTick() < s->remote_wanted_until;
+    return s && armGetSystemTick()<s->remote_wanted_until && !remote_busy(s);
 }
-
-void transfer_server_capture_frame(TransferServer* s, const unsigned int* pixels, unsigned int stride_pixels) {
-    if (!s || !pixels) return;
+bool transfer_server_remote_needs_frame(TransferServer* s) {
+    if(!s || !s->remote_wanted_until)return false;
     mutexLock(&s->frame_lock);
-    if (!s->frame) {
-        s->frame = (u32*)malloc((size_t)UI_WIDTH * UI_HEIGHT * 4);
-        if (!s->frame) { mutexUnlock(&s->frame_lock); return; }
+    if(armGetSystemTick()>=s->remote_wanted_until)remote_clear_locked(s);
+    if(remote_busy(s))s->frame_valid=false;
+    bool need=transfer_server_remote_wanted(s)&&!s->frame_valid;
+    mutexUnlock(&s->frame_lock);return need;
+}
+void transfer_server_capture_frame(TransferServer* s,const unsigned int* pixels,unsigned int stride_pixels) {
+    if(!pixels || stride_pixels<UI_WIDTH || !transfer_server_remote_wanted(s))return;
+    mutexLock(&s->frame_lock);
+    if(!transfer_server_remote_wanted(s)){mutexUnlock(&s->frame_lock);return;}
+    if(!s->frame)s->frame=malloc(REMOTE_RGB_SIZE);
+    if(s->frame){
+        remote_downsample(s->frame,pixels,stride_pixels);
+        s->frame_id++;if(!s->frame_id)s->frame_id++;
+        s->frame_valid=true;
     }
-    for (u32 y = 0; y < UI_HEIGHT; y++) {
-        const u32* src = pixels + (size_t)y * stride_pixels;
-        u32* dst = s->frame + (size_t)y * UI_WIDTH;
-        for (u32 x = 0; x < UI_WIDTH; x++) {
-            u32 p = src[x];
-            u32 r = p & 0xFF;
-            u32 g8 = (p >> 8) & 0xFF;
-            u32 b = (p >> 16) & 0xFF;
-            u32 a = (p >> 24) & 0xFF;
-            dst[x] = (a << 24) | (r << 16) | (g8 << 8) | b; /* RGBA8 -> BGRA for BMP */
-        }
-    }
-    s->frame_valid = true;
-    s->frame_stride = UI_WIDTH * 4; /* bytes */
     mutexUnlock(&s->frame_lock);
 }
 
@@ -1742,45 +1715,12 @@ void transfer_server_get_status(TransferServer* s, TransferServerStatus* out) {
     mutexUnlock(&s->jobs_lock);
 }
 
-void transfer_server_publish_frame(TransferServer* s, const Ui* ui) {
-    if (!s || !ui || !ui->pixels) return;
-    /* Store packed BGRA with consistent stride (bytes) */
-    transfer_server_capture_frame(s, ui->pixels, ui->stride / 4);
-}
-
-void transfer_server_push_button(TransferServer* s, uint64_t buttons) {
-    if (!s) return;
-    mutexLock(&s->input_lock);
-    int next = (s->input_tail + 1) % 32;
-    if (next != s->input_head) {
-        s->input[s->input_tail].buttons = buttons;
-        s->input[s->input_tail].touch_tap = false;
-        s->input[s->input_tail].valid = true;
-        s->input_tail = next;
-    }
-    mutexUnlock(&s->input_lock);
-}
-
-void transfer_server_push_touch_tap(TransferServer* s, int x, int y) {
-    if (!s) return;
-    mutexLock(&s->input_lock);
-    int next = (s->input_tail + 1) % 32;
-    if (next != s->input_head) {
-        s->input[s->input_tail].buttons = 0;
-        s->input[s->input_tail].touch_x = x;
-        s->input[s->input_tail].touch_y = y;
-        s->input[s->input_tail].touch_tap = true;
-        s->input[s->input_tail].valid = true;
-        s->input_tail = next;
-    }
-    mutexUnlock(&s->input_lock);
-}
-
 bool transfer_server_poll_input(TransferServer* s, uint64_t* buttons_down,
                                 int* touch_x, int* touch_y, bool* touch_tap) {
     if (!s) return false;
     bool ok = false;
     mutexLock(&s->input_lock);
+    if (!transfer_server_remote_wanted(s)) s->input_head=s->input_tail=0;
     if (s->input_head != s->input_tail) {
         InputEvent* e = &s->input[s->input_head];
         if (buttons_down) *buttons_down = e->buttons;
