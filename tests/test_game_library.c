@@ -43,13 +43,13 @@ int main(void){
  assert(!strcmp(title,"Mega Game 2")&&role==GAME_UPDATE&&id==0x01007EF00011E800ull);
  assert(games_same_title("Mega Game 2: World","Mega.Game 2 World")&&!games_same_title("Mega Game 2","Mega Game 3"));
  file("Mega Game 2 [01007EF00011E000][v0].nsp");
- file("Mega_Game 2 [01007EF00011E800][UPD][v65536].nsp");
- file("Mega Game 2 [01007EF00011F001][DLC].nsp");
+ file("Noisy unrelated title [01007EF00011E800][v65536].nsp");
+ file("Addon name different [01007EF00011F001].nsp");
  file("Mega Game 3 [DLC].nsp");
  assert(!games_scan(l,d)&&l->count==8);
  bool attached=false,orphan=false;
  for(size_t i=0;i<l->count;i++){
-  GameEntry*g=&l->entries[i];if(!strcmp(g->title,"Mega Game 2")){assert(g->addon_count==2&&strstr(g->update,"UPD")&&strstr(g->dlc[0],"DLC")&&games_platform(g)==1);attached=true;}
+  GameEntry*g=&l->entries[i];if(!strcmp(g->title,"Mega Game 2")){assert(g->addon_count==2&&strstr(g->update,"Noisy unrelated title")&&strstr(g->dlc[0],"Addon name different")&&games_platform(g)==1);attached=true;}
   if(!strcmp(g->title,"Mega Game 3")){assert(g->role==GAME_DLC);orphan=true;}
  }
  assert(attached&&orphan);

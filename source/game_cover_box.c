@@ -35,16 +35,11 @@ static int region_rank(const char *s){
  for(int i=0;i<5;i++)if(!strcmp(s,preferred[i]))return i;
  return 10;
 }
-int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n){
- if(!g||g->cover[0]||!games_path_valid(root)||!g->title_id||!games_platform(g))return fail(err,err_n,"No known platform/title ID for box-art lookup");
- char key[512],url[1024],dir[GAME_PATH],tmp[GAME_PATH],image[128]={0};
- if(!box_key(g->title,key,sizeof key))return fail(err,err_n,"No exact box-art lookup key");
- int n=snprintf(dir,sizeof dir,"%s/covers",root);if(n<0||(size_t)n>=sizeof dir)return -1;
- if(mkdir(dir,0777)&&errno!=EEXIST)return fail(err,err_n,"Cannot create covers folder");
- struct stat st;if(lstat(dir,&st)||!S_ISDIR(st.st_mode))return fail(err,err_n,"Invalid covers folder");
- n=snprintf(tmp,sizeof tmp,"%s/.boxart-request",dir);if(n<0||(size_t)n>=sizeof tmp)return -1;
+/* Return 1 uniquely matched, 0 no exact match, -1 ambiguous/unavailable. */
+static int lookup_box(const char*key,int platform,const char*tmp,char image[128],char*err,size_t err_n){
+ char url[1024];
  char bucket=(key[0]>='0'&&key[0]<='9')?'0':key[0];
- n=snprintf(url,sizeof url,"https://raw.githubusercontent.com/Denarmo/launchbox-covers/main/data/covers/%s/%c.json",games_platform(g)==2?"nintendo-switch-2":"nintendo-switch",bucket);
+ int n=snprintf(url,sizeof url,"https://raw.githubusercontent.com/Denarmo/launchbox-covers/main/data/covers/%s/%c.json",platform==2?"nintendo-switch-2":"nintendo-switch",bucket);
  if(n<0||(size_t)n>=sizeof url||http_box_download(url,tmp,err,err_n))return -1;
  FILE*f=fopen(tmp,"rb");if(!f){remove(tmp);return -1;}
  if(fseek(f,0,SEEK_END)){fclose(f);remove(tmp);return -1;}long len=ftell(f);
@@ -53,7 +48,10 @@ int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n
  if(!j||!t){fclose(f);remove(tmp);free(j);free(t);return -1;}
  size_t got=fread(j,1,(size_t)len,f);fclose(f);remove(tmp);j[got]=0;
  jsmn_parser p;jsmn_init(&p);int count=got==(size_t)len?jsmn_parse(&p,j,got,t,65536):-1;
- int a=count>0?json_array_get(j,t,count,0,key):-1;
+ if(count<1||t[0].type!=JSMN_OBJECT){free(j);free(t);return -1;}
+ int a=json_array_get(j,t,count,0,key);
+ if(a<0){free(j);free(t);return 0;}
+ if(t[a].size!=1){free(j);free(t);return -1;}
  // Require an unambiguous single database record and exact normalized name.
  if(a>=0&&t[a].size==1&&a+1<count&&t[a+1].type==JSMN_ARRAY&&t[a+1].size==3){
   int row=a+1,record=row+1,name=json_token_skip(t,record,count),covers=json_token_skip(t,name,count);
@@ -67,13 +65,35 @@ int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n
    }
   }
  }
- free(j);free(t);if(!image[0])return fail(err,err_n,"No unique exact box-front match");
+ free(j);free(t);return image[0]?1:-1;
+}
+int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n){
+ if(!g||g->type==1||g->cover[0]||!games_path_valid(root)||g->role)return fail(err,err_n,"No base game for box-art lookup");
+ char key[512],url[1024],dir[GAME_PATH],tmp[GAME_PATH],image[128]={0};
+ if(!box_key(g->title,key,sizeof key))return fail(err,err_n,"No exact box-art lookup key");
+ int n=snprintf(dir,sizeof dir,"%s/covers",root);if(n<0||(size_t)n>=sizeof dir)return -1;
+ if(mkdir(dir,0777)&&errno!=EEXIST)return fail(err,err_n,"Cannot create covers folder");
+ struct stat st;if(lstat(dir,&st)||!S_ISDIR(st.st_mode))return fail(err,err_n,"Invalid covers folder");
+ n=snprintf(tmp,sizeof tmp,"%s/.boxart-request",dir);if(n<0||(size_t)n>=sizeof tmp)return -1;
+ int platform=games_platform(g);
+ if(platform){if(lookup_box(key,platform,tmp,image,err,err_n)!=1)return fail(err,err_n,"No unique exact box-front match");}
+ else{
+  char one[128]={0},two[128]={0};
+  int a=lookup_box(key,1,tmp,one,err,err_n),b=lookup_box(key,2,tmp,two,err,err_n);
+  if(a<0||b<0||a+b!=1)return fail(err,err_n,"Platform ambiguous or artwork not found; use manual cover search");
+  snprintf(image,sizeof image,"%s",a==1?one:two);
+ }
  snprintf(url,sizeof url,"https://images.launchbox-app.com/%s",image);
  if(http_box_download(url,tmp,err,err_n))return -1;
- unsigned char sig[8];f=fopen(tmp,"rb");if(!f)return -1;bool ok=fread(sig,1,8,f)==8;fclose(f);
+ unsigned char sig[8];FILE*f=fopen(tmp,"rb");if(!f)return -1;bool ok=fread(sig,1,8,f)==8;fclose(f);
  const char*ext=ok&&sig[0]==255&&sig[1]==216?".jpg":ok&&!memcmp(sig,"\x89PNG\r\n\x1a\n",8)?".png":NULL;
  if(!ext){remove(tmp);return fail(err,err_n,"Invalid image response");}
- n=snprintf(out,out_n,"%s/%016" PRIx64 "%s",dir,g->title_id,ext);
+ if(g->title_id)n=snprintf(out,out_n,"%s/%016" PRIx64 "%s",dir,g->title_id,ext);
+ else{
+  if(!games_path_valid(g->path)){remove(tmp);return fail(err,err_n,"Invalid game path");}
+  char stem[GAME_PATH];snprintf(stem,sizeof stem,"%s",g->path);char*dot=strrchr(stem,'.');if(!dot){remove(tmp);return -1;}*dot=0;
+  n=snprintf(out,out_n,"%s%s",stem,ext);
+ }
  if(n<0||(size_t)n>=out_n||!lstat(out,&st)||rename(tmp,out)){remove(tmp);return fail(err,err_n,"Cannot save box art without overwriting");}
  return 0;
 }

@@ -59,6 +59,8 @@ jobs:
         run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_torbox.c source/torbox.c source/json_util.c -o test_torbox && ./test_torbox
       - name: Internal engine handoff protocol
         run: cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_engine_request.c -o test_engine && ./test_engine
+      - name: Native Launcher host harness
+        run: cc -std=gnu11 -Isource tests/test_launcher_native.c source/game_library.c -o test_launcher && ./test_launcher
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
       - name: Connection handoff regression

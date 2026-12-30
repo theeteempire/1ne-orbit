@@ -157,6 +157,8 @@ void games_clean_title(const char*filename,char*out,size_t cap,int*role,uint64_t
  for(unsigned i=0;i<sizeof ends/sizeof ends[0];i++)if(suffix(out,ends[i])){
   out[strlen(out)-strlen(ends[i])]=0;*role=i==1?GAME_DLC:GAME_UPDATE;break;
  }
+ /* SW1 patch IDs end in 0x800 even when the filename omits "Update". */
+ if(*role==GAME_BASE&&(*id>>56)==1&&(*id&0xfff)==0x800)*role=GAME_UPDATE;
  if(!out[0])snprintf(out,cap,"%.*s",(int)n,name);
 }
 bool games_same_title(const char*a,const char*b){
@@ -166,15 +168,31 @@ bool games_same_title(const char*a,const char*b){
  a++;b++;}return true;
 }
 static bool addon_matches(const GameEntry*base,const GameEntry*addon){
- if(base->type==1||base->role||!addon->role||!games_same_title(base->title,addon->title))return false;
+ if(base->type==1||base->role||!addon->role)return false;
+ /* Verified SW1 ID relationships are stronger than filenames. For unknown
+    IDs/platforms, require a unique normalized title, not a loose substring. */
  if(base->title_id&&addon->title_id&&base->title_id!=addon->title_id){
-  if(addon->role==GAME_UPDATE)return addon->title_id==base->title_id+0x800;
-  return addon->title_id>base->title_id+0x1000&&addon->title_id<base->title_id+0x2000;
+  if((base->title_id>>56)==1&&(addon->title_id>>56)==1){
+   if(addon->role==GAME_UPDATE)return addon->title_id==base->title_id+0x800;
+   return addon->title_id>base->title_id+0x1000&&addon->title_id<base->title_id+0x2000;
+  }
+  return false;
  }
- return true;
+ return games_same_title(base->title,addon->title);
 }
 static void group_addons(GameLibrary*lib){
  bool grouped[GAME_MAX]={0};unsigned updates[GAME_MAX]={0};
+ /* Derive an unlabelled DLC only when exactly one SW1 base ID owns it. */
+ for(size_t i=0;i<lib->count;i++){
+  GameEntry*a=&lib->entries[i];uint64_t id=a->title_id;
+  if(a->type==1||a->role||(id>>56)!=1||!(id&0xfff)||(id&0xfff)>=0x800)continue;
+  unsigned matches=0;
+  for(size_t j=0;j<lib->count;j++){
+   GameEntry*b=&lib->entries[j];if(i==j||b->type==1||b->role||(b->title_id>>56)!=1||(b->title_id&0xfff))continue;
+   if(id>b->title_id+0x1000&&id<b->title_id+0x2000)matches++;
+  }
+  if(matches==1)a->role=GAME_DLC;
+ }
  for(size_t i=0;i<lib->count;i++){
   GameEntry*a=&lib->entries[i];if(!a->role||a->type==1)continue;
   size_t match=0,n=0;
