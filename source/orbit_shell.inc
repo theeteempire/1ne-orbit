@@ -90,15 +90,16 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     else orbit_icon(u,33,35,0,ORBIT_B);
     touch_add(10,12,70,72,TCH_PRIMARY,0);
     const int ys[]={149,225,301,377,584,508},glyphs[]={0,1,2,3,4,6},actions[]={0,1,2,4,3,10};
-    for(int i=0;i<6;i++){
-        int y=ys[i];
+    for(int i=0;i<(g_settings.games_enabled?7:6);i++){
+        const int game_ys[]={149,281,347,413,584,508,215};
+        int y=g_settings.games_enabled?game_ys[i]:ys[i];
         if(i==active){
             ui_rect_rounded(u,0,y-3,4,31,2,ORBIT_B);
             ui_fill_gradient(u,17,y-15,56,55,17,RGBA8(31,111,200,255),RGBA8(18,56,115,255));
             ui_rect_rounded_outline(u,17,y-15,56,55,17,1,RGBA8(109,211,255,139));
         }
-        orbit_icon(u,33,y,glyphs[i],i==active?ORBIT_W:ORBIT_M);
-        touch_add(14,y-15,62,55,TCH_PRIMARY,actions[i]);
+        orbit_icon(u,33,y,i==6?12:glyphs[i],i==active?ORBIT_W:ORBIT_M);
+        touch_add(14,y-15,62,55,TCH_PRIMARY,i==6?6:actions[i]);
     }
     orbit_title(u,126,21,title,36,ORBIT_W);ui_text_truncated(u,128,63,sub,16,ORBIT_M,754);
     orbit_icon(u,912,35,5,ORBIT_M);touch_add(898,22,52,48,TCH_PRIMARY,5);
@@ -116,9 +117,9 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);
     bool log_page=!strcmp(title,"Activity log");
-    orbit_hint(u,851,"X",log_page?"Up":"Options");
+    orbit_hint(u,851,"X",log_page?"Up":active==6?"Refresh":"Options");
     orbit_hint(u,994,"B","Back");
-    orbit_hint(u,1110,"A",log_page?"Down":"Select");
+    orbit_hint(u,1110,"A",log_page?"Down":active==6?"Play":"Select");
 }
 static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
     if(g_settings.button_theme)ui_fill_gradient(u,x,y,w,h,radius,focus?ux_mix(COLOR_CARD_HOVER,COLOR_ACCENT,25):COLOR_CARD_HOVER,focus?COLOR_ACCENT_DIM:COLOR_PANEL);

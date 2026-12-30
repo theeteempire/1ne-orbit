@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <string.h>
 int main(void) {
     char dir[]="/tmp/allnro-settings-XXXXXX";
     assert(mkdtemp(dir));
@@ -19,6 +20,7 @@ int main(void) {
         assert(!settings_save(path,&s,err,sizeof err));
         assert(!settings_load(path,&s,err,sizeof err)&&s.file_layout==i);
     }
+    s.games_enabled=true;strcpy(s.games_folder,"sdmc:/games/test");assert(!settings_save(path,&s,err,sizeof err));assert(!settings_load(path,&s,err,sizeof err)&&s.games_enabled&&!strcmp(s.games_folder,"sdmc:/games/test"));
     for(int i=0;i<3;i++){s.featured_rank=i;assert(!settings_save(path,&s,err,sizeof err));assert(!settings_load(path,&s,err,sizeof err)&&s.featured_rank==i);}
     for(int i=0;i<3;i++){s.navigation_layout=i; s.last_sort=4;
         assert(!settings_save(path,&s,err,sizeof err));

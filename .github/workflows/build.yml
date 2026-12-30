@@ -49,6 +49,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libminizip-dev liblzma-dev zlib1g-dev
           cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_file_extract.c source/file_extract.c source/file_browser.c source/path_safe.c source/archive.c source/zip.c -lminizip -lz -llzma -o test_file_extract
           python3 tests/test_file_extract.py
+      - name: Games library regression
+        run: cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_game_library.c source/game_library.c -o test_games && ./test_games
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
       - name: Connection handoff regression
@@ -140,40 +142,3 @@ jobs:
 
 
 
-  publish-orbit-compact:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v6.1.0'
-    needs: [tests, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: allnrostore-nro-candidate
-          path: release
-      - name: Publish reviewed v6.1.0
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          cd release
-          test -s allnrostore.nro
-          sha256sum -c SHA256SUMS.txt
-          grep -Fx "source_sha=$GITHUB_SHA" build-provenance.txt
-          if gh release view v6.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v6.1.0 already exists; refusing to replace assets"
-            exit 1
-          fi
-          python3 - <<'PY'
-          import zipfile
-          with zipfile.ZipFile("AllNROStore-v6.1.0.zip", "w", zipfile.ZIP_DEFLATED) as z:
-              z.write("allnrostore.nro", "switch/allnrostore/allnrostore.nro")
-          with zipfile.ZipFile("AllNROStore-v6.1.0.zip") as z:
-              assert z.testzip() is None
-              assert z.read("switch/allnrostore/allnrostore.nro") == open("allnrostore.nro", "rb").read()
-          PY
-          sha256sum AllNROStore-v6.1.0.zip > ZIP-SHA256.txt
-          gh release create v6.1.0 allnrostore.nro AllNROStore-v6.1.0.zip SHA256SUMS.txt ZIP-SHA256.txt build-provenance.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "AllNROStore v6.1.0 — Orbit Compact" \
-            --notes "Stable v6.1.0 at the user's request, based on the hardware-tested v6.0.5 USB and Orbit UI. File manager supports protected-path-aware recursive removal, streaming file/folder copies and moves, no-overwrite staged archive extraction (ZIP, TAR, TGZ, TXZ), and verified read-only changes where supported. Featured ranking updates from live catalog metrics; Settings adds Library preferences; destructive controls are red. Faster adaptive Remote View stops screen traffic during file transfers; LAN defaults to 4 MiB chunks. CI native build and host regressions including archive safety and large USB boundaries pass. Direct Wi-Fi throughput and new file operations on Switch 2 remain to be verified."

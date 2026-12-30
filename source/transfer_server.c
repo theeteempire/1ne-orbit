@@ -1088,7 +1088,11 @@ static void handle_index(int fd) {
      * without modifying its upload / download implementation. */
     static const char link[] = "<a href='/diagnostics/windows.cmd' download style='display:inline-flex;align-items:center;color:#8dc4ff;padding:9px 14px;text-decoration:none;font-weight:700'>USB Diagnostics (Windows)</a>";
     static const char old_version[] = "v4.0.2";
-    static const char new_version[] = "v6.1.0";
+    #ifdef APP_VERSION
+    static const char new_version[] = "v" APP_VERSION;
+#else
+    static const char new_version[] = "v6.2.0-beta.1";
+#endif
     const unsigned char* data = transfer_page_html;
     size_t len = transfer_page_html_size, offset = 0, version = len;
     const char* marker = "<span class=\"meta\" id=\"free\">";
@@ -1098,7 +1102,7 @@ static void handle_index(int fd) {
     for (size_t i = 0; i + sizeof(old_version)-1 <= len; ++i)
         if (!memcmp(data+i,old_version,sizeof(old_version)-1)) {version=i;break;}
     if (!offset) offset=len;
-    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", len+sizeof(link)-1);
+    send_fmt(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", len+sizeof(link)-1+(version<offset?sizeof(new_version)-sizeof(old_version):0));
     if(version<offset) {
         send_all(fd,data,version);
         send_all(fd,new_version,sizeof(new_version)-1);

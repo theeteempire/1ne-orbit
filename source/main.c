@@ -28,6 +28,7 @@
 #include "cache_cleanup.h"
 #include "favorites.h"
 #include "file_browser.h"
+#include "game_library.h"
 #include "file_extract.h"
 #include "safe_update.h"
 #include "catalog.h"
@@ -6095,9 +6096,11 @@ static void install_version_choice(void) {
 }
 
 #include "orbit_files.inc"
+#include "orbit_games.inc"
 static void section_open(int view) {
     fm_reset();g_scroll_settling=false;g_scroll_velocity=0;
     g_section_view=view;g_section_selected=0;g_show_transfer_panel=false;
+    if(view==6) game_refresh();
     if(view==2) {
         fm_peer_valid=false;
         if(!g_transfer_server&&!mtp_server_running()) path_mkdirs(BREWSTORE_ROOT "/files");
@@ -6109,7 +6112,8 @@ static void section_open(int view) {
 static void draw_section(Ui*u){
     if(!u)return;
     ui_begin(u);touch_targets_clear();
-    if(g_section_view==2)ds_files(u);
+    if(g_section_view==6)game_draw(u);
+    else if(g_section_view==2)ds_files(u);
     else if(g_section_view==3)orbit_diagnostics(u);
     else{
         bool marked=g_section_view==1;
@@ -6194,7 +6198,8 @@ static void section_action(int action) {
 static bool handle_primary_touch(const TouchRegion*region){
     if(!region||region->kind!=TCH_PRIMARY)return false;
     int a=region->index;
-    if(a<0||(a>5&&a!=10))return false;
+    if(a<0||(a>5&&a!=10&&a!=6))return false;
+    if(a==6&&!g_settings.games_enabled)return false;
     orbit_focus_clear();
     g_log_screen=g_versions_screen=g_repo_manager=false;
     ds_inside=false;ds_section=0;
@@ -6211,12 +6216,14 @@ static bool handle_primary_touch(const TouchRegion*region){
     g_section_view=0;g_show_transfer_panel=false;
     if(a==3){g_settings_screen=true;g_setting_row=0;draw_settings(g_ui);return true;}
     if(a==4){section_open(5);return true;}
+    if(a==6){section_open(6);return true;}
 
     if(a==10){section_open(3);return true;}
     if(a==5){edit_search();draw_shop(g_ui);return true;}
     draw_shop(g_ui);return true;
 }
 static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up,bool key_down,bool key_accept,bool key_exit,float dt) {
+    if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
     int dy=touch_take_drag_dy();
     static int queue_drag;
     if(!g_touch_down)queue_drag=0;
@@ -6559,6 +6566,7 @@ static void ds_connection_option(int i){
 }
 static void ds_activate_row(int row){
     ds_inside=true;g_setting_row=row;
+    if(!row&&ds_section==6){g_setting_row=1;row=1;}
     if(!row){ds_theme_picker=true;ds_theme_focus=ds_theme_slot(g_settings.button_theme);draw_settings(g_ui);return;}
     int i=row-1;
     if(!ds_section){
@@ -6576,6 +6584,12 @@ static void ds_activate_row(int row){
         if(i==1){edit_default_path();return;}
         if(i==2)orbit_layout((g_settings.file_layout+1)%4);
         if(i==3){clear_catalog_cache();return;}
+    }else if(ds_section==6){
+        if(i==0){g_settings.games_enabled=!g_settings.games_enabled;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings.games_enabled=!g_settings.games_enabled;set_status("Cannot save preference");}}
+        else if(i==1){game_folder_edit();}
+        else if(i==2){if(g_settings.games_enabled){g_settings_screen=false;section_open(6);return;}else set_status("Enable Games first");}
+        else if(i==3)set_status("Backup launch uses installed N Launcher; select game there.");
+        else if(i==4)set_status("Use same-name JPG or PNG beside your game.");
     }else if(ds_section==5){
         if(i==0){g_settings.featured_rank=(g_settings.featured_rank+1)%3;}
         else if(i==1){g_settings.list_rows=LIST_VISIBLE_COUNT==10?6:LIST_VISIBLE_COUNT+2;}
@@ -6611,18 +6625,18 @@ static void ds_input(const TouchRegion*r,u64 down,u64 nav){
             ds_theme_focus=(ds_theme_focus/6+n+((i==90||(down&HidNpadButton_ZL))?-1:1))%n*6;
         }else if(dx||dy)ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT+dx+3*dy)%BUTTON_THEME_COUNT;
         else return;
-    }else if(i>=20&&i<26){ds_section=i-20;ds_inside=false;g_setting_row=0;}
+    }else if(i>=20&&i<27){ds_section=i-20;ds_inside=false;g_setting_row=0;}
     else if(i>=30&&i<=35){ds_activate_row(i-30);return;}
     else if(back){
         if(!ds_inside){g_settings_screen=false;draw_shop(g_ui);return;}
         ds_inside=false;
     }else if(down&HidNpadButton_X){ds_activate_row(0);return;}
     else if(dx<0)ds_inside=false;
-    else if(dx>0||((down&HidNpadButton_A)&&!ds_inside)){ds_inside=true;g_setting_row=0;}
+    else if(dx>0||((down&HidNpadButton_A)&&!ds_inside)){ds_inside=true;g_setting_row=ds_section==6?1:0;}
     else if(down&HidNpadButton_A){ds_activate_row(g_setting_row);return;}
     else if(dy){
         if(ds_inside)g_setting_row=(g_setting_row+dy+6)%6;
-        else ds_section=(ds_section+dy+6)%6;
+        else ds_section=(ds_section+dy+7)%7;
     }else return;
     draw_settings(g_ui);
 }
@@ -7098,7 +7112,7 @@ int main(int argc, char** argv) {
         }
 
         /* Dispatch the rail before any page-specific handler can consume the event. */
-        if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus){
+        if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus&&!game_confirm){
             if(touch_region&&touch_region->kind==TCH_PRIMARY&&touch_region->index>=11){
                 int code=touch_region->index;
                 if(g_log_screen&&code!=12){g_log_scroll+=code==11?-1:1;draw_log_screen(&ui);continue;}
@@ -7106,8 +7120,8 @@ int main(int argc, char** argv) {
                 touch_region=NULL;
             }
             if(!touch_region&&!g_repo_manager&&!g_versions_screen&&!g_log_screen&&(down&(HidNpadButton_L|HidNpadButton_R))){
-                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?10:g_section_view?4:0;
-                tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page(page,(down&HidNpadButton_R)?1:-1)};
+                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?10:g_section_view==6?6:g_section_view?4:0;
+                tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page_enabled(page,(down&HidNpadButton_R)?1:-1,g_settings.games_enabled)};
                 touch_region=&tap_snapshot;
             }
             if(touch_region&&handle_primary_touch(touch_region)){
@@ -7598,6 +7612,7 @@ int main(int argc, char** argv) {
             draw_shop(&ui);
     }
 
+    game_covers_clear();
     save_nav_state_now();
     catalog_sync_shutdown();
     icon_prefetch_shutdown();
