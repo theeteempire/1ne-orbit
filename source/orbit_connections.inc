@@ -1,3 +1,4 @@
+#include "transfer_limits.h"
 #include "transfer_history.h"
 /* Shared connection screen. UI snapshots only; the MTP and HTTP engines
  * remain responsible for their own I/O, counters and failure recovery. */
@@ -146,6 +147,7 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     snprintf(label,sizeof label,"Peak   %.1f MB/s",peak/1000000.);
     ui_text(u,154,322,label,18,ORBIT_M);
     for(int j=0;j<4;j++)ui_rect(u,451,207+j*44,757,1,ORBIT_E);
+    if(usb){
     int slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
     for(int j=0;peak>0&&j<86;j++){
         double sample=j*(slots-1)/85.-(slots-samples);
@@ -156,6 +158,20 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
         int h=(int)(136.*v/peak);
         if(h>0)ui_fill_gradient(u,453+j*9,340-h,6,h,h<6?h/2:3,
             RGBA8(62+j*9/5,235-j*7/5,255,255),RGBA8(27,65,161,255));
+    }
+    }else{
+    /* One immutable column per measured sample, right aligned. A fixed range
+     * per transport means an older column never changes height when a new
+     * peak arrives. Only its x position moves left on the next sample. */
+    int slots=TS_HIST;
+    int pitch=756/slots,bar=pitch-3;
+    for(int i=0;i<samples&&i<slots;i++){
+        int slot=slots-samples+i;
+        double v=cm_sample(usb,i,samples);
+        int h=transfer_chart_height(v,false,136);
+        if(h>0)ui_fill_gradient(u,453+slot*pitch,340-h,bar,h,h<6?h/2:3,
+            RGBA8(68+h,215-h/2,255,255),RGBA8(27,65,161,255));
+    }
     }
     const char*name=NULL,*direction="";
     uint64_t done=0,total=0;

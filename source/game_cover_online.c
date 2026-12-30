@@ -49,19 +49,24 @@ int game_cover_fetch(const GameEntry*g,const char*root,const char*key,char*out,s
  int a=json_array_get(j,t,count,0,"data"),matches=0;
  if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end;i=json_token_skip(t,i,count)){
   char name[256],candidate[40];if(t[i].type!=JSMN_OBJECT)continue;
-  if(!json_object_get(j,t,count,i,"name",name,sizeof name)&&!strcasecmp(name,g->title)&&!json_object_get(j,t,count,i,"id",candidate,sizeof candidate)&&digits(candidate)){snprintf(id,sizeof id,"%s",candidate);matches++;}
+  if(!json_object_get(j,t,count,i,"name",name,sizeof name)&&games_same_title(name,g->title)&&!json_object_get(j,t,count,i,"id",candidate,sizeof candidate)&&digits(candidate)){snprintf(id,sizeof id,"%s",candidate);matches++;}
  }
- free(j);if(matches!=1){free(t);return fail(err,err_n,"No unique exact artwork match; use a local cover");}
- n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/grids/game/%s?dimensions=600x900&types=static&nsfw=false&humor=false&epilepsy=false",id);
- if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n)){free(t);return -1;}
- j=json_file(tmp,t,&count);remove(tmp);if(!j){free(t);return fail(err,err_n,"Invalid cover response");}
- a=json_array_get(j,t,count,0,"data");url[0]=0;
- if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end;i=json_token_skip(t,i,count)){
+ free(j);if(matches!=1){free(t);return fail(err,err_n,"No unique artwork match; edit search title or use local cover");}
+ const char*dimensions[]={"600x900","660x930","342x482"};
+ url[0]=0;
+ for(unsigned d=0;d<sizeof dimensions/sizeof dimensions[0];d++){
+  n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/grids/game/%s?dimensions=%s&types=static&nsfw=false&humor=false&epilepsy=false",id,dimensions[d]);
+  if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n)){free(t);return -1;}
+  j=json_file(tmp,t,&count);remove(tmp);if(!j){free(t);return fail(err,err_n,"Invalid cover response");}
+  a=json_array_get(j,t,count,0,"data");url[0]=0;
+  if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end;i=json_token_skip(t,i,count)){
    if(t[i].type!=JSMN_OBJECT)continue;
    if(!json_object_get(j,t,count,i,"url",url,sizeof url)&&(!strncmp(url,"https://cdn.steamgriddb.com/",strlen("https://cdn.steamgriddb.com/"))||!strncmp(url,"https://cdn2.steamgriddb.com/",strlen("https://cdn2.steamgriddb.com/"))))break;
    url[0]=0;
+  }
+  free(j);if(url[0])break;
  }
- free(j);free(t);if(!url[0])return fail(err,err_n,"No portrait cover found");
+ free(t);if(!url[0])return fail(err,err_n,"No portrait cover found");
  if(http_cover_download(url,tmp,NULL,err,err_n))return -1;
  unsigned char sig[8];FILE*f=fopen(tmp,"rb");if(!f)return -1;bool ok=fread(sig,1,8,f)==8;fclose(f);
  const char*ext=ok&&sig[0]==255&&sig[1]==216?".jpg":ok&&!memcmp(sig,"\x89PNG\r\n\x1a\n",8)?".png":NULL;

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <ctype.h>
 
 static int suffix(const char *n,const char *s){size_t a=strlen(n),b=strlen(s);return a>=b&&!strcasecmp(n+a-b,s);}
 bool games_path_valid(const char *p){return p&&*p&&strlen(p)<GAME_PATH-1&&!strstr(p,"..")&&!strchr(p,'\\')&&!strchr(p,'"')&&!strchr(p,'\n')&&!strchr(p,'\r');}
@@ -67,9 +68,15 @@ static void nro_metadata(const Reader*r,GameEntry*g){
  if(off<=r->total-base)image_at(r,base+off,len,g);
  off=le64(aset+24);len=le64(aset+32);
  if(len>=0x300&&off<=r->total-base&&bounds(base+off,len,r->total)){
-  unsigned char language[0x200];
-  for(unsigned i=0;i<16&&len>=i*0x300+sizeof language;i++)if(read_at(r,base+off+i*0x300,language,sizeof language)&&language[0]){title_text(g,language,sizeof language);break;}
+  unsigned char language[0x300];
+  for(unsigned i=0;i<16&&len>=i*0x300+sizeof language;i++)if(read_at(r,base+off+i*0x300,language,sizeof language)&&language[0]){title_text(g,language,0x200);snprintf(g->author,sizeof g->author,"%.*s",(int)sizeof g->author-1,(char*)language+0x200);break;}
+  if(len>=0x3070){unsigned char v[16];if(read_at(r,base+off+0x3060,v,sizeof v))snprintf(g->version,sizeof g->version,"%.*s",16,(char*)v);}
  }
+}
+bool games_read_nro(const char *path,GameEntry *g){
+ if(!g||!games_path_valid(path)||!suffix(path,".nro"))return false;
+ Reader r;unsigned char h[32];if(!reader_open(&r,path)||r.split||!read_at(&r,0,h,sizeof h)||(memcmp(h+16,"NRO0",4)&&memcmp(h+16,"OUN0",4)))return false;
+ memset(g,0,sizeof *g);g->type=1;snprintf(g->path,sizeof g->path,"%s",path);const char *name=strrchr(path,'/');name=name?name+1:path;snprintf(g->title,sizeof g->title,"%.*s",(int)(strlen(name)-4),name);nro_metadata(&r,g);return true;
 }
 /* NUP metadata format: header points at table of contents, followed by typed
  * length-delimited metadata. Inspect only base package (no update/DLC launch).
@@ -105,7 +112,84 @@ static void nup_metadata(const Reader*r,GameEntry*g){
  if(origin<0){if(lens[2]&&image_at(r,loc[2],lens[2],g))origin=0;else if(lens[3]&&image_at(r,loc[3],lens[3],g))origin=1;else return;}
  if(lens[origin+2])image_at(r,loc[origin+2],lens[origin+2],g);
  if(lens[origin+4]){unsigned char title[256];size_t n=lens[origin+4]<sizeof title?lens[origin+4]:sizeof title;if(read_at(r,loc[origin+4],title,n))title_text(g,title,n);}
- else if(lens[origin+1]>=0x300){unsigned char language[0x200];for(unsigned i=0;i<16&&lens[origin+1]>=i*0x300+sizeof language;i++)if(read_at(r,loc[origin+1]+i*0x300,language,sizeof language)&&language[0]){title_text(g,language,sizeof language);break;}}
+ else if(lens[origin+1]>=0x300){unsigned char language[0x300];for(unsigned i=0;i<16&&lens[origin+1]>=i*0x300+sizeof language;i++)if(read_at(r,loc[origin+1]+i*0x300,language,sizeof language)&&language[0]){title_text(g,language,0x200);snprintf(g->author,sizeof g->author,"%.*s",(int)sizeof g->author-1,(char*)language+0x200);break;}}
+}
+/* Only strip recognized technical tags. Preserve meaningful numbers, subtitles
+ * and brackets that belong to the title. No substring-only add-on matching. */
+static bool tech_tag(const char *tag,size_t n,int *role,uint64_t *id){
+ char t[128];if(!n||n>=sizeof t)return false;
+ memcpy(t,tag,n);t[n]=0;
+ if(n==16&&(!strncasecmp(t,"01",2)||!strncasecmp(t,"04",2))){
+  bool hex=true;for(size_t i=0;i<n;i++)if(!isxdigit((unsigned char)t[i]))hex=false;
+  if(hex){*id=strtoull(t,NULL,16);return true;}
+ }
+ if(!strcasecmp(t,"update")||!strncasecmp(t,"update ",7)||!strcasecmp(t,"upd")||!strcasecmp(t,"patch")){*role=GAME_UPDATE;return true;}
+ if(!strcasecmp(t,"dlc")||!strncasecmp(t,"dlc ",4)||!strcasecmp(t,"add-on")||!strcasecmp(t,"addon")){*role=GAME_DLC;return true;}
+ if(!strcasecmp(t,"base")||!strcasecmp(t,"USA")||!strcasecmp(t,"EUR")||!strcasecmp(t,"JPN")||!strcasecmp(t,"WORLD")||!strcasecmp(t,"NSP")||!strcasecmp(t,"XCI")||!strcasecmp(t,"NSZ")||!strcasecmp(t,"NUP")||!strcasecmp(t,"eshop"))return true;
+ if((t[0]=='v'||t[0]=='V')&&isdigit((unsigned char)t[1])){for(size_t i=1;i<n;i++)if(!isdigit((unsigned char)t[i])&&t[i]!='.')return false;return true;}
+ return false;
+}
+void games_clean_title(const char*filename,char*out,size_t cap,int*role,uint64_t*id){
+ if(!cap)return;
+ *role=GAME_BASE;*id=0;
+ const char*name=strrchr(filename,'/');name=name?name+1:filename;
+ size_t n=strlen(name);const char*dot=strrchr(name,'.');
+ if(dot&&(suffix(dot,".nro")||suffix(dot,".nup")||suffix(dot,".nsp")||suffix(dot,".xci")||suffix(dot,".nsz")))n=(size_t)(dot-name);
+ size_t w=0;
+ for(size_t i=0;i<n&&w+1<cap;i++){
+  char c=name[i];if(c=='['||c=='('||c=='{'){
+   char close=c=='['?']':c=='('?')':'}';size_t j=i+1;while(j<n&&name[j]!=close)j++;
+   if(j<n&&tech_tag(name+i+1,j-i-1,role,id)){i=j;continue;}
+  }
+  if((i==0||!isalnum((unsigned char)name[i-1]))&&i+16<=n&&
+    (i+16==n||!isalnum((unsigned char)name[i+16]))&&
+    (!strncasecmp(name+i,"01",2)||!strncasecmp(name+i,"04",2))){
+    int r=*role;uint64_t parsed=0;
+    if(tech_tag(name+i,16,&r,&parsed)&&parsed){*id=parsed;i+=15;continue;}
+  }
+  if(c=='_'||c=='\t')c=' ';
+  if(c==' '&&(!w||out[w-1]==' '))continue;
+  out[w++]=c;
+ }
+ while(w&&(out[w-1]==' '||out[w-1]=='-'||out[w-1]=='_'))w--;
+ out[w]=0;
+ const char*ends[]={" - Update"," - DLC"," - UPD"};
+ for(unsigned i=0;i<sizeof ends/sizeof ends[0];i++)if(suffix(out,ends[i])){
+  out[strlen(out)-strlen(ends[i])]=0;*role=i==1?GAME_DLC:GAME_UPDATE;break;
+ }
+ if(!out[0])snprintf(out,cap,"%.*s",(int)n,name);
+}
+bool games_same_title(const char*a,const char*b){
+ while(*a||*b){while(*a&&!isalnum((unsigned char)*a)&&((unsigned char)*a)<128)a++;while(*b&&!isalnum((unsigned char)*b)&&((unsigned char)*b)<128)b++;
+ if(tolower((unsigned char)*a)!=tolower((unsigned char)*b))return false;
+ if(!*a)return true;
+ a++;b++;}return true;
+}
+static bool addon_matches(const GameEntry*base,const GameEntry*addon){
+ if(base->type==1||base->role||!addon->role||!games_same_title(base->title,addon->title))return false;
+ if(base->title_id&&addon->title_id&&base->title_id!=addon->title_id){
+  if(addon->role==GAME_UPDATE)return addon->title_id==base->title_id+0x800;
+  return addon->title_id>base->title_id+0x1000&&addon->title_id<base->title_id+0x2000;
+ }
+ return true;
+}
+static void group_addons(GameLibrary*lib){
+ bool grouped[GAME_MAX]={0};unsigned updates[GAME_MAX]={0};
+ for(size_t i=0;i<lib->count;i++){
+  GameEntry*a=&lib->entries[i];if(!a->role||a->type==1)continue;
+  size_t match=0,n=0;
+  for(size_t b=0;b<lib->count;b++)if(addon_matches(&lib->entries[b],a)){match=b;n++;}
+  if(n!=1)continue;
+  GameEntry*g=&lib->entries[match];g->addon_count++;grouped[i]=true;
+  if(a->role==GAME_UPDATE){
+   /* If multiple updates exist, don't guess which is newest. */
+   if(++updates[match]==1)memmove(g->update,a->path,strlen(a->path)+1);
+   else g->update[0]=0;
+  }else{
+   for(int k=0;k<4;k++)if(!g->dlc[k][0]){memmove(g->dlc[k],a->path,strlen(a->path)+1);break;}
+  }
+ }
+ size_t w=0;for(size_t i=0;i<lib->count;i++)if(!grouped[i]){if(w!=i)lib->entries[w]=lib->entries[i];w++;}lib->count=w;
 }
 static bool cover_file(GameEntry*g,const char*stem){
  const char*exts[]={".jpg",".jpeg",".png"};struct stat st;
@@ -125,18 +209,20 @@ static int scan(GameLibrary *lib,const char *root,const char *folder,unsigned de
  if(!type||(!S_ISREG(st.st_mode)&&!(S_ISDIR(st.st_mode)&&type!=1)))continue;
  if(lib->count==GAME_MAX){lib->truncated=true;break;}
  GameEntry *g=&lib->entries[lib->count++];memset(g,0,sizeof *g);g->type=type;strcpy(g->path,p);
- snprintf(g->title,sizeof g->title,"%s",e->d_name);char *dot=strrchr(g->title,'.');if(dot)*dot=0;
+ games_clean_title(e->d_name,g->title,sizeof g->title,&g->role,&g->title_id);if(type==1)g->role=GAME_BASE;char *dot;
  char stem[GAME_PATH];strcpy(stem,p);dot=strrchr(stem,'.');if(dot)*dot=0;
  Reader r;if((type==1||type==2)&&reader_open(&r,p)){if(type==1)nro_metadata(&r,g);else nup_metadata(&r,g);}
  if(g->title_id){char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,g->title_id);n=snprintf(covers,sizeof covers,"%s/covers/physical",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  if(cover_file(g,stem))continue;
+ if(games_path_valid(g->title)&&!strchr(g->title,'/')&&!strchr(g->title,':')&&formatted_cover(g,folder,g->title))continue;
+ {char covers[GAME_PATH];n=snprintf(covers,sizeof covers,"%s/covers",root);if(n>0&&(size_t)n<sizeof covers&&games_path_valid(g->title)&&!strchr(g->title,'/')&&!strchr(g->title,':')&&formatted_cover(g,covers,g->title))continue;}
  if(S_ISDIR(st.st_mode)&&formatted_cover(g,p,"cover"))continue;
 
  if(g->title_id){char id[17],covers[GAME_PATH];snprintf(id,sizeof id,"%016" PRIx64,g->title_id);n=snprintf(covers,sizeof covers,"%s/covers",root);if(n>0&&(size_t)n<sizeof covers&&formatted_cover(g,covers,id))continue;}
  }
  closedir(d);return 0;
 }
-int games_scan(GameLibrary *lib,const char *folder){if(!lib||!games_path_valid(folder))return -1;lib->count=0;lib->truncated=false;int rc=scan(lib,folder,folder,0);qsort(lib->entries,lib->count,sizeof lib->entries[0],cmp);return rc;}
+int games_scan(GameLibrary *lib,const char *folder){if(!lib||!games_path_valid(folder))return -1;lib->count=0;lib->truncated=false;int rc=scan(lib,folder,folder,0);group_addons(lib);qsort(lib->entries,lib->count,sizeof lib->entries[0],cmp);return rc;}
 unsigned char *games_embedded_art(const GameEntry *g,size_t *size){
  if(size)*size=0;
  if(!g||!size||!g->art_size||g->art_size>GAME_ART_MAX)return NULL;
@@ -146,4 +232,4 @@ unsigned char *games_embedded_art(const GameEntry *g,size_t *size){
  *size=g->art_size;return data;
 }
 
-int games_platform(const GameEntry*g){ if(!g||g->type!=2)return 0;uint64_t prefix=g->title_id>>56;return prefix==4?2:prefix==1?1:0; }
+int games_platform(const GameEntry*g){ if(!g||g->type==1)return 0;uint64_t prefix=g->title_id>>56;return prefix==4?2:prefix==1?1:0; }

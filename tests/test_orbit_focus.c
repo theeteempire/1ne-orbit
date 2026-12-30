@@ -3,10 +3,10 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
-    int order[]={0,1,2,4,10,3};
-    for(int i=0;i<6;i++){
-        assert(orbit_next_page(order[i],1)==order[(i+1)%6]);
-        assert(orbit_next_page(order[i],-1)==order[(i+5)%6]);
+    int order[]={7,0,1,2,4,10,3};
+    for(int i=0;i<7;i++){
+        assert(orbit_next_page(order[i],1)==order[(i+1)%7]);
+        assert(orbit_next_page(order[i],-1)==order[(i+6)%7]);
     }
     for(int i=0;i<12;i++){
         assert(orbit_filter_move(i,1,0)==(i^1));

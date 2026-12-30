@@ -15,6 +15,12 @@ int main(void) {
     assert(s.button_theme == BUTTON_THEME_LIGHT_BLUE);
     assert(s.gallery_rows==4 && s.list_rows==8);
     assert(s.navigation_layout==0 && s.file_layout==0);
+    assert(s.launcher_layout==0 && s.launcher_startup==0 && s.launcher_columns==6);
+    for(int i=0;i<4;i++){s.launcher_layout=i;s.launcher_startup=i%3;s.launcher_columns=4+i%3;
+        assert(!settings_save(path,&s,err,sizeof err));
+        assert(!settings_load(path,&s,err,sizeof err));
+        assert(s.launcher_layout==i&&s.launcher_startup==i%3&&s.launcher_columns==4+i%3);
+    }
     for(int i=0;i<4;i++){
         s.file_layout=i;
         assert(!settings_save(path,&s,err,sizeof err));

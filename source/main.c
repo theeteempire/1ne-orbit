@@ -6101,9 +6101,12 @@ static void install_version_choice(void) {
 
 #include "orbit_files.inc"
 #include "orbit_games.inc"
+#include "orbit_launcher.inc"
 static void section_open(int view) {
     fm_reset();g_scroll_settling=false;g_scroll_velocity=0;
     g_section_view=view;g_section_selected=0;g_show_transfer_panel=false;
+    launcher_menu=launcher_confirm=false;
+    if(view==7){launcher_query[0]=0;launcher_refresh();}
     if(view==6) game_refresh();
     if(view==2) {
         fm_peer_valid=false;
@@ -6116,7 +6119,8 @@ static void section_open(int view) {
 static void draw_section(Ui*u){
     if(!u)return;
     ui_begin(u);touch_targets_clear();
-    if(g_section_view==6)game_draw(u);
+    if(g_section_view==7)launcher_draw(u);
+    else if(g_section_view==6)game_draw(u);
     else if(g_section_view==2)ds_files(u);
     else if(g_section_view==3)orbit_diagnostics(u);
     else{
@@ -6202,7 +6206,7 @@ static void section_action(int action) {
 static bool handle_primary_touch(const TouchRegion*region){
     if(!region||region->kind!=TCH_PRIMARY)return false;
     int a=region->index;
-    if(a<0||(a>5&&a!=10&&a!=6))return false;
+    if(a<0||(a>7&&a!=10))return false;
     if(a==6&&!g_settings.games_enabled)return false;
     orbit_focus_clear();
     g_log_screen=g_versions_screen=g_repo_manager=false;
@@ -6214,6 +6218,7 @@ static bool handle_primary_touch(const TouchRegion*region){
         invalidate_visible();clamp_selection();
     }
     if(a==5&&g_section_view==2){section_action(24);return true;}
+    if(a==5&&g_section_view==7){launcher_search();return true;}
     g_settings_screen=false;ds_theme_picker=false;g_sidebar_focus=false;g_scroll_settling=false;g_scroll_velocity=0;
     if(a==1){cm_open(g_transfer_tab,false);draw_shop(g_ui);return true;}
     if(a==2){if(g_section_view==2)section_action(34);else section_open(2);return true;}
@@ -6221,12 +6226,14 @@ static bool handle_primary_touch(const TouchRegion*region){
     if(a==3){g_settings_screen=true;g_setting_row=0;draw_settings(g_ui);return true;}
     if(a==4){section_open(5);return true;}
     if(a==6){section_open(6);return true;}
+    if(a==7){section_open(7);return true;}
 
     if(a==10){section_open(3);return true;}
     if(a==5){edit_search();draw_shop(g_ui);return true;}
     draw_shop(g_ui);return true;
 }
 static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up,bool key_down,bool key_accept,bool key_exit,float dt) {
+    if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
     if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
     int dy=touch_take_drag_dy();
     static int queue_drag;
@@ -6570,7 +6577,7 @@ static void ds_connection_option(int i){
 }
 static void ds_activate_row(int row){
     ds_inside=true;g_setting_row=row;
-    if(!row&&ds_section==6){g_setting_row=1;row=1;}
+    if(!row&&ds_section>=6){g_setting_row=1;row=1;}
     if(!row){ds_theme_picker=true;ds_theme_focus=ds_theme_slot(g_settings.button_theme);draw_settings(g_ui);return;}
     int i=row-1;
     if(!ds_section){
@@ -6588,6 +6595,12 @@ static void ds_activate_row(int row){
         if(i==1){edit_default_path();return;}
         if(i==2)orbit_layout((g_settings.file_layout+1)%4);
         if(i==3){clear_catalog_cache();return;}
+    }else if(ds_section==7){
+        if(i==0)launcher_set_layout((g_settings.launcher_layout+1)%4);
+        else if(i==1){g_settings.launcher_startup=(g_settings.launcher_startup+1)%(g_settings.games_enabled?3:2);}
+        else if(i==2){g_settings.launcher_columns=g_settings.launcher_columns>=6?4:g_settings.launcher_columns+1;}
+        else if(i==3||i==4){g_settings_screen=false;section_open(7);return;}
+        char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))set_status("Cannot save preference.");
     }else if(ds_section==6){
         if(i==0){g_settings.games_enabled=!g_settings.games_enabled;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings.games_enabled=!g_settings.games_enabled;set_status("Cannot save preference");}}
         else if(i==1){game_folder_edit();}
@@ -6629,18 +6642,18 @@ static void ds_input(const TouchRegion*r,u64 down,u64 nav){
             ds_theme_focus=(ds_theme_focus/6+n+((i==90||(down&HidNpadButton_ZL))?-1:1))%n*6;
         }else if(dx||dy)ds_theme_focus=(ds_theme_focus+BUTTON_THEME_COUNT+dx+3*dy)%BUTTON_THEME_COUNT;
         else return;
-    }else if(i>=20&&i<27){ds_section=i-20;ds_inside=false;g_setting_row=0;}
+    }else if(i>=20&&i<28){ds_section=i-20;ds_inside=false;g_setting_row=0;}
     else if(i>=30&&i<=35){ds_activate_row(i-30);return;}
     else if(back){
         if(!ds_inside){g_settings_screen=false;draw_shop(g_ui);return;}
         ds_inside=false;
     }else if(down&HidNpadButton_X){ds_activate_row(0);return;}
     else if(dx<0)ds_inside=false;
-    else if(dx>0||((down&HidNpadButton_A)&&!ds_inside)){ds_inside=true;g_setting_row=ds_section==6?1:0;}
+    else if(dx>0||((down&HidNpadButton_A)&&!ds_inside)){ds_inside=true;g_setting_row=ds_section>=6?1:0;}
     else if(down&HidNpadButton_A){ds_activate_row(g_setting_row);return;}
     else if(dy){
-        if(ds_inside)g_setting_row=(g_setting_row+dy+6)%6;
-        else ds_section=(ds_section+dy+7)%7;
+        if(ds_inside)g_setting_row=ds_section>=6?(g_setting_row-1+dy+5)%5+1:(g_setting_row+dy+6)%6;
+        else ds_section=(ds_section+dy+8)%8;
     }else return;
     draw_settings(g_ui);
 }
@@ -6779,6 +6792,8 @@ int main(int argc, char** argv) {
     draw_loading(&ui, "Starting...", 40);
     refresh_catalogs(false);
     restore_nav_state();
+    if(g_settings.launcher_startup==0){g_section_view=7;launcher_refresh();}
+    else if(g_settings.launcher_startup==2&&g_settings.games_enabled){g_section_view=6;game_refresh();}
     g_sidebar_focus = false;
     g_sidebar_selected = SIDEBAR_NAV_ALL;
     /* Show store immediately; do heavy work in background. */
@@ -6967,11 +6982,12 @@ int main(int argc, char** argv) {
             char sync_error[256] = "";
             if (!touch_tap && !g_touch_down && !g_scroll_settling && !g_sidebar_focus &&
                 !g_confirm_action && !g_context_menu && !g_versions_screen && !g_batch_active &&
-                !g_settings_screen && !g_repo_manager && !g_log_screen && (!g_section_view || g_section_view==5) &&
+                !g_settings_screen && !g_repo_manager && !g_log_screen && (!g_section_view || g_section_view==5 || g_section_view==7) && !launcher_menu && !launcher_confirm &&
                 catalog_sync_pending() && !catalog_sync_active() && !mtp_server_running() &&
                 transfer_server_pause_for_store(g_transfer_server) &&
                 catalog_sync_finish(&sync_result, sync_error, sizeof(sync_error))) {
                 refresh_catalogs_preserving_nav();
+                if(g_section_view==7)launcher_refresh();
                 self_update_checked=false; /* recheck catalog metadata without blocking HTTP */
                 self_update_check_at=armGetSystemTick();
                 int updates=available_update_count();
@@ -7026,7 +7042,7 @@ int main(int argc, char** argv) {
             } else startup_handled = true;
         }
         if (!self_update_checked && !g_touch_down && !g_scroll_settling && g_network_ready && now_tick >= self_update_check_at &&
-            !g_catalog_sync.running && !mtp_server_running() && !g_section_view && !g_show_transfer_panel &&
+            !g_catalog_sync.running && !mtp_server_running() && (!g_section_view || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) && !g_show_transfer_panel &&
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
             !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
             self_update_checked = true;
@@ -7041,7 +7057,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && !g_section_view &&
+        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && (!g_section_view || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) &&
             g_network_ready && !g_catalog_sync.running && !g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
@@ -7123,7 +7139,7 @@ int main(int argc, char** argv) {
         }
 
         /* Dispatch the rail before any page-specific handler can consume the event. */
-        if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus&&!game_confirm){
+        if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus&&!game_confirm&&!game_options_open&&!launcher_menu&&!launcher_confirm){
             if(touch_region&&touch_region->kind==TCH_PRIMARY&&touch_region->index>=11){
                 int code=touch_region->index;
                 if(g_log_screen&&code!=12){g_log_scroll+=code==11?-1:1;draw_log_screen(&ui);continue;}
@@ -7131,7 +7147,7 @@ int main(int argc, char** argv) {
                 touch_region=NULL;
             }
             if(!touch_region&&!g_repo_manager&&!g_versions_screen&&!g_log_screen&&(down&(HidNpadButton_L|HidNpadButton_R))){
-                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?10:g_section_view==6?6:g_section_view?4:0;
+                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?10:g_section_view==6?6:g_section_view==7?7:g_section_view?4:0;
                 tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page_enabled(page,(down&HidNpadButton_R)?1:-1,g_settings.games_enabled)};
                 touch_region=&tap_snapshot;
             }
@@ -7624,6 +7640,7 @@ int main(int argc, char** argv) {
     }
 
     game_covers_clear();
+    launcher_clear_art();
     save_nav_state_now();
     catalog_sync_shutdown();
     icon_prefetch_shutdown();

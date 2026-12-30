@@ -34,8 +34,8 @@ for i,(page,code) in enumerate([("Library",gallery),("Connections",connections),
     assert f'orbit_shell(u,{i},"{page}"' in code,page
     for old in ("primary_header(","primary_tabs(","primary_popup(","ds_home("):
         assert old not in code+main,old
-assert 'touch_add(10,12,70,72,TCH_PRIMARY,0)' in shell
-assert 'actions[]={0,1,2,4,3,10}' in shell
+assert 'touch_add(10,12,70,72,TCH_PRIMARY,7)' in shell
+assert 'actions[]={7,0,6,1,2,4,10,3}' in shell
 assert 'orbit_battery(u,1042,39,true)' in shell
 assert 'section_open(4)' not in main
 assert 'if(touch_region&&handle_primary_touch(touch_region))' in main
@@ -98,6 +98,7 @@ static void clamp_selection(void){}
 static void section_action(int n){action=n;}
 static void section_open(int n){g_section_view=n;g_show_transfer_panel=false;}
 static void edit_search(void){search++;}
+static void launcher_search(void){search+=10;}
 static void cm_request(int n){(void)n;request++;}
 static bool mtp_server_running(void){return false;}
 static void draw_shop(void*u){(void)u;}
@@ -109,18 +110,19 @@ static void go(int id){
     assert(!g_log_screen&&!g_repo_manager&&!g_versions_screen&&!cm_expanded);
     assert(g_settings_screen==(id==3));
     assert(g_show_transfer_panel==(id==1));
-    assert(g_section_view==(id==2?2:id==4?5:id==10?3:id==6?6:0));
+    assert(g_section_view==(id==2?2:id==4?5:id==10?3:id==6?6:id==7?7:0));
     assert(!request);
 }
 int main(void){
-    const int pages[]={0,1,2,4,10,3};
-    for(int i=0;i<6;i++) for(int j=0;j<6;j++){
+    const int pages[]={7,0,1,2,4,10,3};
+    for(int i=0;i<7;i++) for(int j=0;j<7;j++){
         go(pages[i]);
         g_repo_manager=g_versions_screen=g_log_screen=cm_expanded=true;
         go(pages[j]);
     }
     TouchRegion games={TCH_PRIMARY,6};assert(!handle_primary_touch(&games));
     g_settings.games_enabled=true;go(6);go(0);assert(orbit_next_page_enabled(0,1,1)==6);assert(orbit_next_page_enabled(6,1,1)==1);
+    go(7);TouchRegion lf={TCH_PRIMARY,5};assert(handle_primary_touch(&lf)&&search==10);search=0;
     go(2);
     TouchRegion find={TCH_PRIMARY,5};
     assert(handle_primary_touch(&find)&&action==24&&!search);
@@ -140,4 +142,10 @@ with tempfile.TemporaryDirectory() as tmp:
     binary=path.with_suffix("")
     subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isource",str(path),"-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
-print("PASS: 36 native page routes, logo reset, search, 12 filters and no transfer start on navigation")
+print("PASS: 49 native page routes, logo reset, search, 12 filters and no transfer start on navigation")
+
+launcher=Path("source/orbit_launcher.inc").read_text()
+assert "games_read_nro" in launcher and "unlink(path)" in launcher and "envSetNextLoad" in launcher
+assert "launcher_protected(a)" in launcher and "transfer_server_resume" in launcher
+assert "Orbit Compact" in launcher and "Orbit Shelf" in launcher and "Orbit Flow" in launcher and "Orbit Focus" in launcher
+print("PASS: native Launcher routing and safety boundaries")

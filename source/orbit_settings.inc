@@ -2,7 +2,7 @@
 static bool ds_theme_picker,ds_inside;
 static int ds_theme_focus,ds_section;
 static const char*orbit_layouts[]={"Compact","Details","Grid","Split"};
-static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced","Library","Games"};
+static const char*ds_titles[]={"Appearance","Connections","Storage","Updates","Advanced","Library","Games","Launcher"};
 static const char*ds_labels[][5]={
     {"Display mode","Interface motion","Show app details","Grid density","File layout"},
     {"Start Wi-Fi automatically","Require pairing code","Start USB automatically","Wi-Fi transfers","USB transfers"},
@@ -10,7 +10,8 @@ static const char*ds_labels[][5]={
     {"Check AllNROStore","Application updates","Refresh catalog","Repositories","Download icons"},
     {"Diagnostics","Connection log","Download proxy","Ignore SHA mismatch","Repositories"},
     {"Featured ranking","List density","Installed apps","Favorites","Browse all apps"},
-    {"Enable Games","Library folder","Open Games","Launch engine","Artwork API key"}
+    {"Enable Games","Library folder","Open Games","Launch engine","Artwork API key"},
+    {"Launcher layout","Startup tab","Grid density","Refresh installed apps","Open Launcher"}
 };
 static void orbit_layout(int mode){
     int old=g_settings.file_layout;
@@ -57,9 +58,9 @@ static void draw_settings(Ui*u){
     if(ds_theme_picker){ds_draw_themes(u);ui_end(u);return;}
     orbit_shell(u,4,"Settings","Appearance and device preferences");
     orbit_panel(u,124,104,354,531,18,false);
-    const int icons[]={9,1,2,3,4,0,12};
-    for(int i=0;i<7;i++){
-        int y=127+i*65;
+    const int icons[]={9,1,2,3,4,0,12,14};
+    for(int i=0;i<8;i++){
+        int y=119+i*63;
         if(i==ds_section)ui_rect_rounded(u,140,y,322,61,13,RGBA8(22,67,118,255));
         orbit_icon(u,164,y+18,icons[i],i==ds_section?ORBIT_B:ORBIT_M);
         orbit_title(u,210,y+18,ds_titles[i],21,ORBIT_W);
@@ -67,7 +68,7 @@ static void draw_settings(Ui*u){
     }
     ui_orbit_art(u,503,104,739,157,20,1,COLOR_ACCENT_DIM,COLOR_PANEL);
     orbit_label(u,529,137,ds_section?ds_titles[ds_section]:button_theme_name(g_settings.button_theme),32,ORBIT_W,415);
-    if(ds_section!=6)orbit_control(u,530,194,163,"Change theme",ds_inside&&!g_setting_row,TCH_SETTING,30);
+    if(ds_section<6)orbit_control(u,530,194,163,"Change theme",ds_inside&&!g_setting_row,TCH_SETTING,30);
     char density[48];
     snprintf(density,sizeof density,"3 × %d",rows6());
     for(int i=0;i<5;i++){
@@ -85,6 +86,7 @@ static void draw_settings(Ui*u){
         else if(ds_section==3&&!i)value=APP_VERSION;
         else if(ds_section==4&&i==3)toggle=g_settings.ignore_sha;
         else if(ds_section==6){if(i==0)toggle=g_settings.games_enabled;else if(i==1)value=g_settings.games_folder;else if(i==3)value=engine_available()?"Internal / Beta":"NRO only";else if(i==4)value=game_art_key[0]?"Configured":"Not set";}
+        else if(ds_section==7){const char*names[]={"Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus"};const char*tabs[]={"Launcher","Store","Games"};if(i==0)value=names[g_settings.launcher_layout];else if(i==1)value=tabs[g_settings.launcher_startup];else if(i==2){snprintf(density,sizeof density,"%d columns",g_settings.launcher_columns);value=density;}}
         else if(ds_section==5&&i==0){const char*rank[]={"Activity","Stars","Downloads"};value=rank[g_settings.featured_rank];}
         else if(ds_section==5&&i==1){snprintf(density,sizeof density,"%d rows",LIST_VISIBLE_COUNT);value=density;}
         orbit_panel(u,503,y,739,65,18,ds_inside&&g_setting_row==i+1);
@@ -93,7 +95,7 @@ static void draw_settings(Ui*u){
             ui_rect_rounded(u,1147,y+17,63,32,16,toggle?ORBIT_B:RGBA8(53,71,99,255));
             ui_circle(u,toggle?1193:1163,y+33,12,ORBIT_W);
         }else{
-            if(value)ui_text_truncated(u,1063,y+21,value,18,ORBIT_B,120);
+            if(value)ui_text_truncated(u,ds_section==7?978:1063,y+21,value,18,ORBIT_B,ds_section==7?205:120);
             orbit_icon(u,1187,y+21,11,ORBIT_M);
         }
         touch_add(503,y,739,65,TCH_SETTING,31+i);

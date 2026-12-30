@@ -8,5 +8,10 @@ int main(void){
     assert(transfer_u63("9223372036854775807",&n) && n==INT64_MAX);
     assert(!transfer_u63("9223372036854775808",&n));
     assert(!transfer_u63("-1",&n));assert(!transfer_u63("1a",&n));assert(!transfer_u63("",&n));
+    int old=transfer_chart_height(36000000.,false,136);
+    assert(old==38&&transfer_chart_height(90000000.,false,136)>old);
+    assert(transfer_chart_height(36000000.,false,136)==old);
+    assert(transfer_chart_height(900000000.,true,136)==136);
+    assert(transfer_chart_height(0,false,136)==0);
     puts("HTTP 64-bit offset/length checks PASS");return 0;
 }

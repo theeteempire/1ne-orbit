@@ -105,7 +105,13 @@ static uint64_t base_nup(Input& input){
  if(!id)throw std::runtime_error("No base game in NUP");return id;
 }
 static KeySet local_keys(){
- KeySet keys;std::string found,err;if(!load_default_prod_keys("sdmc:",keys,found,err))throw std::runtime_error("Local game metadata keys are not available. "+err);return keys;
+ KeySet keys;std::string err;
+ const char* canonical="sdmc:/switch/prod.keys";
+ const char* fallback="sdmc:/switch/orbit-engine/prod.keys";
+ const char* path=exists_file(canonical)?canonical:fallback;
+ if(!load_prod_keys(fs::path(path),keys,err))
+  throw std::runtime_error(std::string("Local prod.keys unavailable or invalid at ")+path+". "+err+" Check your own console's local key file.");
+ return keys;
 }
 static bool read_owner(std::string& home){
  std::ifstream f(ORBIT_ENGINE_OWNER);return bool(std::getline(f,home))&&home.rfind(std::string(root)+"/",0)==0&&home.size()<256&&engine_sd_path(home.c_str(),home.size()+1,0);
@@ -139,7 +145,12 @@ static void direct2(Input& input,uint64_t id){
  if(!handoff(loader,launch_arguments(loader,req.game,req.menu,req.loader_mb,req.language)))throw std::runtime_error("Direct Switch 2 handoff rejected");
 }
 static bool compat_ready(){
- for(int i=0;i<COMPAT_MODULES;i++){char path[160];snprintf(path,sizeof path,"%s/compat/compat%d.nso.zst",root,i);if(!exists_file(path))return false;}return true;
+ auto complete=[](const std::string&dir){std::error_code ec;for(int i=0;i<COMPAT_MODULES;i++){
+  const auto p=dir+"/compat"+std::to_string(i)+".nso.zst";
+  if(fs::file_size(p,ec)==0||ec)return false;
+ }return true;};
+ const auto private_dir=std::string(root)+"/compat";
+ return complete(private_dir)||(!fs::exists(private_dir)&&complete("sdmc:/nx2-flow/compat"));
 }
 static void local_compat(){
  if(compat_ready())return;
@@ -173,7 +184,10 @@ static void direct1(const Sw1Metadata& m){
  {std::ofstream f(std::string(root)+"/menu.cfg",std::ios::trunc);f<<"game_language="<<req.language<<"\n";f.close();if(!f)throw std::runtime_error("Cannot save game language");}
  std::string loader=std::string(root)+"/.runtime/n-launcher-sw1.nro";
  install_blob(loader,nl_sw1_runtime_begin,nl_sw1_runtime_end);check_cancel();
- if(!handoff(loader,launch_arguments(loader,req.game,req.menu,0,req.language)))throw std::runtime_error("Direct Switch 1 handoff rejected");
+ /* SW1 runtime has its own argument protocol, unlike the SW2 loader. */
+ auto q=[](const std::string& arg){return "\""+arg+"\"";};
+ const auto args=q(loader)+" "+q(req.game)+" "+q(std::string("menu=")+req.menu)+" "+q("by=AllNROStore");
+ if(!handoff(loader,args))throw std::runtime_error("Direct Switch 1 handoff rejected");
 }
 static bool no_foreign(){return !foreign_state()&&!lfs_in_place()&&!exists_file(ORBIT_ENGINE_OWNER);}
 static void layered(Input& input,ContainerKind kind,uint64_t id,const KeySet* keys){
@@ -221,7 +235,13 @@ int main(){
     keys=local_keys();std::string err;if(!read_sw1_metadata(input,keys,meta,err)||!meta.base_title_id||meta.is_update||meta.is_dlc)throw std::runtime_error("Invalid base game: "+err);id=meta.base_title_id;
    }else throw std::runtime_error("Unsupported container");
    unsigned mode=req.mode;
-   if(mode==ENGINE_AUTO)mode=kind==ContainerKind::Nup&&(id>>56)==4?ENGINE_DIRECT2:((kind==ContainerKind::Nsp||kind==ContainerKind::Xci)&&meta.platform==PlatformKind::Switch1&&!req.update[0]&&!req.dlc[0][0]&&compat_ready()?ENGINE_DIRECT1:ENGINE_LAYERED);
+   if(!envHasNextLoad()||smGetServiceOverride(smEncodeName("ldr:ro"))==INVALID_HANDLE)
+     throw std::runtime_error("This session does not allow native game launch. Reopen AllNROStore in an active compatible homebrew session.");
+   if(mode==ENGINE_AUTO){
+     if(kind==ContainerKind::Nup&&(id>>56)==4)mode=ENGINE_DIRECT2;
+     else if((kind==ContainerKind::Nsp||kind==ContainerKind::Xci)&&meta.platform==PlatformKind::Switch1)mode=ENGINE_DIRECT1;
+     else throw std::runtime_error("Direct is unavailable for this format. Open game Options with Y and choose a supported mode.");
+   }
    if(mode==ENGINE_DIRECT2){if(kind!=ContainerKind::Nup)throw std::runtime_error("Direct Switch 2 supports NUP");direct2(input,id);}
    else if(mode==ENGINE_DIRECT1){if(kind!=ContainerKind::Nsp&&kind!=ContainerKind::Xci)throw std::runtime_error("Direct Switch 1 supports NSP/XCI");direct1(meta);}
    else layered(input,kind,id,kind==ContainerKind::Nup?nullptr:&keys);

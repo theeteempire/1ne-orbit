@@ -88,18 +88,20 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
     if(g_app_icon_pixels)ui_image_rounded(u,17,20,56,56,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     else orbit_icon(u,33,35,0,ORBIT_B);
-    touch_add(10,12,70,72,TCH_PRIMARY,0);
-    const int ys[]={149,225,301,377,584,508},glyphs[]={0,1,2,3,4,6},actions[]={0,1,2,4,3,10};
-    for(int i=0;i<(g_settings.games_enabled?7:6);i++){
-        const int game_ys[]={149,281,347,413,584,508,215};
-        int y=g_settings.games_enabled?game_ys[i]:ys[i];
-        if(i==active){
+    touch_add(10,12,70,72,TCH_PRIMARY,7);
+    const int glyphs[]={14,0,12,1,2,3,6,4},actions[]={7,0,6,1,2,4,10,3},pages[]={7,0,6,1,2,3,5,4};
+    int j=0;
+    for(int i=0;i<8;i++){
+        if(actions[i]==6&&!g_settings.games_enabled)continue;
+        int y=124+j++*67;
+        bool selected=pages[i]==active;
+        if(selected){
             ui_rect_rounded(u,0,y-3,4,31,2,ORBIT_B);
             ui_fill_gradient(u,17,y-15,56,55,17,RGBA8(31,111,200,255),RGBA8(18,56,115,255));
             ui_rect_rounded_outline(u,17,y-15,56,55,17,1,RGBA8(109,211,255,139));
         }
-        orbit_icon(u,33,y,i==6?12:glyphs[i],i==active?ORBIT_W:ORBIT_M);
-        touch_add(14,y-15,62,55,TCH_PRIMARY,i==6?6:actions[i]);
+        orbit_icon(u,33,y,glyphs[i],selected?ORBIT_W:ORBIT_M);
+        touch_add(14,y-15,62,55,TCH_PRIMARY,actions[i]);
     }
     orbit_title(u,126,21,title,36,ORBIT_W);ui_text_truncated(u,128,63,sub,16,ORBIT_M,754);
     orbit_icon(u,912,35,5,ORBIT_M);touch_add(898,22,52,48,TCH_PRIMARY,5);
@@ -119,7 +121,7 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     bool log_page=!strcmp(title,"Activity log");
     orbit_hint(u,851,"X",log_page?"Up":active==6?"Refresh":"Options");
     orbit_hint(u,994,"B","Back");
-    orbit_hint(u,1110,"A",log_page?"Down":active==6?"Play":"Select");
+    orbit_hint(u,1110,"A",log_page?"Down":active==6?"Play":active==7?"Launch":"Select");
 }
 static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
     if(g_settings.button_theme)ui_fill_gradient(u,x,y,w,h,radius,focus?ux_mix(COLOR_CARD_HOVER,COLOR_ACCENT,25):COLOR_CARD_HOVER,focus?COLOR_ACCENT_DIM:COLOR_PANEL);

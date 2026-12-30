@@ -13,3 +13,12 @@ static inline bool transfer_u63(const char* s, uint64_t* out) {
     }
     *out=n;return true;
 }
+
+/* A speed column is a fixed-range function of one measurement, independent
+ * of the other samples or sliding-window peak. Values above range saturate. */
+static inline int transfer_chart_height(double bps,bool usb,int height){
+    const double ceiling=usb?512000000.:128000000.;
+    if(!(bps>0)||height<=0)return 0;
+    if(bps>=ceiling)return height;
+    return (int)(height*bps/ceiling);
+}

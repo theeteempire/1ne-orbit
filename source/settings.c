@@ -88,6 +88,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"fileLayout\": %d", settings->file_layout);
     fprintf(file, ",\n  \"gamesEnabled\": %d,\n  \"gamesFolder\": ", settings->games_enabled);
     write_json_string(file, settings->games_folder);
+    fprintf(file, ",\n  \"launcherLayout\": %d,\n  \"launcherStartup\": %d,\n  \"launcherColumns\": %d",settings->launcher_layout,settings->launcher_startup,settings->launcher_columns);
     fprintf(file, ",\n  \"featuredRank\": %d", settings->featured_rank);
     fprintf(file, ",\n  \"navigationLayout\": %d", settings->navigation_layout);
     fprintf(file, ",\n  \"galleryRows\": %d,\n  \"listRows\": %d", settings->gallery_rows, settings->list_rows);
@@ -189,6 +190,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->download_proxy[0] = '\0';
     settings->button_theme = DEFAULT_BUTTON_THEME;
     settings->list_view = 0;
+    settings->launcher_columns=6;
     settings->gallery_rows=4;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;
@@ -295,6 +297,9 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
             } else if(key_length==12&&!memcmp(key_text,"gamesEnabled",12)){settings->games_enabled=number!=0;
+            } else if(key_length==14&&!memcmp(key_text,"launcherLayout",14)){if(number>=0&&number<4)settings->launcher_layout=number;
+            } else if(key_length==15&&!memcmp(key_text,"launcherStartup",15)){if(number>=0&&number<3)settings->launcher_startup=number;
+            } else if(key_length==15&&!memcmp(key_text,"launcherColumns",15)){if(number>=4&&number<=6)settings->launcher_columns=number;
             } else if(key_length==12&&!memcmp(key_text,"featuredRank",12)){
                 if(number>=0&&number<3)settings->featured_rank=number;
             } else if(key_length==10&&!memcmp(key_text,"fileLayout",10)){
