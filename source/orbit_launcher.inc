@@ -341,7 +341,7 @@ static void launcher_delete(void){
         if(p){
             char target[MAX_NRO_PATH],ver[64],hash[65],registered[MAX_NRO_PATH];
             bool known=read_state(p,ver,sizeof ver,hash,sizeof hash,registered,sizeof registered,NULL,NULL);
-            if(!package_delete_target(p,target,sizeof target)||strcasecmp(target,path)||(known&&registered[0]&&strcasecmp(registered,path)))
+            if(!package_delete_target(p,target,sizeof target)||strcasecmp(target,path)||(known&&registered[0]&&access(registered,F_OK)==0&&strcasecmp(registered,path)))
                 set_status("Uninstall path does not match the selected NRO. No files removed.");
             else {remove_package(p);launcher_drop_missing();launcher_refresh();}
         }else{

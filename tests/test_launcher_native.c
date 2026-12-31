@@ -45,7 +45,7 @@ static bool envHasNextLoad(void){return next_load;}
 static int envSetNextLoad(const char*p,const char*a){assert(p&&a);launches++;return 0;}
 #define R_SUCCEEDED(a) ((a)==0)
 static void install_package(const HbPackage*p,void*a,void*b){(void)p;(void)a;(void)b;installed++;}
-static bool package_delete_target(const HbPackage*p,char*out,size_t n){snprintf(out,n,"%s",p->registered[0]?p->registered:p->expected);return true;}
+static bool package_delete_target(const HbPackage*p,char*out,size_t n){snprintf(out,n,"%s",p->registered[0]&&access(p->registered,F_OK)==0?p->registered:p->expected);return true;}
 static void remove_package(const HbPackage*p){removed++;unlink(p->expected);}
 static bool prompt_text(const char*a,const char*b,const char*c,char*d,size_t n){(void)a;(void)b;(void)c;snprintf(d,n,"App");return true;}
 static void draw_shop(void*p){(void)p;}
@@ -88,7 +88,7 @@ int main(void){
  busy=true;launcher_action(110);assert(!launches);busy=false;
  next_load=false;launcher_action(110);assert(!launches);next_load=true;
  launcher_action(110);assert(launches==1&&g_quit);
- g_quit=false;launcher_action(113);assert(launcher_confirm&&!launcher_yes);launcher_input(NULL,HidNpadButton_A,0,false,false);assert(!removed);
+ g_quit=false;snprintf(g_manifest.items[0].registered,512,"%s/moved.nro",d);launcher_action(113);assert(launcher_confirm&&!launcher_yes);launcher_input(NULL,HidNpadButton_A,0,false,false);assert(!removed);
  launcher_action(113);launcher_input(NULL,0,HidNpadButton_Right,false,false);launcher_input(NULL,HidNpadButton_A,0,false,false);assert(removed==1&&launcher_total==12&&access(g_nro_paths[0],F_OK));
  g_section_selected=0;launcher_action(113);launcher_input(NULL,0,HidNpadButton_Right,false,false);launcher_input(NULL,HidNpadButton_A,0,false,false);assert(launcher_total==11&&access(g_nro_paths[1],F_OK));
  g_section_selected=launcher_total-1;launcher_action(113);assert(!launcher_confirm&&strstr(g_status,"protected"));

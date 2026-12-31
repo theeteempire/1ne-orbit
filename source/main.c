@@ -4456,9 +4456,10 @@ static void remove_package(const HbPackage* package) {
                                       installed_file, sizeof(installed_file),
                                       NULL, NULL);
     char primary[MAX_NRO_PATH]="", app_dir[512]="";
-    if (has_state && installed_file[0]) snprintf(primary,sizeof primary,"%s",installed_file);
-    else if (!package_delete_target(package,primary,sizeof primary))
-        package_canonical_nro(package,primary,sizeof primary);
+    if (!package_delete_target(package,primary,sizeof primary)) {
+        if (has_state && installed_file[0]) snprintf(primary,sizeof primary,"%s",installed_file);
+        else package_canonical_nro(package,primary,sizeof primary);
+    }
     if(!primary[0]||strncmp(primary,"sdmc:/",6)||!games_path_valid(primary)||is_protected_path(primary)||!strcasecmp(primary,g_self_nro_path)){
         set_status("Invalid or protected uninstall path.");goto finish;
     }
