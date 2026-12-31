@@ -162,9 +162,11 @@ static void game_draw(Ui*u){
    ui_text(u,160,290,"NRO, NUP, NSP, XCI, NSZ",19,ORBIT_B);
    ui_text(u,160,330,"Place an optional JPG or PNG with the same filename beside a game.",18,ORBIT_M);
  }else{
-   int first=g_section_selected/5*5;
-   for(int i=0;i<5&&first+i<(int)game_library.count;i++){
-     GameEntry*g=&game_library.entries[first+i];int x=124+i*225;bool focus=first+i==g_section_selected;
+   os_config(&browse,6,0,(int)game_library.count*225,1118,g_section_selected,225);
+   int first=(int)browse.pos/225,shift=(int)browse.pos%225;
+   ui_clip_set(u,124,153,1118,386);
+   for(int i=0;i<6&&first+i<(int)game_library.count;i++){
+     GameEntry*g=&game_library.entries[first+i];int x=124+i*225-shift;bool focus=first+i==g_section_selected;
      orbit_panel(u,x,153,214,386,16,focus);
      GameArt*art=game_cover_get(first+i);
      if(art&&art->pixels){
@@ -176,8 +178,9 @@ static void game_draw(Ui*u){
      orbit_label(u,x+12,469,g->title,20,ORBIT_W,190);
      char game_meta[100];snprintf(game_meta,sizeof game_meta,"%s%s",game_type(g),g->role==GAME_UPDATE?" / Update only":g->role==GAME_DLC?" / DLC only":g->addon_count?" / Add-ons":"");
      ui_text_truncated(u,x+12,501,game_meta,16,ORBIT_B,190);
-     touch_add(x,153,214,386,TCH_SECTION_ROW,first+i);
+     browse_row(x,153,214,386,first+i,124,153,1242,539);
    }
+   ui_clip_clear(u);browse_scrollbar(u,true,124,544,1118);
    GameEntry*g=&game_library.entries[g_section_selected];
    orbit_panel(u,124,553,1118,85,16,false);
    orbit_label(u,148,570,g->title,24,ORBIT_W,710);
@@ -216,6 +219,16 @@ static void game_folder_edit(void){
  }
 }
 static bool game_nro_valid(const char *p){unsigned char magic[4];FILE*f=fopen(p,"rb");if(!f)return false;bool ok=!fseek(f,16,SEEK_SET)&&fread(magic,1,4,f)==4&&(!memcmp(magic,"NRO0",4)||!memcmp(magic,"OUN0",4));fclose(f);return ok;}
+static void game_launch_stage(int stage,const char*message){
+ if(!g_ui||!game_library.count)return;
+ GameEntry*g=&game_library.entries[g_section_selected];
+ ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,6,"Games","Launching game");
+ orbit_panel(g_ui,320,250,650,210,22,false);orbit_label(g_ui,350,279,g->title,26,ORBIT_W,590);
+ ui_text(g_ui,350,330,message,19,ORBIT_M);
+ char number[24];snprintf(number,sizeof number,"Step %d of 3",stage);
+ ui_text(g_ui,350,405,number,16,ORBIT_B);orbit_bar(g_ui,350,382,590,stage/3.);
+ ui_end(g_ui);
+}
 static void game_launch(void){
  if(!game_library.count)return;
  if(game_seen!=game_revision){set_status("Wait for the game index to refresh");return;}
@@ -225,7 +238,8 @@ static void game_launch(void){
   if(!engine_available()){set_status("Internal engine not packaged");return;}
   if(engine_needs_recovery()||access(ORBIT_ENGINE_STATE,F_OK)==0||access(ORBIT_ENGINE_FOREIGN,F_OK)==0||access(ORBIT_ENGINE_FOREIGN2,F_OK)==0){set_status("Restore previous LayeredFS session first");return;}
   if(store_busy()){set_status("Stop active transfers before launching");return;}
-  engine_options_load(p);if(!engine_handoff(&game_engine_options)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");}return;
+  engine_options_load(p);
+  if(!engine_handoff_staged(&game_engine_options,game_launch_stage)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");}return;
  }
  if(!game_nro_valid(p)){set_status("Invalid NRO");return;}
  if(store_busy()){set_status("Stop active transfers before launching");return;}

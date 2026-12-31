@@ -115,6 +115,17 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     ui_rect(u,124,656,1118,1,ORBIT_E);orbit_title(u,126,675,"AllNROStore",20,ORBIT_W);
     ui_circle(u,274,687,4,g_network_ready?ORBIT_G:ORBIT_M);
     ui_text(u,286,676,g_network_ready?"Online":"Offline",17,ORBIT_M);
+    InternetDownloadStatus inet;transfer_server_internet_status(g_transfer_server,&inet);
+    if(inet.state==1){
+        char metric[120];double pct=inet.total?100.*inet.received/inet.total:0;
+        unsigned long long eta=inet.bps&&inet.total>inet.received?(inet.total-inet.received)/inet.bps:0;
+        if(inet.total&&inet.bps)snprintf(metric,sizeof metric,"%s  %.0f%%  ·  %.1f MB/s  ·  %llu s left",inet.source,pct,inet.bps/1000000.,eta);
+        else if(inet.total)snprintf(metric,sizeof metric,"%s  %.0f%%  ·  Waiting for data",inet.source,pct);
+        else snprintf(metric,sizeof metric,"%s  %.1f MB  ·  %.1f MB/s",inet.source,inet.received/1000000.,inet.bps/1000000.);
+        ui_text_truncated(u,407,670,metric,15,ORBIT_B,397);
+        ui_rect_rounded(u,407,697,397,4,2,RGBA8(39,59,86,255));
+        if(inet.total&&pct>0)ui_rect_rounded(u,407,697,(int)fmin(397.,397.*pct/100.),4,2,ORBIT_B);
+    }
     touch_add(824,662,136,51,TCH_PRIMARY,11);
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);

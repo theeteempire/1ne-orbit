@@ -6086,6 +6086,21 @@ static void install_version_choice(void) {
 }
 
 #include "orbit_files.inc"
+#include "orbit_scroll.h"
+static OrbitScroll browse;
+static void browse_row(int x,int y,int w,int h,int index,int x0,int y0,int x1,int y1){
+    if(x<x0){w-=x0-x;x=x0;}if(y<y0){h-=y0-y;y=y0;}
+    if(x+w>x1)w=x1-x;if(y+h>y1)h=y1-y;
+    touch_add(x,y,w,h,TCH_SECTION_ROW,index);
+}
+static void browse_scrollbar(Ui*u,bool horizontal,int x,int y,int length){
+    if(browse.opacity<=0||os_max(&browse)<=0)return;
+    int a=(int)(browse.opacity*205),size=(int)((float)length*browse.viewport/browse.total);
+    if(size<24)size=24;
+    int off=(int)((length-size)*browse.pos/os_max(&browse));
+    ui_rect_rounded(u,x,y,horizontal?length:4,horizontal?4:length,2,RGBA8(55,83,115,a/3));
+    ui_rect_rounded(u,x+(horizontal?off:0),y+(horizontal?0:off),horizontal?size:4,horizontal?4:size,2,RGBA8(102,213,255,a));
+}
 #include "orbit_games.inc"
 #include "orbit_launcher.inc"
 static void section_open(int view) {
@@ -6223,20 +6238,13 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
         if((down&HidNpadButton_ZR)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==107)){launcher_plugins=!launcher_plugins;g_section_selected=0;launcher_filter();draw_shop(g_ui);return;}
     }
     if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
-        if(g_touch_down&&g_touch_moved&&g_touch_start_kind==TCH_SECTION_ROW&&!g_touch_multi){
-            int dx=g_touch_drag_dx,dy=g_touch_drag_dy;
-            bool horizontal=abs(dx)>abs(dy);
-            int delta=horizontal?dx:dy;
-            if(abs(delta)>=72){
-                int step=g_section_view==6?(horizontal?1:5):g_settings.launcher_layout==0?(horizontal?1:g_settings.launcher_columns):1;
-                int total=g_section_view==6?(int)game_library.count:launcher_total;
-                g_section_selected-=delta/72*step;
-                if(g_section_selected>=total)g_section_selected=total-1;
-                if(g_section_selected<0)g_section_selected=0;
-                g_touch_drag_dx=0;g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);
-            }
+        bool horizontal=g_section_view==6||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
+        if(g_touch_down&&g_touch_moved&&g_touch_start_x>=124&&g_touch_start_y>=149&&g_touch_start_y<550&&!g_touch_multi){
+            int delta=horizontal?g_touch_drag_dx:g_touch_drag_dy;
+            if(delta){os_drag(&browse,delta,dt);g_touch_drag_dx=g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);}
             return;
         }
+        if(!g_touch_down&&os_tick(&browse,dt,false,g_settings.animations))draw_shop(g_ui);
     }
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
     if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
@@ -6833,6 +6841,15 @@ int main(int argc, char** argv) {
     while (!g_quit && appletMainLoop()) {
         game_key_receive();
         cm_wifi_graph_tick();
+        static u64 internet_ui_tick; static int internet_ui_state;
+        if(g_transfer_server&&armGetSystemTick()-internet_ui_tick>=armNsToTicks(500000000ULL)){
+            internet_ui_tick=armGetSystemTick();InternetDownloadStatus st;
+            transfer_server_internet_status(g_transfer_server,&st);
+            if((st.state==1||internet_ui_state==1)&&!g_screen_off&&!g_confirm_action&&!g_context_menu&&!g_log_screen&&!g_repo_manager&&!g_versions_screen){
+                if(g_settings_screen)draw_settings(&ui);else draw_shop(&ui);
+            }
+            internet_ui_state=st.state;
+        }
         bool launcher_changed=launcher_tick();
         bool game_changed=game_tick();
         if(game_changed&&g_section_view==6&&!g_settings_screen&&!g_repo_manager&&!g_log_screen&&!g_show_transfer_panel&&!g_confirm_action&&!g_context_menu&&!g_screen_off)draw_shop(&ui);

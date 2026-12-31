@@ -67,6 +67,7 @@ static void orbit_downloads(Ui*u,bool marked,bool running,const char*title,const
         snprintf(s,sizeof s,"Install queue (%d)",g_marked_count);
         orbit_control(u,124,604,216,s,false,TCH_SECTION_TAB,1);
     }
+    if(!running&&!marked&&count)orbit_control(u,1042,604,166,"Check now",false,TCH_SECTION_ACTION,51);
 }
 static void orbit_diagnostics(Ui*u){
     char catalog[80],timing[80]="Not measured";

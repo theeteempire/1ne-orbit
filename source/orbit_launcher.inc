@@ -186,16 +186,42 @@ static LauncherApp*launcher_selected(void){return launcher_total?&launcher_apps[
 static int launcher_wanted=-1;
 #ifndef LAUNCHER_HOST_TEST
 static struct {Thread thread;atomic_bool done;bool running;unsigned revision;GameEntry game;LauncherArt art;} launcher_image;
+/* Persist decoded icons, keyed by the original file path and validated
+ * against source file metadata. Atomic replacement prevents torn cache files. */
+typedef struct {uint32_t magic,w,h;uint64_t size,mtime,offset,art_size;char path[GAME_PATH];} LauncherIconHeader;
+static bool launcher_icon_cache(LauncherArt*a,const GameEntry*g,bool write){
+    struct stat st;if(stat(g->path,&st)||!S_ISREG(st.st_mode))return false;
+    uint64_t key=1469598103934665603ull;for(const unsigned char*c=(const unsigned char*)g->path;*c;c++)key=(key^*c)*1099511628211ull;
+    char file[512],tmp[520];snprintf(file,sizeof file,BREWSTORE_ROOT "/launcher-icons/%016llx.rgba",(unsigned long long)key);
+    LauncherIconHeader h={0};h.magic=0x4c494338;h.size=st.st_size;h.mtime=st.st_mtime;h.offset=g->art_offset;h.art_size=g->art_size;snprintf(h.path,sizeof h.path,"%s",g->path);
+    if(write){
+        if(!a->pixels||a->w<1||a->h<1||a->w>256||a->h>256)return false;
+        if(path_mkdirs(BREWSTORE_ROOT "/launcher-icons")!=0)return false;
+        h.w=a->w;h.h=a->h;snprintf(tmp,sizeof tmp,"%s.tmp",file);FILE*f=fopen(tmp,"wb");if(!f)return false;
+        bool ok=fwrite(&h,sizeof h,1,f)==1&&fwrite(a->pixels,4,(size_t)h.w*h.h,f)==(size_t)h.w*h.h;
+        if(fclose(f))ok=false;if(ok&&rename(tmp,file)==0)return true;remove(tmp);return false;
+    }
+    FILE*f=fopen(file,"rb");if(!f)return false;LauncherIconHeader old;
+    bool ok=fread(&old,sizeof old,1,f)==1&&old.magic==h.magic&&old.size==h.size&&old.mtime==h.mtime&&old.offset==h.offset&&old.art_size==h.art_size&&memchr(old.path,0,sizeof old.path)&&!strcmp(old.path,h.path)&&old.w&&old.h&&old.w<=256&&old.h<=256;
+    u32*pix=ok?malloc((size_t)old.w*old.h*4):NULL;
+    if(pix&&fread(pix,4,(size_t)old.w*old.h,f)==(size_t)old.w*old.h&&fgetc(f)==EOF){a->pixels=pix;a->w=old.w;a->h=old.h;fclose(f);return true;}
+    free(pix);fclose(f);return false;
+}
 static void launcher_image_worker(void*unused){
-    (void)unused;size_t len=0;unsigned char*bytes=games_embedded_art(&launcher_image.game,&len);
-    if(bytes){ui_load_image_memory(bytes,len,&launcher_image.art.pixels,&launcher_image.art.w,&launcher_image.art.h);free(bytes);}
+    (void)unused;
+    if(!launcher_icon_cache(&launcher_image.art,&launcher_image.game,false)){
+        size_t len=0;unsigned char*bytes=games_embedded_art(&launcher_image.game,&len);
+        if(bytes){ui_load_image_memory(bytes,len,&launcher_image.art.pixels,&launcher_image.art.w,&launcher_image.art.h);free(bytes);}
+        launcher_icon_cache(&launcher_image.art,&launcher_image.game,true);
+    }
     atomic_store(&launcher_image.done,true);
 }
 static bool launcher_tick(void){
     bool changed=false;
     if(launcher_image.running&&atomic_load(&launcher_image.done)){
         threadWaitForExit(&launcher_image.thread);threadClose(&launcher_image.thread);launcher_image.running=false;
-        if(launcher_image.revision==launcher_seen_revision&&launcher_seen_revision==g_launcher_revision){
+        int i=launcher_image.art.index;
+        if(i>=0&&i<launcher_count&&!strcmp(launcher_image.game.path,launcher_apps[i].game.path)&&!strcmp(launcher_image.game.version,launcher_apps[i].game.version)&&launcher_image.game.art_size==launcher_apps[i].game.art_size&&launcher_image.game.art_offset==launcher_apps[i].game.art_offset){
             LauncherArt*dest=&launcher_art[launcher_cache_next++%LAUNCHER_ART_MAX];free(dest->pixels);*dest=launcher_image.art;changed=true;
         }else free(launcher_image.art.pixels);
         launcher_image.art.pixels=NULL;
@@ -205,7 +231,7 @@ static bool launcher_tick(void){
         launcher_publish();changed=true;
     }
     if(!launcher_running&&!mtp_server_running()&&(!launcher_ready||launcher_seen_revision!=g_launcher_revision))launcher_start();
-    if(!launcher_running&&!launcher_image.running&&g_section_view==7&&launcher_wanted>=0&&launcher_wanted<launcher_count&&launcher_seen_revision==g_launcher_revision){
+    if(!launcher_image.running&&g_section_view==7&&launcher_wanted>=0&&launcher_wanted<launcher_count&&!mtp_server_running()){
         launcher_image.art=(LauncherArt){.index=launcher_wanted};
         launcher_image.game=launcher_apps[launcher_wanted].game;
         launcher_image.revision=launcher_seen_revision;launcher_wanted=-1;
@@ -246,7 +272,11 @@ static void launcher_card(Ui*u,int pos,int x,int y,int w,int h,int side){
     if(a->update){ui_fill_gradient(u,x+w-39,y+8,31,31,10,RGBA8(91,220,246,255),RGBA8(38,137,223,255));orbit_icon(u,x+w-35,y+11,16,ORBIT_D);}
     orbit_label(u,x+12,y+side+20,a->game.title,19,ORBIT_W,w-24);
     ui_text_truncated(u,x+12,y+side+46,a->game.version[0]?a->game.version:"Homebrew",14,ORBIT_M,w-24);
+#ifndef LAUNCHER_HOST_TEST
+    browse_row(x,y,w,h,pos,124,149,1242,573);
+#else
     touch_add(x,y,w,h,TCH_SECTION_ROW,pos);
+#endif
 }
 static void launcher_draw(Ui*u){
     char label[144];snprintf(label,sizeof label,"Installed applications   /   %d%s",launcher_total,launcher_count>=MAX_DISCOVERED_NROS?"+":"");
@@ -260,30 +290,62 @@ static void launcher_draw(Ui*u){
     LauncherApp*a=launcher_selected();
     if(!a){orbit_panel(u,124,159,1118,424,18,false);orbit_title(u,154,187,launcher_ready?(launcher_plugins?"No launchable KaiHEN NRO plugins":"No installed applications"):"Loading installed applications...",27,ORBIT_W);ui_text(u,154,229,launcher_ready?"Install homebrew from Store, then open Launcher.":"The library is indexing in the background.",19,ORBIT_M);}
     else if(g_settings.launcher_layout==0){
-        int cols=g_settings.launcher_columns,first=g_section_selected/(cols*2)*(cols*2),pitch=1118/cols,w=pitch-10;
+        int cols=g_settings.launcher_columns,pitch=1118/cols,w=pitch-10;
         int side=w-28;if(side>135)side=135;
+#ifndef LAUNCHER_HOST_TEST
+        os_config(&browse,7,0,((launcher_total+cols-1)/cols)*211,422,g_section_selected/cols,211);
+        int row=(int)browse.pos/211,first=row*cols,shift=(int)browse.pos%211;
+        ui_clip_set(u,124,149,1118,424);
+        for(int j=0;j<cols*3&&first+j<launcher_total;j++)launcher_card(u,first+j,124+j%cols*pitch,149+j/cols*211-shift,w,201,side);
+        ui_clip_clear(u);browse_scrollbar(u,false,1237,149,422);
+#else
+        int first=g_section_selected/(cols*2)*(cols*2);
         for(int j=0;j<cols*2&&first+j<launcher_total;j++)launcher_card(u,first+j,124+j%cols*pitch,149+j/cols*211,w,201,side);
+#endif
     }else if(g_settings.launcher_layout==1||g_settings.launcher_layout==2){
         bool flow=g_settings.launcher_layout==2;
+        int center=g_section_selected,shift=0;
+#ifndef LAUNCHER_HOST_TEST
+        os_config(&browse,7,g_settings.launcher_layout,launcher_total*218,218,g_section_selected,218);
+        center=(int)(browse.pos+109)/218;shift=(int)browse.pos-center*218;
+        ui_clip_set(u,124,149,1118,424);
+#endif
         for(int d=-2;d<=2;d++){
-            int pos=g_section_selected+d;if(pos<0||pos>=launcher_total||!d)continue;
+            int pos=center+d;if(pos<0||pos>=launcher_total||!d)continue;
             int w=flow?(abs(d)==1?192:150):192,h=flow?(abs(d)==1?276:236):276;
-            int x=683+d*218-w/2,y=flow?192+abs(d)*25:211;
+            int x=683+d*218-w/2-shift,y=flow?192+abs(d)*25:211;
             launcher_card(u,pos,x,y,w,h,flow?w-28:164);
         }
-        launcher_card(u,g_section_selected,548,166,270,342,236);
+        launcher_card(u,center,548-shift,166,270,342,236);
+#ifndef LAUNCHER_HOST_TEST
+        ui_clip_clear(u);browse_scrollbar(u,true,124,579,1118);
+#endif
         if(flow){ui_fill_gradient(u,558,512,250,42,12,RGBA8(59,121,174,90),RGBA8(9,17,35,0));}
         snprintf(label,sizeof label,"%d / %d",g_section_selected+1,launcher_total);ui_text(u,635,554,label,18,ORBIT_M);
     }else{
-        int first=g_section_selected/7*7;
+        int first=g_section_selected/7*7,shift=0,rows=7;
+#ifndef LAUNCHER_HOST_TEST
+        os_config(&browse,7,3,launcher_total*58,406,g_section_selected,58);
+        first=(int)browse.pos/58;shift=(int)browse.pos%58;rows=8;
+#endif
         orbit_panel(u,124,149,661,425,18,false);orbit_panel(u,801,149,441,425,18,false);
-        for(int j=0;j<7&&first+j<launcher_total;j++){
-            int pos=first+j,index=launcher_visible[pos],y=157+j*58;LauncherApp*b=&launcher_apps[index];
+        #ifndef LAUNCHER_HOST_TEST
+        ui_clip_set(u,136,157,637,406);
+#endif
+        for(int j=0;j<rows&&first+j<launcher_total;j++){
+            int pos=first+j,index=launcher_visible[pos],y=157+j*58-shift;LauncherApp*b=&launcher_apps[index];
             if(pos==g_section_selected)orbit_panel(u,136,y,637,54,10,true);
             launcher_icon(u,index,146,y+6,42);orbit_label(u,203,y+9,b->game.title,19,ORBIT_W,430);
             if(b->update)ui_text(u,661,y+15,"Update",15,ORBIT_B);
+#ifndef LAUNCHER_HOST_TEST
+            browse_row(136,y,637,54,pos,136,157,773,563);
+#else
             touch_add(136,y,637,54,TCH_SECTION_ROW,pos);
+#endif
         }
+#ifndef LAUNCHER_HOST_TEST
+        ui_clip_clear(u);browse_scrollbar(u,false,777,157,406);
+#endif
         launcher_icon(u,launcher_visible[g_section_selected],914,166,212);
         orbit_label(u,825,397,a->game.title,25,ORBIT_W,393);
         ui_text_truncated(u,825,435,a->game.author,18,ORBIT_M,393);

@@ -16,18 +16,30 @@ static void tb_key_request(const char*key,int status,bool paired){
  if(strcmp(key,"clear"))assert(!strstr(response,key));
 }
 
+static void progress_request(bool paired,int status,const char*expected){
+ int f[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,f));
+ assert(dprintf(f[0],"GET /api/internet-progress HTTP/1.1\r\nHost: 192.168.178.216:7777\r\nOrigin: http://192.168.178.216:7777\r\n%sContent-Length: 0\r\n\r\n",paired?"Cookie: allnro_session=0123456789abcdef0123456789abcdef\r\n":"")>0);
+ shutdown(f[0],SHUT_WR);handle_client(&server,f[1]);close(f[1]);char response[2048]={0};
+ assert(recv(f[0],response,sizeof response-1,MSG_WAITALL)>0);close(f[0]);assert(atoi(response+9)==status);
+ if(expected)assert(strstr(response,expected));
+}
 /* Host-only HTTPS mock: real console SSL is tested separately on hardware. */
 int http_public_download(const char*url,const char*dest,char*err,size_t err_n,HttpProgressCallback progress,void*user,HttpCancelCallback cancel,void*cancel_user){
  (void)err;(void)err_n;(void)cancel;(void)cancel_user;
  if(strcmp(url,"https://example.com/file.zip"))return -1;
- FILE*f=fopen(dest,"wb");assert(f);fputs("internet",f);fclose(f);progress(8,8,user);return 0;
+ FILE*f=fopen(dest,"wb");assert(f);fputs("internet",f);fclose(f);progress(4,8,user);
+ assert(server.internet_active&&server.active_transfers==1);
+ progress_request(true,200,"\"received\":4,\"total\":8");
+ progress_request(false,401,NULL);
+ assert(server.internet_active&&server.active_transfers==1);
+ progress(8,8,user);return 0;
 }
 static void internet_request(const char*path,const char*url,int status,bool paired){
  int f[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,f));
  assert(dprintf(f[0],"POST /api/internet-download?path=%s HTTP/1.1\r\nHost: 192.168.178.216:7777\r\nOrigin: http://192.168.178.216:7777\r\n%sX-Download-URL: %s\r\nContent-Length: 0\r\n\r\n",path,paired?"Cookie: allnro_session=0123456789abcdef0123456789abcdef\r\n":"",url)>0);
  shutdown(f[0],SHUT_WR);handle_client(&server,f[1]);close(f[1]);char response[1024]={0};
  assert(recv(f[0],response,sizeof response-1,MSG_WAITALL)>0);close(f[0]);assert(atoi(response+9)==status);
- assert(!strstr(response,url)&&!server.internet_active);
+ assert(!strstr(response,url)&&!server.internet_active);if(status==200)progress_request(true,200,"\"state\":2");
 }
 
 static void request(const char *route,const char *payload,int status,const char *suffix){

@@ -46,7 +46,14 @@ typedef struct {
     int hist_count;
 } TransferServerStatus;
 
+typedef struct {
+    char name[128];
+    char source[16];
+    uint64_t received, total, bps;
+    int state; /* 0 idle, 1 active, 2 complete, 3 failed */
+} InternetDownloadStatus;
 typedef struct TransferServer TransferServer;
+void transfer_server_internet_status(TransferServer* s, InternetDownloadStatus* out);
 
 int transfer_server_start(TransferServer** out, uint16_t port, bool guest, char* err, size_t err_size);
 void transfer_server_stop(TransferServer* server);

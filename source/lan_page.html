@@ -200,6 +200,8 @@ header .brand,header nav,header .pill{flex-shrink:0;white-space:nowrap}
     <div class="bar"><h2>Transfers</h2><span class="spacer"></span><span class="meta" id="total"></span><button id="cancelAll" class="danger">Cancel all</button><button id="clear">Clear finished</button></div>
     <div id="xfers"><div class="empty">Nothing yet. Up to 4 files move at once; a file on its own is split across all connections.</div></div>
   </section>
+<section id="inetLive" class="card" hidden style="position:sticky;bottom:8px;z-index:5;box-shadow:0 6px 28px #0008">
+<div class="xfer"><div class="xhead"><span class="n" id="inetTitle"></span><span class="s" id="inetMetric"></span></div><div class="prog"><div id="inetBar"></div></div></div></section>
 </main>
 <dialog id="artDlg"><div class="help"><div class="top"><h2>Online services</h2><button id="artClose" type="button">Close</button></div>
 <p>Offline artwork is read from the game file first. For portrait covers, connect SteamGridDB.</p>
@@ -208,14 +210,14 @@ header .brand,header nav,header .pill{flex-shrink:0;white-space:nowrap}
 <p><input id="artKey" type="password" maxlength="32" autocomplete="off" placeholder="SteamGridDB API key" style="width:100%"></p>
 <div class="pickfoot"><button id="artClear" type="button">Clear key</button><span class="spacer"></span><button id="artSave" class="primary" type="button">Send to Switch</button></div>
 <p id="artStatus" role="status"></p><h3>Manual artwork resources (not connected APIs)</h3><p><a href="https://www.igdb.com/" target="_blank" rel="noopener noreferrer">IGDB</a> · <a href="https://www.gametdb.com/Switch/downloads" target="_blank" rel="noopener noreferrer">GameTDB</a> · <a href="https://thegamesdb.net/" target="_blank" rel="noopener noreferrer">TheGamesDB</a></p><p>Keyless box-front lookup uses the LaunchBox community index. The official physical cover can be supplied as games/covers/physical/&lt;Title ID&gt;.jpg or .png. Local artwork always takes priority.</p><h3>Internet downloads</h3><p>Download a public HTTPS file directly to the open SD folder (up to 64 GiB on supported filesystems). Pairing is required. Other SD operations and Remote View pause until it finishes.</p><p><a href="https://torbox.app/" target="_blank" rel="noopener noreferrer">⚡ TorBox</a> — configure your account, queue a web, magnet or NZB link and download completed files directly to SD. <button id="torboxSettings" type="button">TorBox settings</button></p></div></dialog>
-<dialog id="internetDlg"><form class="help" id="internetForm"><div class="top"><h2>Download from internet</h2><button id="internetClose" type="button">Close</button></div><p id="internetFolder"></p><p><input id="internetURL" type="url" required autocomplete="off" placeholder="https://example.com/file.zip" maxlength="1000" style="width:100%"></p><p><input id="internetName" required autocomplete="off" placeholder="Save as (filename)" maxlength="180" style="width:100%"></p><p>Direct HTTPS only · 64 GiB maximum (FAT32 single files under 4 GiB) · existing files will not be overwritten. Use your own authorized links.</p><p><a href="https://torbox.app/" target="_blank" rel="noopener noreferrer">⚡ Obtain a TorBox download link</a></p><div class="pickfoot"><span class="spacer"></span><button id="internetStart" class="primary" type="submit">Download to SD</button></div><p role="status" id="internetStatus"></p></form></dialog>
+<dialog id="internetDlg"><form class="help" id="internetForm"><div class="top"><h2>Download from internet</h2><button id="internetClose" type="button">Close</button></div><p id="internetFolder"></p><p><input id="internetURL" type="url" required autocomplete="off" placeholder="https://example.com/file.zip" maxlength="1000" style="width:100%"></p><p><input id="internetName" required autocomplete="off" placeholder="Save as (filename)" maxlength="180" style="width:100%"></p><p>Direct HTTPS only · 64 GiB maximum (FAT32 single files under 4 GiB) · existing files will not be overwritten. Use your own authorized links.</p><p><a href="https://torbox.app/" target="_blank" rel="noopener noreferrer">⚡ Obtain a TorBox download link</a></p><div class="pickfoot"><span class="spacer"></span><button id="internetStart" class="primary" type="submit">Download to SD</button></div><p role="status" id="internetStatus"></p><div id="urlLive" class="xfer" hidden><div class="xhead"><span class="n" id="urlLiveTitle"></span><span class="s" id="urlLiveMetric"></span></div><div class="prog"><div id="urlLiveBar"></div></div></div></form></dialog>
 <dialog id="torboxDlg"><div class="help"><div class="top"><h2>⚡ TorBox</h2><button id="tbClose" type="button">Close</button></div>
 <p id="tbDestination"></p><p>1. Enable Require pairing code in Settings → Connections on the Switch. 2. Reload this page and enter the code. 3. Paste your TorBox API key and Connect. Choose Web, Torrent or Usenet, queue a link, then select Files → Save to SD when ready. The key stays in RAM until sign-out or Wi-Fi stops; use only a trusted LAN.</p>
 <div class="bar"><input id="tbKey" type="password" maxlength="128" autocomplete="off" placeholder="TorBox API key" style="flex:1"><button id="tbSave" class="primary">Connect</button><button id="tbClear">Disconnect</button></div>
 <p><a href="https://torbox.app/settings" target="_blank" rel="noopener noreferrer">Get your API key</a></p>
 <div class="bar"><label for="tbKind">Type</label><select id="tbKind"><option value="web">Web</option><option value="torrent">Torrent (magnet)</option><option value="usenet">Usenet (NZB link)</option></select><input id="tbURL" type="text" autocomplete="off" maxlength="1000" placeholder="HTTPS link to a file" style="flex:1"><input id="tbPassword" type="password" maxlength="100" autocomplete="off" placeholder="File password (optional)"><button id="tbAdd" class="primary">Queue link</button></div>
 <div class="bar"><button id="tbRefresh">Refresh</button><button id="tbPrev">Previous</button><button id="tbNext">Next</button><span id="tbPage" class="meta"></span></div>
-<p id="tbStatus" role="status"></p><div id="tbJobs" style="max-height:300px;overflow:auto"></div><div id="tbFiles" style="max-height:300px;overflow:auto"></div></div></dialog>
+<p id="tbStatus" role="status"></p><div id="tbLive" class="xfer" hidden><div class="xhead"><span class="n" id="tbLiveTitle"></span><span class="s" id="tbLiveMetric"></span></div><div class="prog"><div id="tbLiveBar"></div></div></div><div id="tbJobs" style="max-height:300px;overflow:auto"></div><div id="tbFiles" style="max-height:300px;overflow:auto"></div></div></dialog>
 <dialog id="loginDlg"><form class="help" id="loginForm">
   <div class="top"><h2>Password</h2></div>
   <p>Enter the pairing code shown on the Switch Transfer screen.</p>
@@ -1083,6 +1085,32 @@ refresh();
   $("tbURL").value="";$("tbPassword").value="";await call("create",headers({"X-Download-URL":u,"X-Link-Password":p}));msg("Queued on TorBox.");offset=0;try{await list()}catch(e){msg("Queued, but refresh failed: "+e.message)}});
  $("tbKind").onchange=()=>{if(busy){$("tbKind").value=kind;return}kind=$("tbKind").value;offset=0;$("tbURL").placeholder=kind==="torrent"?"magnet:?xt=…":kind==="usenet"?"HTTPS link to NZB":"HTTPS link to a file";$("tbPassword").disabled=kind==="torrent";run(list)};
  $("tbRefresh").onclick=()=>run(list);$("tbPrev").onclick=()=>run(async()=>{offset=Math.max(0,offset-24);await list()});$("tbNext").onclick=()=>run(async()=>{offset+=24;await list()});
+})();
+
+
+(() => {
+ let last=0, wasActive=false, pending=false;
+ async function pollInternet(){
+  if(pending||document.hidden)return;
+  pending=true;
+  try{
+   const r=await fetch("/api/internet-progress",{cache:"no-store"});
+   if(!r.ok)return;const j=await r.json();if(!j.ok)return;
+   if(j.state===1){last=Date.now();wasActive=true;}
+   const show=j.state===1||(wasActive&&Date.now()-last<8000);
+   const pct=j.total?Math.min(100,j.received*100/j.total):0;
+   const eta=j.bps&&j.total>j.received?Math.ceil((j.total-j.received)/j.bps):0;
+   const metric=j.state===2?"Saved":j.state===3?"Failed":human(j.received)+(j.total?" / "+human(j.total)+" · "+pct.toFixed(0)+"%":" · Size unknown")+" · "+human(j.bps)+"/s"+(eta?" · "+(eta>=60?Math.floor(eta/60)+"m ":"")+eta%60+"s left":"");
+   for(const base of ["inet","tbLive","urlLive"]){
+    const box=$(base==="inet"?"inetLive":base);
+    box.hidden=!show; if(!show)continue;
+    $(base+"Title").textContent=j.source+" → SD · "+j.name;
+    $(base+"Metric").textContent=metric;
+    $(base+"Bar").style.width=(j.state===2?100:pct)+"%";
+   }
+  }catch(e){}finally{pending=false}
+ }
+ setInterval(pollInternet,1000);pollInternet();
 })();
 
 </script>

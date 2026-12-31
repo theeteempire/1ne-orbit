@@ -103,6 +103,9 @@ struct TransferServer {
     _Atomic int active_transfers;
     bool store_paused; /* protected by lock */
     bool internet_active; /* exclusive SD writer, protected by lock */
+    InternetDownloadStatus internet;
+    u64 internet_last_tick;
+    uint64_t internet_last_bytes;
     uint64_t speed_window_bytes;
     u64 speed_window_tick;
 
@@ -1281,14 +1284,35 @@ static void handle_cover_key(TransferServer*s,int fd,const char*headers){
     memset(key,0,sizeof key);send_simple(fd,200,"OK","application/json","{\"ok\":true}");
 }
 
+void transfer_server_internet_status(TransferServer*s,InternetDownloadStatus*out){
+    memset(out,0,sizeof *out);if(!s)return;
+    mutexLock(&s->lock);*out=s->internet;
+    if(out->state==1 && armGetSystemTick()-s->internet_last_tick>armNsToTicks(2500000000ULL))out->bps=0;
+    mutexUnlock(&s->lock);
+}
+static void internet_status_json(TransferServer*s,int fd){
+    InternetDownloadStatus st;transfer_server_internet_status(s,&st);
+    char name[800],json[1200];json_escape(st.name,name,sizeof name);
+    snprintf(json,sizeof json,"{\"ok\":true,\"state\":%d,\"source\":\"%s\",\"name\":\"%s\",\"received\":%" PRIu64 ",\"total\":%" PRIu64 ",\"bps\":%" PRIu64 "}",st.state,st.source,name,st.received,st.total,st.bps);
+    send_simple(fd,200,"OK","application/json",json);
+}
 typedef struct { TransferServer*s; const char*path; uint64_t last; } InternetJob;
 static void internet_progress(unsigned long long received,unsigned long long total,void*user){
     InternetJob*j=user;
+    mutexLock(&j->s->lock);
+    InternetDownloadStatus*st=&j->s->internet;
+    st->received=received;if(total)st->total=total;
+    u64 now=armGetSystemTick(),elapsed=now-j->s->internet_last_tick;
+    if(received>=j->s->internet_last_bytes&&elapsed>=armNsToTicks(500000000ULL)){
+        st->bps=(uint64_t)((double)(received-j->s->internet_last_bytes)*armGetSystemTickFreq()/elapsed);
+        j->s->internet_last_bytes=received;j->s->internet_last_tick=now;
+    }
+    mutexUnlock(&j->s->lock);
     job_set_total(j->s,j->path,1,total);
     if(received>j->last){uint64_t delta=received-j->last;ts_account_up(delta);job_add_bytes(j->s,j->path,delta,1);j->last=received;}
 }
 static bool internet_cancel(void*user){return !((TransferServer*)user)->running;}
-static void internet_save(TransferServer*s,int fd,const char*query,const char*url){
+static void internet_save(TransferServer*s,int fd,const char*query,const char*url,const char*source){
     char req[512]={0},fs[TS_MAX_PATH]={0};
     query_get(query,"path",req,sizeof req);
     if(!req[0]||strlen(req)>=500||!safe_path(req,fs,sizeof fs)||strlen(fs)>=500||strlen(fs)<=6){
@@ -1298,7 +1322,12 @@ static void internet_save(TransferServer*s,int fd,const char*query,const char*ur
     if(!name||!name[1]||name[1]=='.'){send_json_error(fd,400,"Invalid file name");return;}
     mutexLock(&s->lock);
     bool idle=s->active_transfers==1&&!s->internet_active&&!s->store_paused;
-    if(idle)s->internet_active=true;
+    if(idle){
+        s->internet_active=true;memset(&s->internet,0,sizeof s->internet);
+        s->internet.state=1;snprintf(s->internet.name,sizeof s->internet.name,"%s",name+1);
+        snprintf(s->internet.source,sizeof s->internet.source,"%s",source);
+        s->internet_last_bytes=0;s->internet_last_tick=armGetSystemTick();
+    }
     mutexUnlock(&s->lock);
     if(!idle){send_json_error(fd,409,"Wait for other SD operations to finish");return;}
     struct stat st;int rc=-1;
@@ -1313,7 +1342,7 @@ static void internet_save(TransferServer*s,int fd,const char*query,const char*ur
         if(rc)send_json_error(fd,502,"Download failed; check URL, free space and filesystem limits");
         else send_simple(fd,200,"OK","application/json","{\"ok\":true}");
     }
-    mutexLock(&s->lock);s->internet_active=false;mutexUnlock(&s->lock);
+    mutexLock(&s->lock);s->internet_active=false;s->internet.state=rc?3:2;if(!rc)s->internet.total=s->internet.received;s->internet.bps=0;mutexUnlock(&s->lock);
 }
 static void handle_internet(TransferServer*s,int fd,const char*query,const char*headers){
     if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
@@ -1321,7 +1350,7 @@ static void handle_internet(TransferServer*s,int fd,const char*query,const char*
     if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)){
         send_json_error(fd,400,"Use a public HTTPS file URL");return;
     }
-    internet_save(s,fd,query,url);memset(url,0,sizeof url);
+    internet_save(s,fd,query,url,"HTTPS");memset(url,0,sizeof url);
 }
 static void tb_error(int fd,int rc){
     const char*msg=rc==401?"TorBox key invalid or expired":rc==403?"TorBox plan or permissions do not allow this action":rc==429?"TorBox rate limit, wait before retrying":rc==400?"TorBox rejected the link or parameters":rc==404?"TorBox item not found":rc==503?"TorBox connection unavailable (DNS/TLS/timeout)":"TorBox rejected the request or returned an unexpected response";
@@ -1388,7 +1417,7 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
     }else if(post&&!strcmp(path,"/api/torbox/download")){
         uint64_t id,file;if(!tb_num(query,"id",&id)||!id||!tb_num(query,"file",&file)){send_json_error(fd,400,"Invalid file or download ID");goto finish;}
         char url[1024]={0};int rc=torbox_link_kind(key,kind,id,file,url,sizeof url);
-        if(rc)tb_error(fd,rc);else internet_save(s,fd,query,url);
+        if(rc)tb_error(fd,rc);else internet_save(s,fd,query,url,"TorBox");
         memset(url,0,sizeof url);
     }else if(post&&!strcmp(path,"/api/torbox/control")){
         uint64_t id;char op[20]={0};query_get(query,"operation",op,sizeof op);
@@ -1445,6 +1474,7 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/remote") == 0 || strcmp(path, "/remote/") == 0)) { handle_remote(s, fd); return; }
     if (!strncmp(path,"/api/torbox/",12)){handle_torbox(s,fd,method,path,query,buf);return;}
+    if (!strcmp(method,"GET") && !strcmp(path,"/api/internet-progress")) {internet_status_json(s,fd);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/internet-download")) {handle_internet(s,fd,query,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/cover-key")) {handle_cover_key(s,fd,buf);return;}
     if (!strcmp(method,"POST") && !strcmp(path,"/api/remote/start")) {handle_remote_control(s,fd,query,true);return;}
@@ -1540,6 +1570,10 @@ static void handle_client(TransferServer* s, int fd) {
     size_t hdr_len = 0;
     char* body = NULL;
     if (recv_headers(fd, buf, sizeof(buf), &hdr_len, &body) != 0) return;
+    /* Read-only telemetry never acquires the exclusive SD writer or wakes Remote View. */
+    if(!strncmp(buf,"GET /api/internet-progress HTTP/",32)){
+        dispatch_request(s,fd,buf,hdr_len,body);return;
+    }
     /* Browser preconnects without headers do not own the SD card. */
     mutexLock(&s->lock);
     bool paused = s->store_paused || s->internet_active;

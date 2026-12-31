@@ -163,7 +163,7 @@ print("PASS: cached tab navigation, settings layout picker, game metadata and ar
 assert 'launcher_cache_load();' in main and 'launcher_cache_save();' in launcher
 assert 'launcher_drop_missing();' in main and 'transfer_server_resume(g_transfer_server);' in launcher
 assert 'launcher_plugins=!launcher_plugins' in main and 'sdmc:/kaihen' in launcher
-assert 'g_touch_start_kind==TCH_SECTION_ROW' in main and 'g_touch_drag_dx' in main
+assert 'os_drag(&browse,delta,dt)' in main and 'g_touch_drag_dx' in main
 assert 'game_cover_box_preview' in games and 'if(!game_suggestions.count)return;' in games
 assert 'game_picker_start(g);return;' in games
 assert 'if(a<0||a>7)return false;' in main

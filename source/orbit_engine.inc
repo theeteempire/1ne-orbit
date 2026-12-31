@@ -27,14 +27,20 @@ static bool engine_install(void){
 #endif
  return false;
 }
-static bool engine_handoff(EngineRequest *r){
+typedef void (*EngineStageCallback)(int,const char*);
+static bool engine_handoff_staged(EngineRequest *r,EngineStageCallback stage){
  r->version=ORBIT_ENGINE_ABI;
  if(strlen(g_self_nro_path)>=sizeof r->menu)return false;
  strcpy(r->menu,g_self_nro_path);
- if(!engine_request_valid(r)||!engine_install()||!engine_request_write(ORBIT_ENGINE_REQUEST,r))return false;
+ if(stage)stage(1,"Validating game options");
+ if(!engine_request_valid(r))return false;
+ if(stage)stage(2,"Verifying internal loader");
+ if(!engine_install()||!engine_request_write(ORBIT_ENGINE_REQUEST,r))return false;
+ if(stage)stage(3,"Starting game");
  if(R_SUCCEEDED(envSetNextLoad(ORBIT_ENGINE_PATH,"\"" ORBIT_ENGINE_PATH "\""))){g_quit=true;return true;}
  remove(ORBIT_ENGINE_REQUEST);return false;
 }
+static bool engine_handoff(EngineRequest*r){return engine_handoff_staged(r,NULL);}
 /* Recovery occurs before catalog, networking or any transfer threads. */
 static bool engine_needs_recovery(void){return access(ORBIT_ENGINE_OWNER,F_OK)==0;}
 static bool engine_recover(void){
