@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: MIT */
+#include "orbit_gpu.h"
+#ifdef ORBIT_GPU
+#include <switch.h>
+#include <EGL/egl.h>
+#include <GLES2/gl2.h>
+#include <stddef.h>
+
+#define OG_GL(X) \
+ X(PFNGLCREATESHADERPROC,glCreateShader) X(PFNGLSHADERSOURCEPROC,glShaderSource) X(PFNGLCOMPILESHADERPROC,glCompileShader) X(PFNGLGETSHADERIVPROC,glGetShaderiv) X(PFNGLDELETESHADERPROC,glDeleteShader) \
+ X(PFNGLCREATEPROGRAMPROC,glCreateProgram) X(PFNGLATTACHSHADERPROC,glAttachShader) X(PFNGLLINKPROGRAMPROC,glLinkProgram) X(PFNGLGETPROGRAMIVPROC,glGetProgramiv) X(PFNGLDELETEPROGRAMPROC,glDeleteProgram) X(PFNGLUSEPROGRAMPROC,glUseProgram) \
+ X(PFNGLGETATTRIBLOCATIONPROC,glGetAttribLocation) X(PFNGLGETUNIFORMLOCATIONPROC,glGetUniformLocation) X(PFNGLUNIFORM1IPROC,glUniform1i) X(PFNGLUNIFORM1FPROC,glUniform1f) \
+ X(PFNGLGENBUFFERSPROC,glGenBuffers) X(PFNGLBINDBUFFERPROC,glBindBuffer) X(PFNGLBUFFERDATAPROC,glBufferData) X(PFNGLDELETEBUFFERSPROC,glDeleteBuffers) X(PFNGLVERTEXATTRIBPOINTERPROC,glVertexAttribPointer) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,glEnableVertexAttribArray) \
+ X(PFNGLGENTEXTURESPROC,glGenTextures) X(PFNGLBINDTEXTUREPROC,glBindTexture) X(PFNGLTEXIMAGE2DPROC,glTexImage2D) X(PFNGLTEXSUBIMAGE2DPROC,glTexSubImage2D) X(PFNGLTEXPARAMETERIPROC,glTexParameteri) X(PFNGLDELETETEXTURESPROC,glDeleteTextures) X(PFNGLACTIVETEXTUREPROC,glActiveTexture) \
+ X(PFNGLVIEWPORTPROC,glViewport) X(PFNGLDRAWARRAYSPROC,glDrawArrays) X(PFNGLGETERRORPROC,glGetError)
+#define DECL(t,n) static t p_##n;
+OG_GL(DECL)
+#undef DECL
+static EGLDisplay display=EGL_NO_DISPLAY;
+static EGLSurface surface=EGL_NO_SURFACE;
+static EGLContext context=EGL_NO_CONTEXT;
+static bool initialized,current,loaded;
+static GLuint program,texture,buffer;
+static GLint loc_motion,loc_time,loc_on;
+static const char vertex[]="attribute vec2 pos,uv;varying vec2 v;void main(){v=uv;gl_Position=vec4(pos,0.,1.);}";
+/* Keep the raster UI exactly where it is. Animate subtle blue light only in
+ * dark background pixels and gloss in the existing logo bounds; no extra art. */
+static const char fragment[]=
+ "precision highp float;varying vec2 v;uniform sampler2D frame;uniform float motion,tm,enabled;"
+ "void main(){vec2 q=v;float slide=(1.-motion)*.006;"
+ "if(v.x>.071){q.x=max(.071,v.x-slide);}vec3 c=texture2D(frame,q).rgb;"
+ "if(v.x>.071)c*=.72+.28*motion;"
+ "float dark=1.-smoothstep(.10,.29,max(c.r,max(c.g,c.b)));"
+ "float wave=.5+.5*sin(v.x*12.+v.y*5.-tm*.65);"
+ "float z=(v.y-.13-.11*sin(v.x*6.+tm*.35))*5.;float band=exp(-z*z);"
+ "c+=enabled*dark*band*wave*vec3(.008,.025,.048);"
+ "vec2 xy=v*vec2(1280.,720.);vec2 d=abs(xy-vec2(45.,48.))-vec2(25.,25.);"
+ "float mask=1.-smoothstep(-2.,1.,length(max(d,0.))+min(max(d.x,d.y),0.));"
+ "float z2=(xy.x+xy.y-40.-mod(tm*32.,135.))*.10;float glint=exp(-z2*z2);"
+ "c+=enabled*mask*glint*vec3(.035,.06,.085);gl_FragColor=vec4(clamp(c,0.,1.),1.);}";
+static GLuint compile(GLenum type,const char *src){
+ GLuint shader=p_glCreateShader(type);if(!shader)return 0;
+ p_glShaderSource(shader,1,&src,NULL);p_glCompileShader(shader);GLint ok=0;p_glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+ if(!ok){p_glDeleteShader(shader);return 0;}return shader;
+}
+void orbit_gpu_close(void){
+ if(loaded){if(texture)p_glDeleteTextures(1,&texture);if(buffer)p_glDeleteBuffers(1,&buffer);if(program)p_glDeleteProgram(program);}
+ if(current)eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+ if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);
+ if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);
+ if(initialized)eglTerminate(display);
+ display=EGL_NO_DISPLAY;surface=EGL_NO_SURFACE;context=EGL_NO_CONTEXT;
+ initialized=current=loaded=false;program=texture=buffer=0;
+}
+bool orbit_gpu_init(void){
+ EGLint count=0;EGLConfig cfg;GLuint vs=0,fs=0;
+ const EGLint attr[]={EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_NONE};
+ const EGLint ctx[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE};
+ display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+ if(display==EGL_NO_DISPLAY||!eglInitialize(display,NULL,NULL))goto fail;initialized=true;
+ if(!eglBindAPI(EGL_OPENGL_ES_API)||!eglChooseConfig(display,attr,&cfg,1,&count)||!count)goto fail;
+ surface=eglCreateWindowSurface(display,cfg,(EGLNativeWindowType)nwindowGetDefault(),NULL);
+ if(surface==EGL_NO_SURFACE)goto fail;
+ context=eglCreateContext(display,cfg,EGL_NO_CONTEXT,ctx);
+ if(context==EGL_NO_CONTEXT||!eglMakeCurrent(display,surface,surface,context))goto fail;current=true;
+#define LOAD(t,n) p_##n=(t)eglGetProcAddress(#n);if(!p_##n)goto fail;
+ OG_GL(LOAD)
+#undef LOAD
+ loaded=true;
+ vs=compile(GL_VERTEX_SHADER,vertex);fs=compile(GL_FRAGMENT_SHADER,fragment);if(!vs||!fs)goto fail;
+ program=p_glCreateProgram();if(!program)goto fail;p_glAttachShader(program,vs);p_glAttachShader(program,fs);p_glLinkProgram(program);
+ GLint ok=0;p_glGetProgramiv(program,GL_LINK_STATUS,&ok);p_glDeleteShader(vs);p_glDeleteShader(fs);vs=fs=0;if(!ok)goto fail;
+ GLint pos=p_glGetAttribLocation(program,"pos"),uv=p_glGetAttribLocation(program,"uv"),image=p_glGetUniformLocation(program,"frame");
+ loc_motion=p_glGetUniformLocation(program,"motion");loc_time=p_glGetUniformLocation(program,"tm");loc_on=p_glGetUniformLocation(program,"enabled");
+ if(pos<0||uv<0||image<0||loc_motion<0||loc_time<0||loc_on<0)goto fail;
+ const float quad[]={-1,-1,0,1,1,-1,1,1,-1,1,0,0,1,1,1,0};
+ p_glUseProgram(program);p_glGenBuffers(1,&buffer);p_glBindBuffer(GL_ARRAY_BUFFER,buffer);p_glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
+ p_glVertexAttribPointer(pos,2,GL_FLOAT,GL_FALSE,16,(void*)0);p_glVertexAttribPointer(uv,2,GL_FLOAT,GL_FALSE,16,(void*)8);p_glEnableVertexAttribArray(pos);p_glEnableVertexAttribArray(uv);
+ p_glGenTextures(1,&texture);p_glActiveTexture(GL_TEXTURE0);p_glBindTexture(GL_TEXTURE_2D,texture);
+ p_glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);p_glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+ p_glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);p_glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+ p_glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1280,720,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+ p_glUniform1i(image,0);if(p_glGetError()!=GL_NO_ERROR)goto fail;eglSwapInterval(display,1);return true;
+ fail:if(loaded){if(vs)p_glDeleteShader(vs);if(fs)p_glDeleteShader(fs);}orbit_gpu_close();return false;
+}
+bool orbit_gpu_present(const uint32_t*pixels,float transition,float seconds,bool animate){
+ EGLint w=0,h=0;if(!loaded||!eglQuerySurface(display,surface,EGL_WIDTH,&w)||!eglQuerySurface(display,surface,EGL_HEIGHT,&h)||w<=0||h<=0)return false;
+ p_glViewport(0,0,w,h);
+ if(pixels)p_glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+ p_glUniform1f(loc_motion,transition);p_glUniform1f(loc_time,seconds);p_glUniform1f(loc_on,animate?1.f:0.f);
+ p_glDrawArrays(GL_TRIANGLE_STRIP,0,4);return p_glGetError()==GL_NO_ERROR&&eglSwapBuffers(display,surface);
+}
+#else
+bool orbit_gpu_init(void){return false;}
+bool orbit_gpu_present(const uint32_t*p,float t,float s,bool a){(void)p;(void)t;(void)s;(void)a;return false;}
+void orbit_gpu_close(void){}
+#endif

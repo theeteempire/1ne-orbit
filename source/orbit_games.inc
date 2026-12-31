@@ -1,5 +1,6 @@
 /* Orbit Games: local library and bundled engine. No background game work. */
 #include "orbit_engine.inc"
+#include "game_metadata.h"
 static GameLibrary game_library;
 static bool game_scan_ok,game_confirm,game_ready;
 static bool game_options_open;
@@ -23,7 +24,7 @@ static void game_key_edit(void){
   else set_status("Invalid SteamGridDB API key");
  }memset(key,0,sizeof key);
 }
-#define GAME_CACHE_COUNT 20
+#define GAME_CACHE_COUNT 48
 typedef struct {int index,w,h;u32*pixels;} GameArt;
 static GameArt game_art[GAME_CACHE_COUNT];
 static bool game_art_initialized;
@@ -36,8 +37,31 @@ static void game_covers_clear(void){
 static struct {Thread thread;atomic_bool done;bool running,ok;unsigned revision;char folder[GAME_PATH];GameLibrary library;} game_index;
 static struct {Thread thread;atomic_bool done;bool running;unsigned revision;GameEntry entry;GameArt art;} game_image;
 static void game_scan_worker(void*unused){(void)unused;game_index.ok=games_scan(&game_index.library,game_index.folder)==0;atomic_store(&game_index.done,true);}
+typedef struct {uint32_t magic,w,h;uint64_t size,mtime,offset,art_size;char path[GAME_PATH];} GameCoverCache;
+static bool game_image_cache(GameArt*a,const GameEntry*g,bool write){
+ char metadata_art[128];const char*source=g->cover[0]?g->cover:g->path;
+ if(!g->cover[0]&&g->type==3&&game_meta_path(metadata_art,sizeof metadata_art,g->path,".img"))source=metadata_art;
+ struct stat st;
+ if(stat(source,&st)||!S_ISREG(st.st_mode))return false;
+ uint64_t key=1469598103934665603ull;for(const unsigned char*c=(const unsigned char*)source;*c;c++)key=(key^*c)*1099511628211ull;
+ char file[512],tmp[520];snprintf(file,sizeof file,BREWSTORE_ROOT "/game-art/%016llx.rgba",(unsigned long long)key);
+ GameCoverCache h={.magic=0x47414339,.size=st.st_size,.mtime=st.st_mtime,.offset=g->cover[0]?0:g->art_offset,.art_size=g->cover[0]?0:g->art_size};
+ snprintf(h.path,sizeof h.path,"%s",source);
+ if(write){
+  if(!a->pixels||a->w<1||a->h<1||a->w>396||a->h>586||path_mkdirs(BREWSTORE_ROOT "/game-art"))return false;
+  h.w=a->w;h.h=a->h;snprintf(tmp,sizeof tmp,"%s.tmp",file);FILE*f=fopen(tmp,"wb");if(!f)return false;
+  bool ok=fwrite(&h,sizeof h,1,f)==1&&fwrite(a->pixels,4,(size_t)h.w*h.h,f)==(size_t)h.w*h.h;
+  if(fclose(f))ok=false;if(ok&&rename(tmp,file)==0)return true;remove(tmp);return false;
+ }
+ FILE*f=fopen(file,"rb");if(!f)return false;GameCoverCache old;
+ bool ok=fread(&old,sizeof old,1,f)==1&&old.magic==h.magic&&old.size==h.size&&old.mtime==h.mtime&&old.offset==h.offset&&old.art_size==h.art_size&&memchr(old.path,0,sizeof old.path)&&!strcmp(old.path,h.path)&&old.w&&old.h&&old.w<=396&&old.h<=586;
+ u32*pix=ok?malloc((size_t)old.w*old.h*4):NULL;
+ if(pix&&fread(pix,4,(size_t)old.w*old.h,f)==(size_t)old.w*old.h&&fgetc(f)==EOF){a->pixels=pix;a->w=old.w;a->h=old.h;fclose(f);return true;}
+ free(pix);fclose(f);return false;
+}
 static void game_image_worker(void*unused){
  (void)unused;GameEntry*g=&game_image.entry;GameArt*a=&game_image.art;
+ if(game_image_cache(a,g,false)){atomic_store(&game_image.done,true);return;}
  u32*raw=NULL;int w=0,h=0;int rc=g->cover[0]?ui_load_image(g->cover,&raw,&w,&h):-1;
  if(rc&&g->art_size){size_t bytes=0;unsigned char*art=games_embedded_art(g,&bytes);if(art){rc=ui_load_image_memory(art,bytes,&raw,&w,&h);free(art);}}
  if(!rc&&w>0&&h>0){
@@ -54,6 +78,7 @@ static void game_image_worker(void*unused){
         s[y*tw+x]=RGBA8(r/n,gc/n,b/n,a0/n);
     }a->pixels=s;a->w=tw;a->h=th;}free(raw);
  }
+ game_image_cache(a,g,true);
  atomic_store(&game_image.done,true);
 }
 static void game_refresh(void){game_options_open=false;game_revision++;game_ready=false;g_section_selected=0;}

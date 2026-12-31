@@ -30,7 +30,7 @@ int http_public_download(const char*url,const char*dest,char*err,size_t err_n,Ht
  FILE*f=fopen(dest,"wb");assert(f);fputs("internet",f);fclose(f);progress(4,8,user);
  assert(server.internet_active&&server.active_transfers==1);
  progress_request(true,200,"\"received\":4,\"total\":8");
- progress_request(false,401,NULL);
+ progress_request(false,server.guest?200:401,NULL);
  assert(server.internet_active&&server.active_transfers==1);
  progress(8,8,user);return 0;
 }
@@ -109,8 +109,8 @@ int main(void){
     tb_key_request("test-credential-123456789",401,false);tb_key_request("test-credential-123456789",200,true);
     assert(!strcmp(server.torbox_key,"test-credential-123456789"));
     tb_key_request("clear",200,true);assert(!server.torbox_key[0]);
-    server.guest=true;key_request(fake,403,false);tb_key_request("test-credential-123456789",403,false);
-    internet_request("/other.zip","https://example.com/file.zip",403,false);
+    server.guest=true;key_request(fake,200,false);assert(transfer_server_take_cover_key(&server,key)&&!strcmp(key,fake));tb_key_request("test-credential-123456789",200,false);tb_key_request("clear",200,false);
+    internet_request("/other.zip","https://example.com/file.zip",200,false);
     request("POST /api/login","",200,NULL);
     request("POST /api/mkdir?path=/folder","",200,NULL);
     request("GET /api/info","",200,NULL);
@@ -188,5 +188,5 @@ int main(void){
     free(pixels);
     fprintf(stderr,"Remote: off/start/PNG/color/input/transfer priority/stop/expiry PASS\n");
     ul_close_all(&server);
-    assert(!unlink("sdmc:/internet.zip") && !unlink("sdmc:/a.bin") && !rmdir("sdmc:/folder") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
+    assert(!unlink("sdmc:/other.zip") && !unlink("sdmc:/internet.zip") && !unlink("sdmc:/a.bin") && !rmdir("sdmc:/folder") && !rmdir("sdmc:") && !chdir("/") && !rmdir(root));
 }

@@ -165,7 +165,7 @@ static void gallery(Ui*u,int total,int first){
         }
         ui_clip_clear(u);
         if(gallery_details)details601(u,visible_package(g_selected));
-        if(total>size){int h=512*size/total;if(h<16)h=16;int x=gallery_details?814:1260;ui_rect_rounded(u,x,128+first*(512-h)/(((total-1)/size)*size),5,h,2,COLOR_ACCENT);touch_add(x-4,128,14,512,TCH_SCROLLBAR,0);}
+        if(total>size){int h=512*size/total;if(h<16)h=16;int x=gallery_details?814:1260;ui_rect_rounded(u,x,128+first*(512-h)/(((total-1)/size)*size),5,h,2,(COLOR_ACCENT&0xffffffu)|((u32)(store_scroll.opacity*255)<<24));touch_add(x-4,128,14,512,TCH_SCROLLBAR,0);}
     }else{
     int pitch=scroll_row_height(),size=rows6()*3;
     int lo=3*(int)floorf(-shift/(float)pitch),hi=3*(int)ceilf((ORBIT_GRID_HEIGHT-shift)/(float)pitch)-1;
@@ -203,7 +203,8 @@ static void gallery(Ui*u,int total,int first){
     }
     ui_clip_clear(u);
     if(!total)ui_text(u,140,310,catalog_sync_active()?"Refreshing library...":"No results. Try another filter or search.",23,COLOR_TEXT);
-    if(total>size){int h=ORBIT_GRID_HEIGHT*size/total;if(h<16)h=16;ui_rect_rounded(u,1252,ORBIT_GRID_TOP+first*(ORBIT_GRID_HEIGHT-h)/(((total-1)/size)*size),5,h,2,COLOR_ACCENT);touch_add(1246,ORBIT_GRID_TOP,19,ORBIT_GRID_HEIGHT,TCH_SCROLLBAR,0);}
+    if(total>size){int h=ORBIT_GRID_HEIGHT*size/total;if(h<16)h=16;ui_rect_rounded(u,1252,ORBIT_GRID_TOP+first*(ORBIT_GRID_HEIGHT-h)/(((total-1)/size)*size),5,h,2,(COLOR_ACCENT&0xffffffu)|((u32)(store_scroll.opacity*255)<<24));touch_add(1246,ORBIT_GRID_TOP,19,ORBIT_GRID_HEIGHT,TCH_SCROLLBAR,0);}
     }
+    if(store_scroll.dragging&&store_scroll.pull>=24){orbit_panel(u,480,library_list6()?132:ORBIT_GRID_TOP+3,320,40,12,false);ui_text(u,500,library_list6()?142:ORBIT_GRID_TOP+13,store_scroll.pull>=72?"Release to refresh":"Pull to refresh",17,ORBIT_B);}
     if(library_list6()&&!total)ui_text(u,140,258,catalog_sync_active()?"Refreshing library...":"No results",23,COLOR_TEXT);
  }

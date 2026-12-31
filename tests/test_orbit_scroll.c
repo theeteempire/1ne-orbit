@@ -15,5 +15,6 @@ int main(void){
  os_config(&s,6,0,2250,1118,0,225);assert(s.pos==0&&s.selected==0);
  os_drag(&s,-9000,16);assert(s.pos==1132);
  os_config(&s,6,0,225,1118,0,225);assert(s.pos==0&&os_max(&s)==0);
+ os_config(&s,7,0,2000,400,0,100);os_drag(&s,40,16);assert(!os_refresh_release(&s));os_drag(&s,80,16);assert(os_refresh_release(&s));assert(!os_refresh_release(&s));
  puts("Orbit pixel scrolling: drag independent of focus, fling, clamp, fade, page reset PASS");
 }

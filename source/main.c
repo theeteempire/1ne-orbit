@@ -247,6 +247,8 @@ static bool g_batch_stop;
 static int g_batch_index;
 static int g_batch_total;
 static int g_batch_completed;
+#include "orbit_scroll.h"
+static OrbitScroll store_scroll;
 static int g_scroll_page;
 static bool g_sidebar_focus;
 static bool g_list_view, gallery_details;
@@ -1780,119 +1782,32 @@ static void clamp_selection(void) {
     g_scroll_velocity = 0.0f;
     g_scroll_settling = false;
     g_touch_scroll_accum = 0;
+    store_scroll=(OrbitScroll){.page=-1};
 }
 
-static void sync_selection_to_scroll(void) {
-    const int page_size = view_page_size();
-    const int count = visible_count();
-    if (!count) {
-        g_selected = 0;
-        return;
-    }
-    int slots = (int)floorf(-g_scroll_pixels / (float)scroll_row_height() + 0.5f);
-    if(use_gallery6())slots*=3;
-    if (slots < 0)
-        slots = 0;
-    if (slots >= page_size)
-        slots = page_size - 1;
-    int index = g_scroll_page * page_size + slots;
-    if (index < 0)
-        index = 0;
-    if (index >= count)
-        index = count - 1;
-    g_selected = index;
+static void store_scroll_config(void){
+    int cols=library_list6()?1:3,pitch=scroll_row_height();
+    int rows=(visible_count()+cols-1)/cols;
+    os_config(&store_scroll,0,cols,rows*pitch,scroll_page_height(),g_selected/cols,pitch);
 }
-
-static void commit_scroll_page(int direction) {
-    const int max_page = max_scroll_page();
-    if ((direction > 0 && g_scroll_page >= max_page) ||
-        (direction < 0 && g_scroll_page <= 0)) {
-        g_scroll_pixels = 0.0f;
-        g_scroll_velocity = 0.0f;
-        return;
-    }
-    int page = g_scroll_page + direction;
-    if (page < 0)
-        page = 0;
-    if (page > max_page)
-        page = max_page;
-    g_scroll_page = page;
-    const float height = (float)scroll_page_height();
-    if (direction > 0)
-        g_scroll_pixels += height;
-    else if (direction < 0)
-        g_scroll_pixels -= height;
-    if (g_scroll_pixels > height)
-        g_scroll_pixels = height;
-    if (g_scroll_pixels < -height)
-        g_scroll_pixels = -height;
+static void store_scroll_publish(void){
+    int height=scroll_page_height();
+    int page=(int)store_scroll.pos/height;
+    if(page>max_scroll_page())page=max_scroll_page();
+    g_scroll_page=page;g_scroll_pixels=page*height-store_scroll.pos;
 }
-
-static void apply_scroll_motion(void) {
-    if (visible_count() <= view_page_size()) {
-        g_scroll_pixels = 0.0f;
-        g_scroll_velocity = 0.0f;
-        g_scroll_settling = false;
-        return;
-    }
-    const float height = (float)scroll_page_height();
-    int guard = 0;
-    while (g_scroll_pixels <= -height && guard++ < 64)
-        commit_scroll_page(1);
-    guard = 0;
-    while (g_scroll_pixels >= height && guard++ < 64)
-        commit_scroll_page(-1);
-    if (g_scroll_page < 0)
-        g_scroll_page = 0;
-    if (g_scroll_page > max_scroll_page())
-        g_scroll_page = max_scroll_page();
-    sync_selection_to_scroll();
+static void scroll_by_touch(int dy){
+    store_scroll_config();os_drag(&store_scroll,dy,16);
+    g_touch_scrolled=true;store_scroll_publish();
 }
-
-static void scroll_by_touch(int dy) {
-    if (!g_ui || visible_count() <= view_page_size())
-        return;
-    /* Finger movement is applied pixel-for-pixel; page boundaries are crossed
-     * continuously instead of waiting for a fixed gesture threshold. */
-    g_scroll_pixels += (float)dy;
-    g_touch_scrolled = true;
-    apply_scroll_motion();
+static bool tick_scroll_inertia(float dt_ms,bool*changed){
+    if(g_touch_down)return false;
+    if(os_refresh_release(&store_scroll)){catalog_sync_request();g_scroll_settling=false;*changed=true;return true;}
+    bool moved=os_tick(&store_scroll,dt_ms,false,g_settings.animations);
+    store_scroll_publish();
+    g_scroll_settling=store_scroll.dragging||fabsf(store_scroll.target-store_scroll.pos)>.4f;
+    if(changed&&moved)*changed=true;return moved;
 }
-
-static bool tick_scroll_inertia(float dt_ms, bool* changed) {
-    if (!g_scroll_settling || g_touch_down) return false;
-    if(visible_count() <= view_page_size()){g_scroll_settling=false;g_scroll_velocity=0;return false;}
-    if (dt_ms > 50.0f)
-        dt_ms = 50.0f;
-    if (fabsf(g_scroll_velocity) > 0.006f) {
-        g_scroll_pixels += g_scroll_velocity * dt_ms;
-        g_scroll_velocity *= expf(-0.0038f * dt_ms);
-        if (fabsf(g_scroll_velocity) < 0.006f)
-            g_scroll_velocity = 0.0f;
-        apply_scroll_motion();
-        if (changed)
-            *changed = true;
-        return true;
-    }
-    const float height = (float)scroll_page_height();
-    if (fabsf(g_scroll_pixels) > height * 0.5f)
-        commit_scroll_page(g_scroll_pixels < 0.0f ? 1 : -1);
-    if (fabsf(g_scroll_pixels) < 1.0f) {
-        g_scroll_pixels = 0.0f;
-        g_scroll_settling = false;
-        return false;
-    }
-    g_scroll_pixels *= expf(-0.022f * dt_ms);
-    if (fabsf(g_scroll_pixels) < 1.0f) {
-        g_scroll_pixels = 0.0f;
-        g_scroll_settling = false;
-    }
-    sync_selection_to_scroll();
-    if (changed)
-        *changed = true;
-    return true;
-}
-
 static void free_icons(void) {
     mutexLock(&g_icon_lock);
     for (int i = 0; i < g_icon_count; i++)
@@ -2594,6 +2509,7 @@ static void draw_shop_content(Ui* ui) {
     const int visible=visible_count();
     static int previous_size6;
     if(previous_size6!=view_page_size()){g_scroll_page=g_selected/view_page_size();g_scroll_pixels=0;previous_size6=view_page_size();}
+    store_scroll_config();store_scroll_publish();
     const int page_size=view_page_size(),first=g_scroll_page*page_size;
     icon_publish_targets(first,page_size,visible);
     gallery(ui,visible,first);
@@ -6094,6 +6010,7 @@ static void browse_row(int x,int y,int w,int h,int index,int x0,int y0,int x1,in
     touch_add(x,y,w,h,TCH_SECTION_ROW,index);
 }
 static void browse_scrollbar(Ui*u,bool horizontal,int x,int y,int length){
+    if(browse.dragging&&browse.pull>=24){orbit_panel(u,490,153,300,42,12,false);ui_text(u,510,165,browse.pull>=72?"Release to refresh":"Pull to refresh",17,ORBIT_B);}
     if(browse.opacity<=0||os_max(&browse)<=0)return;
     int a=(int)(browse.opacity*205),size=(int)((float)length*browse.viewport/browse.total);
     if(size<24)size=24;
@@ -6244,7 +6161,13 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
             if(delta){os_drag(&browse,delta,dt);g_touch_drag_dx=g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);}
             return;
         }
-        if(!g_touch_down&&os_tick(&browse,dt,false,g_settings.animations))draw_shop(g_ui);
+        if(!g_touch_down){
+            if(os_refresh_release(&browse)){
+                if(g_section_view==6)game_refresh();else launcher_refresh();
+                set_status("Refreshing library in background");
+            }
+            if(os_tick(&browse,dt,false,g_settings.animations))draw_shop(g_ui);
+        }
     }
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
     if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
@@ -6425,19 +6348,9 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
             return true;
         }
         case TCH_SCROLLBAR: {
-            int pages = visible > 0 ? (visible - 1) / page_size : 0;
-            if (pages > 0) {
-                int page = (y - (library_list6()?128:ORBIT_GRID_TOP)) * (pages + 1) / (library_list6()?512:ORBIT_GRID_HEIGHT);
-                if (page < 0)
-                    page = 0;
-                if (page > pages)
-                    page = pages;
-                g_scroll_page = page;
-                g_selected = page * page_size;
-                clamp_selection();
-                draw_shop(g_ui);
-            }
-            return true;
+            store_scroll_config();float t=(float)(y-(library_list6()?128:ORBIT_GRID_TOP))/(library_list6()?512:ORBIT_GRID_HEIGHT);
+            store_scroll.pos=store_scroll.target=os_max(&store_scroll)*os_clamp(t,0,1);store_scroll.opacity=1;
+            store_scroll_publish();draw_shop(g_ui);return true;
         }
         case TCH_DETAIL_INSTALL: {
             HbPackage* package = visible ? visible_package(region->index) : NULL;
@@ -6874,6 +6787,7 @@ int main(int argc, char** argv) {
                 if(rtap){g_remote_touch_pending=true;g_remote_touch_x=rtx;g_remote_touch_y=rty;}
             }
         }
+        ui_orbit_busy(mtp_server_running()||cm_busy());
         if(!g_screen_off)ui_orbit_tick(&ui);
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);

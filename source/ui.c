@@ -3,6 +3,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "ui.h"
+#include "orbit_gpu.h"
 
 #include "stb_image.h"
 #include "stb_truetype.h"
@@ -472,6 +473,9 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
         ui_exit(ui);
         return -1;
     }
+    ui->gpu_pixels=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
+    if(ui->gpu_pixels&&orbit_gpu_init()){ui->gpu=true;return 0;}
+    free(ui->gpu_pixels);ui->gpu_pixels=NULL;
     rc = framebufferCreate(&ui->framebuffer, nwindowGetDefault(), UI_WIDTH, UI_HEIGHT,
                            PIXEL_FORMAT_RGBA_8888, 2);
     if (R_FAILED(rc)) {
@@ -487,8 +491,12 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
 
 /* Cache only the arriving view. A new draw supersedes an unfinished animation.
  * Frame pacing is a ceiling, independent of the display's presentation interval. */
+static bool gpu_animation,gpu_busy,gpu_ready;
+static double gpu_last,gpu_start;
+void ui_orbit_busy(bool busy){gpu_busy=busy;}
 static struct { int page; bool capture,playing; double start,last; u32*image; } motion={.page=-1};
 void ui_orbit_enter(int page,bool enabled){
+    gpu_animation=enabled;
     motion.capture=enabled&&motion.page>=0&&motion.page!=page;
     motion.page=page;
 }
@@ -507,7 +515,26 @@ static void orbit_blit(Ui*ui,double progress){
         }
     }
 }
+static void gpu_fallback(Ui*ui){
+    orbit_gpu_close();ui->gpu=false;gpu_ready=false;motion.playing=false;
+    Result rc=framebufferCreate(&ui->framebuffer,nwindowGetDefault(),UI_WIDTH,UI_HEIGHT,PIXEL_FORMAT_RGBA_8888,2);
+    if(R_SUCCEEDED(rc)){
+        framebufferMakeLinear(&ui->framebuffer);ui->framebuffer_open=true;
+        u32*dst=framebufferBegin(&ui->framebuffer,&ui->stride);
+        if(dst){for(int y=0;y<UI_HEIGHT;y++)memcpy(dst+y*(ui->stride/4),ui->gpu_pixels+y*UI_WIDTH,UI_WIDTH*4);framebufferEnd(&ui->framebuffer);}
+    }
+    free(ui->gpu_pixels);ui->gpu_pixels=NULL;ui->pixels=NULL;
+}
 void ui_orbit_tick(Ui*ui){
+    if(ui->gpu){
+        if(!gpu_ready||ui->active||gpu_busy||!gpu_animation)return;
+        double now=monotonic_ms(),t=(now-gpu_start)/190.;
+        if(now-gpu_last<(motion.playing?1000./120.:1000./30.))return;
+        if(t>=1.){t=1.;motion.playing=false;}
+        float ease=1.f-(float)pow(1.-t,3.);
+        if(!orbit_gpu_present(NULL,ease,(float)fmod(now/1000.,3600.),true))gpu_fallback(ui);
+        gpu_last=now;return;
+    }
     if(!motion.playing||ui->active)return;
     double now=monotonic_ms();
     if(now-motion.last<1000./120.)return;
@@ -521,6 +548,7 @@ void ui_orbit_tick(Ui*ui){
 }
 
 void ui_exit(Ui* ui) {
+    if(ui->gpu)orbit_gpu_close();ui->gpu=false;free(ui->gpu_pixels);ui->gpu_pixels=NULL;gpu_ready=false;
     free(motion.image);motion.image=NULL;motion.playing=false;
     for(int i=0;i<3;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
     if (ui->framebuffer_open) {
@@ -569,9 +597,10 @@ void ui_clip_clear(Ui* ui) {
 }
 
 void ui_begin(Ui* ui) {
-    motion.capture=motion.playing=false;
+    motion.capture=motion.playing=false;gpu_animation=false;
     ui->frame_start_ms = monotonic_ms();
-    ui->pixels = framebufferBegin(&ui->framebuffer, &ui->stride);
+    if(ui->gpu){ui->pixels=ui->gpu_pixels;ui->stride=UI_WIDTH*4;}
+    else ui->pixels=ui->framebuffer_open?framebufferBegin(&ui->framebuffer,&ui->stride):NULL;
     ui->active = ui->pixels != NULL;
     ui_clip_clear(ui);
 }
@@ -582,6 +611,13 @@ void ui_set_frame_hook(void (*hook)(const Ui*)) { frame_hook=hook; }
 void ui_end(Ui* ui) {
     if (ui->active) {
         if(frame_hook)frame_hook(ui);
+        if(ui->gpu){
+            double now=monotonic_ms();gpu_ready=true;gpu_last=now;gpu_start=now;
+            motion.playing=motion.capture&&gpu_animation&&!gpu_busy;
+            if(!motion.playing)gpu_start=now-190.;
+            if(!orbit_gpu_present(ui->gpu_pixels,motion.playing?0.f:1.f,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
+            ui->active=false;ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);return;
+        }
         if(motion.capture){
             if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
             if(motion.image){

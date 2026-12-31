@@ -17,6 +17,8 @@ typedef struct {
     u32 stride;
     bool active;
     bool framebuffer_open;
+    bool gpu;
+    u32* gpu_pixels;
     bool pl_open;
     bool clip_active;
     int clip_x0;
@@ -37,6 +39,7 @@ void ui_end(Ui* ui);
 void ui_set_frame_hook(void (*hook)(const Ui*));
 void ui_orbit_enter(int page,bool enabled);
 void ui_orbit_tick(Ui*ui);
+void ui_orbit_busy(bool busy);
 void ui_clear(Ui* ui, u32 color);
 void ui_clip_set(Ui* ui, int x, int y, int width, int height);
 void ui_clip_clear(Ui* ui);

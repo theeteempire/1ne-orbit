@@ -1275,7 +1275,7 @@ bool transfer_server_take_cover_key(TransferServer*s,char out[33]){
     mutexUnlock(&s->lock);return ready;
 }
 static void handle_cover_key(TransferServer*s,int fd,const char*headers){
-    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    if(!s->guest&&!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
     char key[64]={0};if(web_header_value(headers,"X-Cover-Key",key,sizeof key)!=1){send_json_error(fd,400,"Missing key");return;}
     bool clear=!strcmp(key,"clear"),valid=strlen(key)==32;
     if(valid)for(const char*p=key;*p;p++)if(!isxdigit((unsigned char)*p)){valid=false;break;}
@@ -1345,7 +1345,7 @@ static void internet_save(TransferServer*s,int fd,const char*query,const char*ur
     mutexLock(&s->lock);s->internet_active=false;s->internet.state=rc?3:2;if(!rc)s->internet.total=s->internet.received;s->internet.bps=0;mutexUnlock(&s->lock);
 }
 static void handle_internet(TransferServer*s,int fd,const char*query,const char*headers){
-    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    if(!s->guest&&!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
     char url[1024]={0};
     if(web_header_value(headers,"X-Download-URL",url,sizeof url)!=1||!public_https_url(url)){
         send_json_error(fd,400,"Use a public HTTPS file URL");return;
@@ -1365,7 +1365,7 @@ static void tb_response(int fd,const char*json){
     send_fmt(fd,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",strlen(json));send_all(fd,json,strlen(json));
 }
 static void handle_torbox(TransferServer*s,int fd,const char*method,const char*path,const char*query,const char*headers){
-    if(s->guest||!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
+    if(!s->guest&&!paired_request(s,headers)){send_json_error(fd,403,"Enable pairing and sign in first");return;}
     bool post=!strcmp(method,"POST");char key[TORBOX_KEY_CAP]={0};
     if(post&&!strcmp(path,"/api/torbox/key")){
         if(web_header_value(headers,"X-TorBox-Key",key,sizeof key)!=1){send_json_error(fd,400,"Missing key");return;}
@@ -1679,6 +1679,7 @@ static void server_thread(void* arg) {
             s->conn_fd[slot] = -1;
             s->conn_busy[slot] = 0;
             free(a);
+            send_json_error(cfd,503,"Connection worker unavailable; retry shortly");
             close(cfd);
             continue;
         }
