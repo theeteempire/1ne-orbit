@@ -13,7 +13,7 @@ static int game_art_choice;
 static CoverSuggestions game_suggestions;
 static u32*game_suggestion_pixels[GAME_COVER_SUGGESTIONS];
 static int game_suggestion_w[GAME_COVER_SUGGESTIONS],game_suggestion_h[GAME_COVER_SUGGESTIONS];
-static char game_search_title[256],game_search_path[GAME_PATH];
+static char game_search_title[256],game_search_path[GAME_PATH],game_art_message[192],game_picker_message[128];
 static void game_key_receive(void){
  char key[33];if(transfer_server_take_cover_key(g_transfer_server,key)){memcpy(game_art_key,key,sizeof key);memset(key,0,sizeof key);}
 }
@@ -112,7 +112,7 @@ static void game_picker_draw(Ui*u){
  touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,155));orbit_panel(u,254,108,780,516,22,true);
  orbit_title(u,278,130,"Choose update file",26,ORBIT_W);
  ui_text_truncated(u,278,172,game_picker.relative[0]?game_picker.relative:"SD Card /",18,ORBIT_M,480);
- ui_text(u,815,174,"LayeredFS",16,ORBIT_B);
+ ui_text(u,815,174,"Update package",16,ORBIT_B);
  orbit_control(u,278,204,190,"Parent folder",false,TCH_SECTION_ACTION,90);
  orbit_control(u,815,204,193,"Cancel",false,TCH_SECTION_ACTION,91);
  int start=game_picker_index/7*7;
@@ -140,9 +140,10 @@ static void game_suggestions_draw(Ui*u){
     if(game_suggestion_pixels[i]&&w>0&&h>0){float scale=fminf(218.0f/w,267.0f/h);int iw=(int)(w*scale),ih=(int)(h*scale);if(iw<1)iw=1;if(ih<1)ih=1;ui_image_rounded(u,x+126-iw/2,y+12+(267-ih)/2,iw,ih,9,game_suggestion_pixels[i],w,h);}
     else orbit_icon(u,x+114,y+132,21,ORBIT_B);
     orbit_label(u,x+14,y+289,game_suggestions.items[i].title,18,ORBIT_W,224);
-    ui_text(u,x+14,y+314,"SteamGridDB",14,ORBIT_M);touch_add(x,y,252,338,TCH_SECTION_ACTION,96+i);
+    ui_text(u,x+14,y+314,game_suggestions.items[i].url[0]?"SteamGridDB":"Box front",14,ORBIT_M);touch_add(x,y,252,338,TCH_SECTION_ACTION,96+i);
  }
- ui_text(u,150,600,"A  Use selected artwork     B  Cancel",18,ORBIT_M);
+ if(!game_suggestions.count)orbit_label(u,150,280,game_art_message,20,ORBIT_W,1060);
+ ui_text(u,150,600,game_suggestions.count?"A Use selected artwork    X Edit search    B Cancel":"X Edit search    B Cancel",18,ORBIT_M);
 }
 static void game_draw(Ui*u){
  game_key_receive();game_wanted=-1;
@@ -203,7 +204,7 @@ static void game_draw(Ui*u){
    char info[112];snprintf(info,sizeof info,"Language %s  /  Loader %u MB  /  GPU %u MB",game_engine_options.language[0]?game_engine_options.language:"System",game_engine_options.loader_mb,game_engine_options.gpu_mb);
    ui_text_truncated(u,562,586,game_engine_options.update[0]?game_engine_options.update:info,14,ORBIT_M,650);
  }
- if(game_picker_open)game_picker_draw(u);
+ if(game_picker_open){game_picker_draw(u);ui_text_truncated(u,278,598,game_picker_message,15,ORBIT_B,730);}
  if(game_art_open)game_suggestions_draw(u);
 
 }
@@ -233,11 +234,11 @@ static void game_launch(void){
  else{transfer_server_resume(g_transfer_server);set_status("hbmenu rejected launch");}
 }
 static void game_find_cover(void){
- if(!game_library.count||game_seen!=game_revision)return;
+ if(!game_library.count||game_seen!=game_revision){set_status("Wait for game library indexing");return;}
  game_key_receive();
  GameEntry*g=&game_library.entries[g_section_selected];
  if(g->type==1){set_status("Homebrew uses its original embedded icon");return;}
- if(strcmp(game_search_path,g->path)){snprintf(game_search_title,sizeof game_search_title,"%s",g->title);snprintf(game_search_path,sizeof game_search_path,"%s",g->path);}
+ if(strcmp(game_search_path,g->path)){int role;uint64_t id;games_clean_title(g->title,game_search_title,sizeof game_search_title,&role,&id);snprintf(game_search_path,sizeof game_search_path,"%s",g->path);}
  char query[256];
  if(!prompt_text("Find cover","Edit the game title to search online",game_search_title,query,sizeof query)||!query[0])return;
  snprintf(game_search_title,sizeof game_search_title,"%s",query);
@@ -245,18 +246,26 @@ static void game_find_cover(void){
  GameEntry copy=*g;snprintf(copy.title,sizeof copy.title,"%s",query);
  char err[128]={0},path[GAME_PATH];
  game_suggestions_clear();set_status("Looking up cover...");draw_shop(g_ui);
- if(game_art_key[0]&&!game_cover_suggest(&copy,g_settings.games_folder,game_art_key,&game_suggestions,err,sizeof err)){
-  for(int i=0;i<game_suggestions.count;i++)ui_load_image(game_suggestions.items[i].preview,&game_suggestion_pixels[i],&game_suggestion_w[i],&game_suggestion_h[i]);
-  game_art_choice=0;game_art_open=true;game_options_open=false;set_status("Select a cover. Only the chosen image will be saved.");
- }else if(!g->cover[0]&&!game_cover_box_fetch(&copy,g_settings.games_folder,path,sizeof path,err,sizeof err)){
-  snprintf(g->cover,sizeof g->cover,"%s",path);game_invalidate_art(g_section_selected);set_status("Box-front art saved (LaunchBox)");
- }else set_status("Artwork: %s",err[0]?err:"Set SteamGridDB key in Settings for alternative artwork");
+ if(game_art_key[0])game_cover_suggest(&copy,g_settings.games_folder,game_art_key,&game_suggestions,err,sizeof err);
+ if(game_suggestions.count<GAME_COVER_SUGGESTIONS){
+  copy.cover[0]=0;
+  if(!game_cover_box_preview(&copy,g_settings.games_folder,path,sizeof path,err,sizeof err)){
+    CoverSuggestion*item=&game_suggestions.items[game_suggestions.count++];
+    snprintf(item->title,sizeof item->title,"%s",copy.title);
+    snprintf(item->preview,sizeof item->preview,"%s",path);
+  }
+ }
+ for(int i=0;i<game_suggestions.count;i++)ui_load_image(game_suggestions.items[i].preview,&game_suggestion_pixels[i],&game_suggestion_w[i],&game_suggestion_h[i]);
+ snprintf(game_art_message,sizeof game_art_message,"%s",game_art_key[0]?"No matching artwork. Edit the search to use a shorter title.":"No exact box cover. Edit search or add SteamGridDB key in Settings.");
+ game_art_choice=0;game_art_open=true;game_options_open=false;
+ set_status(game_suggestions.count?"Select a cover. Only the chosen image will be saved.":"No artwork found.");
  transfer_server_resume(g_transfer_server);
 }
 static void game_suggestions_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exit){
  int action=r&&r->kind==TCH_SECTION_ACTION?r->index:-1;
  if(exit||(down&HidNpadButton_B)||action==95){game_suggestions_clear();return;}
  if(action==94||(down&HidNpadButton_X)){game_suggestions_clear();game_find_cover();return;}
+ if(!game_suggestions.count)return;
  if(nav&HidNpadButton_Right)game_art_choice=(game_art_choice+1)%game_suggestions.count;
  else if(nav&HidNpadButton_Left)game_art_choice=(game_art_choice+game_suggestions.count-1)%game_suggestions.count;
  else if(accept||(down&HidNpadButton_A)||(action>=96&&action<96+game_suggestions.count)){
@@ -301,7 +310,7 @@ static void game_picker_start(const GameEntry*g){
  if(end&&end>initial+5&&(size_t)(end-(initial+6))<sizeof game_picker.relative&&end>=initial+6)
    snprintf(game_picker.relative,sizeof game_picker.relative,"%.*s",(int)(end-(initial+6)),initial+6);
  if(fb_scan(&game_picker,"sdmc:/")){game_picker.relative[0]=0;if(fb_scan(&game_picker,"sdmc:/")){set_status("Cannot open SD card");return;}}
- game_picker_open=true;
+ game_picker_open=true;game_options_open=false;game_picker_message[0]=0;
 }
 static void game_picker_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exit){
  int action=r&&r->kind==TCH_SECTION_ACTION?r->index:-1;
@@ -317,11 +326,14 @@ static void game_picker_input(const TouchRegion*r,u64 down,u64 nav,bool accept,b
  char path[FB_PATH];if(!fb_entry_path(&game_picker,"sdmc:/",game_picker_index,path,sizeof path))return;
  bool package=ends_with_ci(path,".nsp")||ends_with_ci(path,".xci")||ends_with_ci(path,".nsz");
  if(e->dir&&!package){if(!fb_enter(&game_picker,"sdmc:/",game_picker_index))game_picker_index=0;return;}
- if(!package||strlen(path)>=sizeof game_engine_options.update||!strcmp(path,game_engine_options.game)){set_status("Select a separate NSP, XCI or NSZ update");return;}
+ if(!package||strlen(path)>=sizeof game_engine_options.update||!strcmp(path,game_engine_options.game)){snprintf(game_picker_message,sizeof game_picker_message,"Select a separate NSP, XCI or NSZ update");return;}
+ if(game_library.entries[g_section_selected].type!=3||game_library.entries[g_section_selected].role){
+    snprintf(game_picker_message,sizeof game_picker_message,"Separate update requires an NSP/XCI/NSZ base; NUP is not supported.");return;
+ }
  EngineRequest old=game_engine_options;
  game_engine_options.mode=ENGINE_LAYERED;
  snprintf(game_engine_options.update,sizeof game_engine_options.update,"%s",path);
- if(!engine_request_valid(&game_engine_options)||!engine_options_save()){game_engine_options=old;set_status("Update path not saved");return;}
+ if(!engine_request_valid(&game_engine_options)||!engine_options_save()){game_engine_options=old;snprintf(game_picker_message,sizeof game_picker_message,"Update path not saved");return;}
  game_picker_open=false;game_options_open=false;set_status("Update path saved. Verified against base at launch (LayeredFS).");
 }
 static void game_option_apply(int i){
@@ -332,7 +344,7 @@ static void game_option_apply(int i){
   r->mode=i;
   if(i!=ENGINE_LAYERED){r->update[0]=0;memset(r->dlc,0,sizeof r->dlc);}
  }else if(i==4){game_options_open=false;game_find_cover();return;}
- else if(i==5){if(g->type!=3||g->role){set_status("Separate updates require an NSP/XCI/NSZ base");return;}game_picker_start(g);return;}
+ else if(i==5){game_picker_start(g);return;}
  else if(i==6){r->update[0]=0;}
  else if(i==7){const char*lang[]={"","en-US","en-GB","nl","de","fr","es","ja"};unsigned a=0;for(unsigned k=0;k<sizeof lang/sizeof lang[0];k++)if(!strcmp(r->language,lang[k]))a=k;snprintf(r->language,sizeof r->language,"%s",lang[(a+1)%(sizeof lang/sizeof lang[0])]);}
  else if(i==8){unsigned val[]={0,128,256,512,1024,2048},a=0;for(unsigned k=0;k<6;k++)if(r->loader_mb==val[k])a=k;r->loader_mb=val[(a+1)%6];}
@@ -369,7 +381,7 @@ static void game_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exi
  else if(action==66||(down&HidNpadButton_ZR)){game_sync_missing();}
  else if(action==65){game_find_cover();}
  else if(action==68){game_scan_local();}
- else if(game_seen==game_revision&&game_library.count&&(action==67||(down&HidNpadButton_Y))){game_options_open=true;game_options_row=0;}
+ else if(game_library.count&&(action==67||(down&HidNpadButton_Y))){game_options_open=true;game_options_row=0;}
  else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<(int)game_library.count)g_section_selected=r->index;}
  else if(game_library.count&&(action==62||(down&HidNpadButton_A)||accept)){if(game_library.entries[g_section_selected].role)set_status("Add-on only; choose a base game");else game_launch();}
  else if(game_library.count){int change=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:(nav&HidNpadButton_Down)?5:(nav&HidNpadButton_Up)?-5:0;if(!change)return;g_section_selected+=change;if(g_section_selected<0)g_section_selected=0;if(g_section_selected>=(int)game_library.count)g_section_selected=game_library.count-1;}

@@ -24,6 +24,11 @@ static void metadata_fixtures(void){
  bytes("Asset.nro",nro,sizeof nro);
 }
 int main(void){
+ {char clean[256];int role;uint64_t id;
+ games_clean_title("Game 2 [MULTI8] [NSW] [REPACK] [EUR] [v65536].nsp",clean,sizeof clean,&role,&id);
+ assert(!strcmp(clean,"Game 2")&&role==GAME_BASE);
+ }
+
  char d[]="/tmp/orbit-games-XXXXXX";assert(mkdtemp(d)&&!chdir(d));
  file("Homebrew.nro");file("Homebrew.jpg");file("Other.nsp");file("readme.txt");
  assert(!mkdir("Split.nup",0700)&&!mkdir("Nested",0700));file("Nested/Local.xci");

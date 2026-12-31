@@ -813,7 +813,7 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
     for(const char*p=key;*p;p++)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='_'||*p=='.'))return -1;
     for(const char*p=path;*p;p++)if((unsigned char)*p<=32||(unsigned char)*p>=127)return -1;
     out[0]=0;
-    char err[128];Tls tls;int rc=-1;
+    char err[128];Tls tls;int rc=503;
     mutexLock(&g_download_lock);
     if(tls_open(&tls,"api.torbox.app",443,true,err,sizeof err))goto end;
     char request[2048];
@@ -825,7 +825,7 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
     }
     Reader reader={.connection=&tls.connection,.buffer=g_reader_buffer};Response response;
     if(read_response_headers(&reader,&response,err,sizeof err))goto close_tls;
-    if(response.status!=200){rc=response.status;goto close_tls;}
+    if(response.status<200||response.status>=300){rc=response.status;goto close_tls;}
     if(response.content_length>=cap)goto close_tls;
     size_t used=0;unsigned long long remain=response.content_length;
     for(;;){

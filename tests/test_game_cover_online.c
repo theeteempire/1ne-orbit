@@ -26,5 +26,9 @@ int main(void){
  CoverSuggestions set={0};assert(!game_cover_suggest(&g,d,k,&set,err,sizeof err)&&set.count==1);
  assert(!game_cover_choose(&g,d,&set.items[0],out,sizeof out,err,sizeof err)&&strstr(out,"covers/selected/"));
  assert(!stat(out,&st)&&st.st_size==8);game_cover_suggestions_clear(&set);assert(!set.count);
+ CoverSuggestion local={0};snprintf(local.preview,sizeof local.preview,"%s/covers/.orbit-box-preview",d);
+ FILE*f=fopen(local.preview,"wb");assert(f);fwrite("\x89PNG\r\n\x1a\n",1,8,f);fclose(f);
+ assert(!game_cover_choose(&g,d,&local,out,sizeof out,err,sizeof err)&&strstr(out,"covers/selected/"));
+ assert(access(local.preview,F_OK)!=0);
  puts("Artwork: exact unique match, trusted CDN, cache and no overwrite PASS");return 0;
 }

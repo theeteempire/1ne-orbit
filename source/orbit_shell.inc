@@ -89,12 +89,12 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     if(g_app_icon_pixels)ui_image_rounded(u,17,20,56,56,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     else orbit_icon(u,33,35,0,ORBIT_B);
     touch_add(10,12,70,72,TCH_PRIMARY,7);
-    const int glyphs[]={14,0,12,1,2,3,6,4},actions[]={7,0,6,1,2,4,10,3},pages[]={7,0,6,1,2,3,5,4};
+    const int glyphs[]={14,0,12,1,2,3,4},actions[]={7,0,6,1,2,4,3},pages[]={7,0,6,1,2,3,4};
     int j=0;
-    for(int i=0;i<8;i++){
+    for(int i=0;i<7;i++){
         if(actions[i]==6&&!g_settings.games_enabled)continue;
         int y=124+j++*67;
-        bool selected=pages[i]==active;
+        bool selected=pages[i]==active||(active==5&&actions[i]==3);
         if(selected){
             ui_rect_rounded(u,0,y-3,4,31,2,ORBIT_B);
             ui_fill_gradient(u,17,y-15,56,55,17,RGBA8(31,111,200,255),RGBA8(18,56,115,255));

@@ -122,9 +122,15 @@ int game_cover_suggest(const GameEntry*g,const char*root,const char*key,CoverSug
   matches[0]=matches[i];snprintf(matches[i].name,sizeof matches[i].name,"%s",name);snprintf(matches[i].id,sizeof matches[i].id,"%s",id);matches[i].exact=false;break;
  }
  for(int m=0;m<nm&&m<3&&set->count<GAME_COVER_SUGGESTIONS;m++){
-  n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/grids/game/%s?dimensions=600x900,660x930,342x482&types=static&nsfw=false&humor=false&epilepsy=false",matches[m].id);
-  if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n))continue;
-  j=json_file(tmp,t,&count);remove(tmp);if(!j)continue;
+  const char*dimensions[]={"600x900","660x930","342x482"};
+  j=NULL;
+  for(int d=0;d<3;d++){
+   n=snprintf(url,sizeof url,"https://www.steamgriddb.com/api/v2/grids/game/%s?dimensions=%s&types=static&nsfw=false&humor=false&epilepsy=false",matches[m].id,dimensions[d]);
+   if(n<0||(size_t)n>=sizeof url||http_cover_download(url,tmp,key,err,err_n))continue;
+   j=json_file(tmp,t,&count);remove(tmp);
+   if(j){int arr=json_array_get(j,t,count,0,"data");if(arr>=0&&t[arr].size>0)break;free(j);j=NULL;}
+  }
+  if(!j)continue;
   a=json_array_get(j,t,count,0,"data");int added=0;
   if(a>=0)for(int i=a+1;i<count&&t[i].start<t[a].end&&added<(m?1:2)&&set->count<GAME_COVER_SUGGESTIONS;i=json_token_skip(t,i,count)){
    if(t[i].type!=JSMN_OBJECT)continue;
@@ -142,14 +148,20 @@ int game_cover_suggest(const GameEntry*g,const char*root,const char*key,CoverSug
  return 0;
 }
 int game_cover_choose(const GameEntry*g,const char*root,const CoverSuggestion*item,char*out,size_t out_n,char*err,size_t err_n){
- if(!g||!item||!cover_cdn(item->url)||!games_path_valid(root))return fail(err,err_n,"Invalid cover choice");
+ if(!g||!item||(item->url[0]&&!cover_cdn(item->url))||!games_path_valid(root))return fail(err,err_n,"Invalid cover choice");
  char dir[GAME_PATH],tmp[GAME_PATH],stem[GAME_PATH];struct stat st;
  int n=snprintf(dir,sizeof dir,"%s/covers/selected",root);if(n<0||(size_t)n>=sizeof dir)return -1;
  if(mkdir(dir,0777)&&errno!=EEXIST)return fail(err,err_n,"Cannot create selected covers folder");
  if(lstat(dir,&st)||!S_ISDIR(st.st_mode))return fail(err,err_n,"Invalid selected covers folder");
  n=snprintf(stem,sizeof stem,"%s/%016" PRIx64,dir,game_meta_hash(g->path));if(n<0||(size_t)n>=sizeof stem)return -1;
  n=snprintf(tmp,sizeof tmp,"%s.part",stem);if(n<0||(size_t)n>=sizeof tmp)return -1;
- if(http_cover_download(item->url,tmp,NULL,err,err_n))return -1;
+ if(item->url[0]){
+  if(http_cover_download(item->url,tmp,NULL,err,err_n))return -1;
+ }else{
+  char expected[GAME_PATH];int k=snprintf(expected,sizeof expected,"%s/covers/.orbit-box-preview",root);
+  if(k<0||(size_t)k>=sizeof expected||strcmp(expected,item->preview)||!cover_extension(expected))return fail(err,err_n,"Invalid local preview");
+  if(rename(expected,tmp))return fail(err,err_n,"Cannot move selected preview");
+ }
  const char*ext=cover_extension(tmp);if(!ext){remove(tmp);return fail(err,err_n,"Invalid image");}
  n=snprintf(out,out_n,"%s%s",stem,ext);if(n<0||(size_t)n>=out_n||rename(tmp,out)){remove(tmp);return fail(err,err_n,"Could not save artwork");}
  char alternate[GAME_PATH];n=snprintf(alternate,sizeof alternate,"%s%s",stem,!strcmp(ext,".jpg")?".png":".jpg");

@@ -3,7 +3,7 @@ typedef struct { GameEntry game; char package[64]; bool update; } LauncherApp;
 static LauncherApp launcher_apps[MAX_DISCOVERED_NROS];
 static int launcher_count,launcher_visible[MAX_DISCOVERED_NROS],launcher_total;
 static char launcher_query[128];
-static bool launcher_menu,launcher_confirm,launcher_yes;
+static bool launcher_menu,launcher_confirm,launcher_yes,launcher_plugins;
 static int launcher_choice;
 static const char*launcher_layouts[]={"Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus"};
 #define LAUNCHER_ART_MAX 32
@@ -23,10 +23,11 @@ static const HbPackage*launcher_package(const LauncherApp*a){
     return NULL;
 }
 static int launcher_cmp(const void*a,const void*b){return strcasecmp(((const LauncherApp*)a)->game.title,((const LauncherApp*)b)->game.title);}
+static bool launcher_is_plugin(const LauncherApp*a){return !strncmp(a->game.path,"sdmc:/kaihen/",13);}
 static void launcher_filter(void){
     launcher_total=0;
     for(int i=0;i<launcher_count;i++)
-        if(!launcher_query[0]||strcasestr(launcher_apps[i].game.title,launcher_query))launcher_visible[launcher_total++]=i;
+        if(launcher_is_plugin(&launcher_apps[i])==launcher_plugins&&(!launcher_query[0]||strcasestr(launcher_apps[i].game.title,launcher_query)))launcher_visible[launcher_total++]=i;
     if(g_section_selected>=launcher_total)g_section_selected=launcher_total-1;
     if(g_section_selected<0)g_section_selected=0;
 }
@@ -45,7 +46,7 @@ static void launcher_scan_directory(LauncherSnapshot*s,const char*dir,int depth,
     DIR*d=opendir(dir);if(!d)return;
     struct dirent*e;
     while(s->count<MAX_DISCOVERED_NROS&&(e=readdir(d))){
-        if(skip_scan_dir(e->d_name)||!strcasecmp(e->d_name,"orbit-engine")||!strcasecmp(e->d_name,".runtime"))continue;
+        if(skip_scan_dir(e->d_name)||!strcasecmp(e->d_name,"orbit-engine")||!strcasecmp(e->d_name,".runtime")||e->d_name[0]=='.')continue;
         char path[MAX_NRO_PATH];
         int n=snprintf(path,sizeof path,"%s/%s",dir,e->d_name);
         if(n<0||(size_t)n>=sizeof path)continue;
@@ -71,6 +72,7 @@ static void launcher_build(LauncherSnapshot*s){
     launcher_scan_directory(s,"sdmc:/switch",0,true);
     launcher_scan_directory(s,"sdmc:/brewstore",0,true);
     launcher_scan_directory(s,"sdmc:/iz2s",0,true);
+    launcher_scan_directory(s,"sdmc:/kaihen",0,true);
     launcher_scan_directory(s,"sdmc:",0,false);
 #endif
     /* Read each install receipt ONCE, not once for every installed NRO. */
@@ -92,6 +94,32 @@ static void launcher_build(LauncherSnapshot*s){
     }
     qsort(s->apps,s->count,sizeof s->apps[0],launcher_cmp);
 }
+#ifndef LAUNCHER_HOST_TEST
+#define LAUNCHER_CACHE BREWSTORE_ROOT "/launcher-v7.bin"
+static void launcher_cache_save(void){
+    FILE*f=fopen(LAUNCHER_CACHE ".tmp","wb");if(!f)return;
+    const unsigned header[]={0x4f524237,sizeof(LauncherApp),(unsigned)launcher_count};
+    bool ok=fwrite(header,sizeof header,1,f)==1&&fwrite(launcher_apps,sizeof launcher_apps[0],launcher_count,f)==(size_t)launcher_count;
+    if(fclose(f))ok=false;
+    if(ok)rename(LAUNCHER_CACHE ".tmp",LAUNCHER_CACHE);else remove(LAUNCHER_CACHE ".tmp");
+}
+static void launcher_cache_load(void){
+    FILE*f=fopen(LAUNCHER_CACHE,"rb");if(!f)return;
+    unsigned h[3];bool ok=fread(h,sizeof h,1,f)==1&&h[0]==0x4f524237&&h[1]==sizeof(LauncherApp)&&h[2]<=MAX_DISCOVERED_NROS;
+    if(ok)ok=fread(launcher_apps,sizeof launcher_apps[0],h[2],f)==h[2]&&fgetc(f)==EOF;
+    fclose(f);if(!ok)return;
+    for(unsigned i=0;i<h[2];i++){
+        LauncherApp*a=&launcher_apps[i];GameEntry*g=&a->game;
+        if(!memchr(g->path,0,sizeof g->path)||!memchr(g->title,0,sizeof g->title)||!memchr(g->version,0,sizeof g->version)||!memchr(g->author,0,sizeof g->author)||
+           !memchr(a->package,0,sizeof a->package)||!games_path_valid(g->path)||strncmp(g->path,"sdmc:/",6)||!ends_with_ci(g->path,".nro")||g->type!=1)return;
+        /* Never use an unverified receipt association from disk for mutation. */
+        a->package[0]=0;a->update=false;
+    }
+    launcher_count=h[2];launcher_ready=true;launcher_clear_art();launcher_filter();
+}
+#else
+static void launcher_cache_save(void){}
+#endif
 static bool launcher_prepare(void){
     LauncherSnapshot*s=&launcher_snapshot;s->npackages=g_manifest.count;
     s->packages=calloc((size_t)s->npackages,sizeof *s->packages);
@@ -121,7 +149,7 @@ static void launcher_publish(void){
            free(launcher_art[j].pixels);launcher_art[j]=(LauncherArt){.index=-1};
         }}
     memcpy(launcher_apps,s->apps,(size_t)s->count*sizeof s->apps[0]);
-    launcher_count=s->count;launcher_seen_revision=s->revision;launcher_ready=true;
+    launcher_count=s->count;launcher_seen_revision=s->revision;launcher_ready=true;launcher_cache_save();
     int previous=g_section_selected;launcher_filter();
     if(g_section_view!=7)g_section_selected=previous;
     else if(selected[0])for(int j=0;j<launcher_total;j++)if(!strcmp(launcher_apps[launcher_visible[j]].game.path,selected)){g_section_selected=j;break;}
@@ -145,7 +173,13 @@ static void launcher_refresh(void){
     if(launcher_prepare()){launcher_build(&launcher_snapshot);launcher_publish();}
 #endif
 }
-static void launcher_enter(void){launcher_filter();}
+static void launcher_enter(void){launcher_plugins=false;launcher_filter();}
+static void launcher_drop_missing(void){
+    int n=0;for(int i=0;i<launcher_count;i++){
+        if(access(launcher_apps[i].game.path,F_OK)==0||errno!=ENOENT){if(n!=i)launcher_apps[n]=launcher_apps[i];n++;}
+    }
+    if(n!=launcher_count){launcher_count=n;launcher_clear_art();int previous=g_section_selected;launcher_filter();if(g_section_view!=7)g_section_selected=previous;launcher_cache_save();}
+}
 static LauncherApp*launcher_selected(void){return launcher_total?&launcher_apps[launcher_visible[g_section_selected]]:NULL;}
 /* Artwork is decoded outside the paint path, at most one requested icon
  * per background task. The result is tied to the snapshot revision. */
@@ -216,13 +250,15 @@ static void launcher_card(Ui*u,int pos,int x,int y,int w,int h,int side){
 }
 static void launcher_draw(Ui*u){
     char label[144];snprintf(label,sizeof label,"Installed applications   /   %d%s",launcher_total,launcher_count>=MAX_DISCOVERED_NROS?"+":"");
-    orbit_shell(u,7,"Launcher",label);
+    orbit_shell(u,7,launcher_plugins?"KaiHEN plugins":"Launcher",label);
     launcher_wanted=-1;
     launcher_button(u,124,94,190,"Search",5,false,105);
     launcher_button(u,326,94,190,"Refresh",1,false,104);
+    launcher_button(u,545,94,210,"Settings  ZL",4,false,106);
+    launcher_button(u,767,94,230,launcher_plugins?"Apps  ZR":"KaiHEN  ZR",14,false,107);
     ui_text(u,1050,107,launcher_layouts[g_settings.launcher_layout],16,ORBIT_M);
     LauncherApp*a=launcher_selected();
-    if(!a){orbit_panel(u,124,159,1118,424,18,false);orbit_title(u,154,187,launcher_ready?"No installed applications":"Loading installed applications...",27,ORBIT_W);ui_text(u,154,229,launcher_ready?"Install homebrew from Store, then open Launcher.":"The library is indexing in the background.",19,ORBIT_M);}
+    if(!a){orbit_panel(u,124,159,1118,424,18,false);orbit_title(u,154,187,launcher_ready?(launcher_plugins?"No launchable KaiHEN NRO plugins":"No installed applications"):"Loading installed applications...",27,ORBIT_W);ui_text(u,154,229,launcher_ready?"Install homebrew from Store, then open Launcher.":"The library is indexing in the background.",19,ORBIT_M);}
     else if(g_settings.launcher_layout==0){
         int cols=g_settings.launcher_columns,first=g_section_selected/(cols*2)*(cols*2),pitch=1118/cols,w=pitch-10;
         int side=w-28;if(side>135)side=135;
@@ -256,7 +292,7 @@ static void launcher_draw(Ui*u){
     launcher_button(u,124,600,168,"Launch",14,a!=NULL,110);
     launcher_button(u,305,600,168,"Options",4,false,111);
     if(a&&a->update)launcher_button(u,488,600,163,"Update",16,false,112);
-    if(a)orbit_danger(u,1072,600,170,"Delete",false,TCH_SECTION_ACTION,113);
+    
     if(launcher_menu||launcher_confirm){
         touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,150));orbit_panel(u,390,168,540,374,24,true);
         orbit_title(u,422,190,launcher_confirm?"Delete application?":"Launcher options",26,ORBIT_W);
@@ -274,7 +310,7 @@ static void launcher_draw(Ui*u){
         }else{
             const char*options[]={"Search installed apps","Refresh installed apps","Update selected app","Delete selected app"};
             int glyph[]={5,1,16,18};
-            for(int i=0;i<4;i++){int y=241+i*53;orbit_panel(u,412,y,496,46,10,i==launcher_choice);orbit_icon(u,428,y+10,glyph[i],ORBIT_B);orbit_label(u,468,y+11,options[i],19,ORBIT_W,420);touch_add(412,y,496,46,TCH_SECTION_ACTION,120+i);}
+            for(int i=0;i<4;i++){int y=241+i*53;orbit_panel(u,412,y,496,46,10,i==launcher_choice);orbit_icon(u,428,y+10,glyph[i],i==3?RGBA8(250,102,112,255):ORBIT_B);orbit_label(u,468,y+11,options[i],19,i==3?RGBA8(250,102,112,255):ORBIT_W,420);touch_add(412,y,496,46,TCH_SECTION_ACTION,120+i);}
         }
     }
 }
@@ -293,7 +329,10 @@ static bool launcher_protected(const LauncherApp*a){
 }
 static void launcher_delete(void){
     LauncherApp*a=launcher_selected();if(!a||launcher_protected(a)){set_status("This application is protected.");return;}
-    if(store_busy()){set_status("Finish Wi-Fi transfers or stop USB before deleting.");return;}
+    /* Wait for the authoritative snapshot before uninstalling a cached item. */
+#ifndef LAUNCHER_HOST_TEST
+    if(launcher_seen_revision!=g_launcher_revision){set_status("Library verifying; retry shortly.");return;}
+#endif
     char path[GAME_PATH];snprintf(path,sizeof path,"%s",a->game.path);
     GameEntry check;
     if(!games_read_nro(path,&check))set_status("App no longer available.");
@@ -304,11 +343,17 @@ static void launcher_delete(void){
             bool known=read_state(p,ver,sizeof ver,hash,sizeof hash,registered,sizeof registered,NULL,NULL);
             if(!package_delete_target(p,target,sizeof target)||strcasecmp(target,path)||(known&&registered[0]&&strcasecmp(registered,path)))
                 set_status("Uninstall path does not match the selected NRO. No files removed.");
-            else {remove_package(p);launcher_refresh();}
-        }else if(unlink(path))set_status("Cannot delete application: %s",strerror(errno));
-        else{invalidate_visible();launcher_refresh();set_status("Application removed.");}
+            else {remove_package(p);launcher_drop_missing();launcher_refresh();}
+        }else{
+            if(store_busy()){set_status("Finish transfers before deleting.");return;}
+#ifndef LAUNCHER_HOST_TEST
+            draw_uninstall_progress(g_ui,a->game.title,0,1,path);
+#endif
+            if(unlink(path)&&errno!=ENOENT)set_status("Cannot delete application: %s",strerror(errno));
+            else{invalidate_visible();launcher_drop_missing();launcher_refresh();set_status("Application removed.");}
+            transfer_server_resume(g_transfer_server);
+        }
     }
-    transfer_server_resume(g_transfer_server);
 }
 static void launcher_action(int action){
     LauncherApp*a=launcher_selected();
@@ -344,7 +389,7 @@ static void launcher_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool
             else if(choice==2)launcher_action(112);
             else if(choice==3)launcher_action(113);
         }
-    }else if(b){g_section_view=0;draw_shop(g_ui);return;}
+    }else if(b){if(launcher_plugins){launcher_plugins=false;g_section_selected=0;launcher_filter();}else g_section_view=0;draw_shop(g_ui);return;}
     else if(action>=100&&action<=113)launcher_action(action);
     else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<launcher_total)g_section_selected=r->index;}
     else if(down&(HidNpadButton_X|HidNpadButton_Y))launcher_action(111);

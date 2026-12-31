@@ -742,6 +742,7 @@ static bool prompt_text(const char* header, const char* guide, const char* initi
 static void draw_confirm(Ui* ui);
 static void draw_settings(Ui* ui);
 static void remove_package(const HbPackage* package);
+static void launcher_drop_missing(void);
 static void add_test_repo(void);
 static void add_repository(void);
 static void repo_cache_path(const char* url, char* out, size_t out_size);
@@ -1346,21 +1347,12 @@ static bool is_installed_deep(const HbPackage* package) {
 }
 
 static bool package_delete_target(const HbPackage* package, char* out, size_t out_size) {
-    char expected[MAX_NRO_PATH];
-    package_install_path(package, expected, sizeof(expected));
-    if (expected[0] && access(expected, F_OK) == 0) {
-        snprintf(out, out_size, "%s", expected);
-        return true;
+    char version[64],hash[65],file[512]="";
+    if(read_state(package,version,sizeof version,hash,sizeof hash,file,sizeof file,NULL,NULL)&&file[0]&&access(file,F_OK)==0){
+        snprintf(out,out_size,"%s",file);return true;
     }
-    char version[64];
-    char hash[65];
-    char file[512];
-    if (read_state(package, version, sizeof(version), hash, sizeof(hash),
-                   file, sizeof(file), NULL, NULL) &&
-        file[0] && access(file, F_OK) == 0) {
-        snprintf(out, out_size, "%s", file);
-        return true;
-    }
+    char expected[MAX_NRO_PATH];package_install_path(package,expected,sizeof expected);
+    if(expected[0]&&access(expected,F_OK)==0){snprintf(out,out_size,"%s",expected);return true;}
     char found[MAX_NRO_PATH];
     if (find_installed_nro(package, found, sizeof(found))) {
         snprintf(out, out_size, "%s", found);
@@ -4450,12 +4442,12 @@ static int remove_file_list(const HbPackage* package) {
 }
 
 static void remove_package(const HbPackage* package) {
-    if(mtp_server_running() || !transfer_server_pause_for_store(g_transfer_server)) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
-    if (package->local_only || package->protected_entry) {
+    if(store_busy()) {set_status("SD busy. Finish sync or Wi-Fi activity and stop USB, then retry.");draw_shop(g_ui);return;}
+    if (package->local_only || package->protected_entry || own_store_identity(package)) {
         set_status("%s is protected and was kept.", package->title);
-        draw_shop(g_ui);
-        return;
+        goto finish;
     }
+    draw_uninstall_progress(g_ui,package->title,0,1,NULL);
     char installed_version[64];
     char installed_hash[65];
     char installed_file[512] = "";
@@ -4467,55 +4459,38 @@ static void remove_package(const HbPackage* package) {
     if (has_state && installed_file[0]) snprintf(primary,sizeof primary,"%s",installed_file);
     else if (!package_delete_target(package,primary,sizeof primary))
         package_canonical_nro(package,primary,sizeof primary);
+    if(!primary[0]||strncmp(primary,"sdmc:/",6)||!games_path_valid(primary)||is_protected_path(primary)||!strcasecmp(primary,g_self_nro_path)){
+        set_status("Invalid or protected uninstall path.");goto finish;
+    }
+    struct stat primary_stat;
+    if(lstat(primary,&primary_stat)==0&&!S_ISREG(primary_stat.st_mode)){set_status("Uninstall target is not a regular file.");goto finish;}
     bool owned_dir=own_app_dir(package,primary,app_dir,sizeof app_dir);
     const int list_result = remove_file_list(package);
     if (list_result < 0) {
         set_status("Could not remove %s; close it and retry.", package->title);
-        draw_shop(g_ui);
-        return;
+        goto finish;
     }
     bool removed_any = (list_result > 0);
     if (list_result == 0) {
         /* No file list: show progress and remove known file / canonical app dir. */
         draw_uninstall_progress(g_ui, package->title, 0, 1, NULL);
-        char target[MAX_NRO_PATH] = "";
-        if (has_state && installed_file[0] && access(installed_file, F_OK) == 0) {
-            snprintf(target, sizeof(target), "%s", installed_file);
-        } else {
-            char canonical[MAX_NRO_PATH] = "";
-            package_canonical_nro(package, canonical, sizeof(canonical));
-            if (canonical[0] && access(canonical, F_OK) == 0) {
-                snprintf(target, sizeof(target), "%s", canonical);
-            } else {
-                char found[MAX_NRO_PATH];
-                if (find_installed_nro(package, found, sizeof(found))) {
-                    snprintf(target, sizeof(target), "%s", found);
-                } else if (package->marker[0] && access(package->marker, F_OK) == 0) {
-                    snprintf(target, sizeof(target), "%s", package->marker);
-                }
-            }
-        }
-        if (target[0]) {
-            if (is_protected_path(target)) {
-                set_status("%s is protected and was kept.", package->title);
-                draw_shop(g_ui);
-                return;
-            }
-            if (remove(target) != 0 && errno != ENOENT) {
-                set_status("Could not remove %s.", package->title);
-                draw_shop(g_ui);
-                return;
-            }
-            removed_any = true;
-            prune_empty_parents(target);
+        if(access(primary,F_OK)==0){
+            if(remove(primary)!=0&&errno!=ENOENT){set_status("Could not remove %s: %s",package->title,strerror(errno));goto finish;}
+            removed_any=true;prune_empty_parents(primary);
         }
         draw_uninstall_progress(g_ui, package->title, 1, 1, package->title);
     }
-    if (owned_dir) {
+    if(access(primary,F_OK)==0){
+        if(!ends_with_ci(primary,".nro")&&!strcmp(primary,package->target)){set_status("Unsafe primary path.");goto finish;}
+        if(remove(primary)!=0&&errno!=ENOENT){set_status("Could not remove %s: %s",package->title,strerror(errno));goto finish;}
+        removed_any=true;prune_empty_parents(primary);
+    }
+    if(access(primary,F_OK)==0){set_status("Primary application still exists.");goto finish;}
+    if (owned_dir && access(app_dir,F_OK)==0) {
         draw_uninstall_progress(g_ui,package->title,0,1,app_dir);
         if (remove_tree_recursive(app_dir)!=0) {
             set_status("App files removed, but some files in %s remain.",app_dir);
-            draw_shop(g_ui);return;
+            goto finish;
         }
         removed_any=true;
     }
@@ -4535,15 +4510,19 @@ static void remove_package(const HbPackage* package) {
     char path[512];
     if (state_path(package, path, sizeof(path)) == 0)
         remove(path);
-    invalidate_visible();
-    g_launcher_revision++;
     shortcuts_remove(SHORTCUTS_PATH, package->name);
-    clamp_selection();
     if (removed_any)
         set_status("Removed %s.", package->title);
     else
         set_status("No file to remove for %s.", package->title);
     log_event("%s delete %s", removed_any ? "OK" : "FAIL", package->name);
+finish:
+    /* Always refresh after a partial deletion as well. Never show a removed
+       NRO while the background index catches up. */
+    transfer_server_resume(g_transfer_server);
+    invalidate_visible();g_launcher_revision++;
+    launcher_drop_missing();
+    if(!g_section_view)clamp_selection();
     draw_shop(g_ui);
 }
 
@@ -6212,7 +6191,7 @@ static void section_action(int action) {
 static bool handle_primary_touch(const TouchRegion*region){
     if(!region||region->kind!=TCH_PRIMARY)return false;
     int a=region->index;
-    if(a<0||(a>7&&a!=10))return false;
+    if(a<0||a>7)return false;
     if(a==6&&!g_settings.games_enabled)return false;
     orbit_focus_clear();
     g_log_screen=g_versions_screen=g_repo_manager=false;
@@ -6234,11 +6213,30 @@ static bool handle_primary_touch(const TouchRegion*region){
     if(a==6){section_open(6);return true;}
     if(a==7){section_open(7);return true;}
 
-    if(a==10){section_open(3);return true;}
     if(a==5){edit_search();draw_shop(g_ui);return true;}
     draw_shop(g_ui);return true;
 }
 static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up,bool key_down,bool key_accept,bool key_exit,float dt) {
+    if(g_section_view==7&&!launcher_menu&&!launcher_confirm){
+        if((down&HidNpadButton_ZL)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==106)){g_section_view=0;g_settings_screen=true;ds_section=0;draw_settings(g_ui);return;}
+        if((down&HidNpadButton_ZR)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==107)){launcher_plugins=!launcher_plugins;g_section_selected=0;launcher_filter();draw_shop(g_ui);return;}
+    }
+    if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
+        if(g_touch_down&&g_touch_moved&&g_touch_start_kind==TCH_SECTION_ROW&&!g_touch_multi){
+            int dx=g_touch_drag_dx,dy=g_touch_drag_dy;
+            bool horizontal=abs(dx)>abs(dy);
+            int delta=horizontal?dx:dy;
+            if(abs(delta)>=72){
+                int step=g_section_view==6?(horizontal?1:5):g_settings.launcher_layout==0?(horizontal?1:g_settings.launcher_columns):1;
+                int total=g_section_view==6?(int)game_library.count:launcher_total;
+                g_section_selected-=delta/72*step;
+                if(g_section_selected>=total)g_section_selected=total-1;
+                if(g_section_selected<0)g_section_selected=0;
+                g_touch_drag_dx=0;g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);
+            }
+            return;
+        }
+    }
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
     if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
     int dy=touch_take_drag_dy();
@@ -6289,6 +6287,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
         return;
     }
     if(g_section_view==3){
+        if((down&HidNpadButton_B)||key_exit){g_section_view=0;g_settings_screen=true;draw_settings(g_ui);return;}
         if(down&HidNpadButton_X){section_action(2);return;}
         if((down&HidNpadButton_A)||key_accept){section_action(g_section_selected?2:1);return;}
         if(nav&(HidNpadButton_Left|HidNpadButton_Right)){g_section_selected^=1;draw_shop(g_ui);}
@@ -6439,8 +6438,7 @@ static bool handle_shop_touch(const TouchRegion* region, int x, int y) {
         }
         case TCH_DETAIL_DELETE: {
             HbPackage* package = visible ? visible_package(region->index) : NULL;
-            if (package)
-                request_delete_package(package);
+            if(package){g_selected=region->index;g_context_menu=true;g_context_selected=2;draw_context(g_ui);}
             return true;
         }
         case TCH_CONNECTION:{
@@ -6765,7 +6763,9 @@ int main(int argc, char** argv) {
     path_mkdirs(CACHE_DIR);
     path_mkdirs(ICON_DIR);
     path_mkdirs(INSTALLED_DIR);
-    rewrite_installed_paths();
+    if(access(BREWSTORE_ROOT "/paths-v7.done",F_OK)!=0){
+        rewrite_installed_paths();FILE*stamp=fopen(BREWSTORE_ROOT "/paths-v7.done","w");if(stamp)fclose(stamp);
+    }
     clean_stale_cache();
     path_mkdirs(REPO_CACHE_DIR);
     path_mkdirs(README_DIR);
@@ -6779,6 +6779,8 @@ int main(int argc, char** argv) {
     apply_ui_theme(g_settings.button_theme);
     kCategoryColors[0] = COLOR_ACCENT;
     path_mkdirs(g_settings.default_install_path);
+    launcher_cache_load();
+    if(g_settings.launcher_startup==0){g_section_view=7;launcher_enter();draw_shop(&ui);}
 
     if (repos_load(REPOS_PATH, &g_repos, error, sizeof(error)) != 0) {
         snprintf(g_status, sizeof(g_status), "repos.json: %s", error);
@@ -6800,8 +6802,7 @@ int main(int argc, char** argv) {
     /* Startup preference selects Wi-Fi or exclusive USB. */
 
     hidInitializeKeyboard();
-    if(g_settings.launcher_startup==0){g_section_view=7;draw_shop(&ui);}
-    else draw_loading(&ui,"Starting...",40);
+    if(g_settings.launcher_startup!=0)draw_loading(&ui,"Starting...",40);
     refresh_catalogs(false);
     restore_nav_state();
     if(g_settings.launcher_startup==0){g_section_view=7;launcher_enter();}
@@ -6826,9 +6827,10 @@ int main(int argc, char** argv) {
     unsigned wifi_start_retries=0;
     u64 wifi_start_retry_at=armGetSystemTick()+armNsToTicks(3000000000ULL);
     bool self_update_checked = false;
-    u64 self_update_check_at = armGetSystemTick() + armNsToTicks(1500000000ULL);
+    u64 self_update_check_at = armGetSystemTick() + armNsToTicks(10000000000ULL);
 
     while (!g_quit && appletMainLoop()) {
+        game_key_receive();
         cm_wifi_graph_tick();
         bool launcher_changed=launcher_tick();
         bool game_changed=game_tick();
@@ -7165,7 +7167,7 @@ int main(int argc, char** argv) {
                 touch_region=NULL;
             }
             if(!touch_region&&!g_repo_manager&&!g_versions_screen&&!g_log_screen&&(down&(HidNpadButton_L|HidNpadButton_R))){
-                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?10:g_section_view==6?6:g_section_view==7?7:g_section_view?4:0;
+                int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?3:g_section_view==6?6:g_section_view==7?7:g_section_view?4:0;
                 tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page_enabled(page,(down&HidNpadButton_R)?1:-1,g_settings.games_enabled)};
                 touch_region=&tap_snapshot;
             }

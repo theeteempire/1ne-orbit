@@ -63,7 +63,7 @@ int torbox_create_kind(const char*k,TorBoxKind kind,const char*url,const char*pa
  if(n<0||(size_t)n>=sizeof form){memset(form,0,sizeof form);return -1;}
  Doc d;int rc=call(&d,k,path,form);memset(form,0,sizeof form);if(rc)return rc;
  int o=json_object_get_object(d.j,d.t,d.n,0,"data");
- if(o>=0)num(&d,o,kind_id(kind),id);
+ if(o>=0&&num(&d,o,kind_id(kind),id))num(&d,o,"id",id);
  done(&d);return 0;
 }
 int torbox_create(const char*k,const char*url,const char*password,uint64_t*id){return torbox_create_kind(k,TB_WEB,url,password,id);}
@@ -86,7 +86,8 @@ int torbox_files_kind(const char*k,TorBoxKind kind,uint64_t id,TorBoxFile*files,
  int o=json_object_get_object(d.j,d.t,d.n,0,"data");if(o<0){done(&d);return -1;}
  char state[64]={0};json_object_get(d.j,d.t,d.n,o,"download_state",state,sizeof state);
  bool finished=false;json_object_get_bool(d.j,d.t,d.n,o,"download_finished",&finished);
- *ready=finished||!strcmp(state,"completed")||!strcmp(state,"cached");
+ bool present=false;json_object_get_bool(d.j,d.t,d.n,o,"download_present",&present);
+ *ready=finished||present||!strcmp(state,"completed")||!strcmp(state,"cached")||!strcmp(state,"seeding");
  int a=json_array_get(d.j,d.t,d.n,o,"files");
  if(a>=0)for(int i=a+1;i<d.n&&d.t[i].start<d.t[a].end&&*count<TORBOX_MAX_FILES;i=json_token_skip(d.t,i,d.n)){
   TorBoxFile f={0};if(d.t[i].type!=JSMN_OBJECT||num(&d,i,"id",&f.id))continue;

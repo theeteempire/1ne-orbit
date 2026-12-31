@@ -1,8 +1,8 @@
 #pragma once
 /* Visual order, from top to bottom. Values match TCH_PRIMARY. */
 static inline int orbit_next_page_enabled(int action,int direction,int enabled){
-    static const int all[]={7,0,6,1,2,4,10,3};int p[8],n=0;
-    for(int i=0;i<8;i++)if(enabled||all[i]!=6)p[n++]=all[i];
+    static const int all[]={7,0,6,1,2,4,3};int p[7],n=0;
+    for(int i=0;i<7;i++)if(enabled||all[i]!=6)p[n++]=all[i];
     for(int i=0;i<n;i++)if(p[i]==action)return p[(i+direction+n)%n];
     return 7;
 }

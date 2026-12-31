@@ -67,8 +67,8 @@ static int lookup_box(const char*key,int platform,const char*tmp,char image[128]
  }
  free(j);free(t);return image[0]?1:-1;
 }
-int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n){
- if(!g||g->type==1||g->cover[0]||!games_path_valid(root)||g->role)return fail(err,err_n,"No base game for box-art lookup");
+static int box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n,bool preview){
+ if(!g||g->type==1||(!preview&&g->cover[0])||!games_path_valid(root)||g->role)return fail(err,err_n,"No base game for box-art lookup");
  char key[512],url[1024],dir[GAME_PATH],tmp[GAME_PATH],image[128]={0};
  if(!box_key(g->title,key,sizeof key))return fail(err,err_n,"No exact box-art lookup key");
  int n=snprintf(dir,sizeof dir,"%s/covers",root);if(n<0||(size_t)n>=sizeof dir)return -1;
@@ -88,7 +88,8 @@ int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n
  unsigned char sig[8];FILE*f=fopen(tmp,"rb");if(!f)return -1;bool ok=fread(sig,1,8,f)==8;fclose(f);
  const char*ext=ok&&sig[0]==255&&sig[1]==216?".jpg":ok&&!memcmp(sig,"\x89PNG\r\n\x1a\n",8)?".png":NULL;
  if(!ext){remove(tmp);return fail(err,err_n,"Invalid image response");}
- if(g->title_id)n=snprintf(out,out_n,"%s/%016" PRIx64 "%s",dir,g->title_id,ext);
+ if(preview){n=snprintf(out,out_n,"%s/.orbit-box-preview",dir);if(n>0&&(size_t)n<out_n)remove(out);}
+ else if(g->title_id)n=snprintf(out,out_n,"%s/%016" PRIx64 "%s",dir,g->title_id,ext);
  else{
   if(!games_path_valid(g->path)){remove(tmp);return fail(err,err_n,"Invalid game path");}
   char stem[GAME_PATH];snprintf(stem,sizeof stem,"%s",g->path);char*dot=strrchr(stem,'.');if(!dot){remove(tmp);return -1;}*dot=0;
@@ -97,3 +98,6 @@ int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n
  if(n<0||(size_t)n>=out_n||!lstat(out,&st)||rename(tmp,out)){remove(tmp);return fail(err,err_n,"Cannot save box art without overwriting");}
  return 0;
 }
+
+int game_cover_box_fetch(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n){return box_fetch(g,root,out,out_n,err,err_n,false);}
+int game_cover_box_preview(const GameEntry*g,const char*root,char*out,size_t out_n,char*err,size_t err_n){return box_fetch(g,root,out,out_n,err,err_n,true);}

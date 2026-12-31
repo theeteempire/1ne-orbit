@@ -41,7 +41,7 @@ static void details601(Ui*u,HbPackage*p){
     if(package_touch_installable(p)){
         orbit_control(u,846,542,380,package_action_label(p),true,TCH_DETAIL_INSTALL,g_selected);
     }else ui_text(u,846,556,package_action_label(p),18,ORBIT_M);
-    if(installed&&!own_store_identity(p))orbit_danger(u,846,590,185,"Delete app",false,TCH_DETAIL_DELETE,g_selected);
+    if(installed&&!own_store_identity(p))orbit_control(u,846,590,185,"Options",false,TCH_DETAIL_DELETE,g_selected);
     orbit_control(u,1041,590,185,"Versions",false,TCH_FOOTER_VERSIONS,0);
 }
 static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){

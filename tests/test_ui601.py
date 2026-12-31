@@ -35,7 +35,7 @@ for i,(page,code) in enumerate([("Library",gallery),("Connections",connections),
     for old in ("primary_header(","primary_tabs(","primary_popup(","ds_home("):
         assert old not in code+main,old
 assert 'touch_add(10,12,70,72,TCH_PRIMARY,7)' in shell
-assert 'actions[]={7,0,6,1,2,4,10,3}' in shell
+assert 'actions[]={7,0,6,1,2,4,3}' in shell
 assert 'orbit_battery(u,1042,39,true)' in shell
 assert 'section_open(4)' not in main
 assert 'if(touch_region&&handle_primary_touch(touch_region))' in main
@@ -114,8 +114,8 @@ static void go(int id){
     assert(!request);
 }
 int main(void){
-    const int pages[]={7,0,1,2,4,10,3};
-    for(int i=0;i<7;i++) for(int j=0;j<7;j++){
+    const int pages[]={7,0,1,2,4,3};
+    for(int i=0;i<6;i++) for(int j=0;j<6;j++){
         go(pages[i]);
         g_repo_manager=g_versions_screen=g_log_screen=cm_expanded=true;
         go(pages[j]);
@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
     binary=path.with_suffix("")
     subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Isource",str(path),"-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
-print("PASS: 49 native page routes, logo reset, search, 12 filters and no transfer start on navigation")
+print("PASS: 36 native page routes, logo reset, search, 12 filters and no transfer start on navigation")
 
 launcher=Path("source/orbit_launcher.inc").read_text()
 assert "games_read_nro" in launcher and "unlink(path)" in launcher and "envSetNextLoad" in launcher
@@ -159,3 +159,12 @@ assert 'game_scan_worker' in games and 'game_image_worker' in games
 assert 'game_picker_input' in games and 'game_suggestions_input' in games
 assert 'Start selected game?' not in games
 print("PASS: cached tab navigation, settings layout picker, game metadata and artwork routes")
+
+assert 'launcher_cache_load();' in main and 'launcher_cache_save();' in launcher
+assert 'launcher_drop_missing();' in main and 'transfer_server_resume(g_transfer_server);' in launcher
+assert 'launcher_plugins=!launcher_plugins' in main and 'sdmc:/kaihen' in launcher
+assert 'g_touch_start_kind==TCH_SECTION_ROW' in main and 'g_touch_drag_dx' in main
+assert 'game_cover_box_preview' in games and 'if(!game_suggestions.count)return;' in games
+assert 'game_picker_start(g);return;' in games
+assert 'if(a<0||a>7)return false;' in main
+print("PASS: Beta 7 cache, uninstall refresh, plugin subview, touch gesture, visible artwork and update picker routes")

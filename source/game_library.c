@@ -127,6 +127,8 @@ static bool tech_tag(const char *tag,size_t n,int *role,uint64_t *id){
  if(!strcasecmp(t,"update")||!strncasecmp(t,"update ",7)||!strcasecmp(t,"upd")||!strcasecmp(t,"patch")){*role=GAME_UPDATE;return true;}
  if(!strcasecmp(t,"dlc")||!strncasecmp(t,"dlc ",4)||!strcasecmp(t,"add-on")||!strcasecmp(t,"addon")){*role=GAME_DLC;return true;}
  if(!strcasecmp(t,"base")||!strcasecmp(t,"USA")||!strcasecmp(t,"EUR")||!strcasecmp(t,"JPN")||!strcasecmp(t,"WORLD")||!strcasecmp(t,"NSP")||!strcasecmp(t,"XCI")||!strcasecmp(t,"NSZ")||!strcasecmp(t,"NUP")||!strcasecmp(t,"eshop"))return true;
+ if(!strcasecmp(t,"MULTI")||!strcasecmp(t,"MULTI LANGUAGE")||!strcasecmp(t,"NSW")||!strcasecmp(t,"SWITCH")||!strcasecmp(t,"SWITCH 2")||!strcasecmp(t,"REPACK")||!strcasecmp(t,"DUMP")||!strcasecmp(t,"EUROPE")||!strcasecmp(t,"JAPAN")||!strcasecmp(t,"ASIA"))return true;
+ if(!strncasecmp(t,"MULTI",5)&&isdigit((unsigned char)t[5])){bool numeric=true;for(size_t i=5;i<n;i++)if(!isdigit((unsigned char)t[i]))numeric=false;if(numeric)return true;}
  if((t[0]=='v'||t[0]=='V')&&isdigit((unsigned char)t[1])){for(size_t i=1;i<n;i++)if(!isdigit((unsigned char)t[i])&&t[i]!='.')return false;return true;}
  return false;
 }

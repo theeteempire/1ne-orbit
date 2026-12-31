@@ -1324,7 +1324,7 @@ static void handle_internet(TransferServer*s,int fd,const char*query,const char*
     internet_save(s,fd,query,url);memset(url,0,sizeof url);
 }
 static void tb_error(int fd,int rc){
-    const char*msg=rc==401?"TorBox key invalid or expired":rc==403?"TorBox plan or permissions do not allow this action":rc==429?"TorBox rate limit, wait before retrying":"TorBox request failed";
+    const char*msg=rc==401?"TorBox key invalid or expired":rc==403?"TorBox plan or permissions do not allow this action":rc==429?"TorBox rate limit, wait before retrying":rc==400?"TorBox rejected the link or parameters":rc==404?"TorBox item not found":rc==503?"TorBox connection unavailable (DNS/TLS/timeout)":"TorBox rejected the request or returned an unexpected response";
     send_json_error(fd,rc==429?429:rc==401||rc==403?403:502,msg);
 }
 static bool tb_num(const char*query,const char*field,uint64_t*out){
@@ -1348,10 +1348,10 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
         if(rc)tb_error(fd,rc);else tb_response(fd,"{\"ok\":true}");
         return;
     }
-    mutexLock(&s->lock);memcpy(key,s->torbox_key,sizeof key);bool idle=s->active_transfers==1;mutexUnlock(&s->lock);
+    mutexLock(&s->lock);memcpy(key,s->torbox_key,sizeof key);mutexUnlock(&s->lock);
     if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/status")){tb_response(fd,key[0]?"{\"ok\":true,\"configured\":true}":"{\"ok\":true,\"configured\":false}");goto finish;}
     if(!key[0]){send_json_error(fd,403,"Configure a TorBox API key in Settings");goto finish;}
-    if(!idle){send_json_error(fd,409,"Wait for other SD operations to finish");goto finish;}
+    /* Account metadata is independent of SD writes. internet_save still enforces exclusive access. */
     char kind_name[16]={0};query_get(query,"kind",kind_name,sizeof kind_name);
     TorBoxKind kind=TB_WEB;
     if(!strcmp(kind_name,"torrent"))kind=TB_TORRENT;else if(!strcmp(kind_name,"usenet"))kind=TB_USENET;else if(kind_name[0]&&strcmp(kind_name,"web")){send_json_error(fd,400,"Unknown TorBox download type");goto finish;}
