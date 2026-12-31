@@ -263,7 +263,7 @@ static void launcher_icon(Ui*u,int index,int x,int y,int side){
 }
 static void launcher_button(Ui*u,int x,int y,int w,const char*label,int glyph,bool active,int action){
     orbit_control(u,x,y,w,label,active,TCH_SECTION_ACTION,action);
-    orbit_icon(u,x+12,y+8,glyph,active?ORBIT_D:ORBIT_B);
+    (void)glyph; /* Shared orbit_control supplies the semantic icon. */
 }
 static void launcher_card(Ui*u,int pos,int x,int y,int w,int h,int side){
     int index=launcher_visible[pos];LauncherApp*a=&launcher_apps[index];bool selected=pos==g_section_selected;
@@ -284,7 +284,7 @@ static void launcher_draw(Ui*u){
     launcher_wanted=-1;
     launcher_button(u,124,94,190,"Search",5,false,105);
     launcher_button(u,326,94,190,"Refresh",1,false,104);
-    launcher_button(u,545,94,210,"Settings  ZL",4,false,106);
+    launcher_button(u,545,94,210,"Settings",4,false,106);
     launcher_button(u,767,94,230,launcher_plugins?"Apps  ZR":"KaiHEN  ZR",14,false,107);
     ui_text(u,1050,107,launcher_layouts[g_settings.launcher_layout],16,ORBIT_M);
     LauncherApp*a=launcher_selected();
@@ -356,6 +356,9 @@ static void launcher_draw(Ui*u){
     if(a&&a->update)launcher_button(u,488,600,163,"Update",16,false,112);
     
     if(launcher_menu||launcher_confirm){
+#ifndef LAUNCHER_HOST_TEST
+        ui_orbit_enter(launcher_confirm?124:123,g_settings.animations);
+#endif
         touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,150));orbit_panel(u,390,168,540,374,24,true);
         orbit_title(u,422,190,launcher_confirm?"Delete application?":"Launcher options",26,ORBIT_W);
         if(launcher_confirm&&a){

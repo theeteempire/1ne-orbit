@@ -549,7 +549,7 @@ static void orbit_focus_present(Ui*u){
             ui_rect_rounded_outline(u,pressed->x,pressed->y,pressed->width,pressed->height,radius,1,RGBA8(159,231,255,209));
         }
     }
-    if(r)ui_rect_rounded_outline(u,r->x,r->y,r->width,r->height,9,2,RGBA8(115,230,255,255));
+    if(r){ui_rect_rounded_outline(u,r->x,r->y,r->width,r->height,9,2,RGBA8(115,230,255,255));ui_orbit_focus(u,r->x,r->y,r->width,r->height,9);}
     if(armGetSystemTick()<orbit_status_until&&!g_confirm_action&&!g_context_menu&&!g_batch_active&&!g_icon_load_all_screen)
         ui_text_truncated(u,373,678,g_status,14,RGBA8(190,213,243,255),439);
     ui_end(u);
@@ -2678,6 +2678,7 @@ static void draw_confirm(Ui* ui) {
     ui_begin(ui);
     int page=g_repo_manager?4:g_section_view==1||g_section_view==5||g_confirm_action==CONFIRM_UPDATE_ALL?3:0;
     orbit_shell(ui,page,page==4?"Repositories":page==3?"Downloads":"Library","Confirm action");
+    ui_orbit_enter(110+page,g_settings.animations);
     touch_targets_clear();
     touch_add(0,0,UI_WIDTH,UI_HEIGHT,TCH_CONFIRM_NO,0);
     ui_rect(ui,0,0,1280,720,RGBA8(2,6,14,100));
@@ -4815,6 +4816,7 @@ static void draw_context(Ui* ui) {
         ui_begin(ui);
         ui_clear(ui, COLOR_BACKGROUND);
         draw_shop_content(ui);
+        ui_orbit_enter(120,g_settings.animations);
         ui_rect(ui, 0, 0, UI_WIDTH, UI_HEIGHT, RGBA8(0, 0, 0, 170));
         touch_add(0, 0, UI_WIDTH, UI_HEIGHT, TCH_CONTEXT_CLOSE, 0);
         const int panel_w=404,panel_h=356,panel_x=844,panel_y=119;
@@ -6151,7 +6153,7 @@ static bool handle_primary_touch(const TouchRegion*region){
 }
 static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up,bool key_down,bool key_accept,bool key_exit,float dt) {
     if(g_section_view==7&&!launcher_menu&&!launcher_confirm){
-        if((down&HidNpadButton_ZL)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==106)){g_section_view=0;g_settings_screen=true;ds_section=0;draw_settings(g_ui);return;}
+        if(region&&region->kind==TCH_SECTION_ACTION&&region->index==106){g_section_view=0;g_settings_screen=true;ds_section=0;draw_settings(g_ui);return;}
         if((down&HidNpadButton_ZR)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==107)){launcher_plugins=!launcher_plugins;g_section_selected=0;launcher_filter();draw_shop(g_ui);return;}
     }
     if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
@@ -6904,6 +6906,26 @@ int main(int argc, char** argv) {
             set_status("This applet cannot switch the screen off.");
         }
 
+        /* ZL is a modifier, never a stand-alone Settings shortcut.
+         * All visible controls also use the existing spatial hit map via ZL+X.
+         * Chords are consumed here before A/B/Plus/shoulders can fire actions. */
+        if((padGetButtons(&pad)&HidNpadButton_ZL)&&!g_batch_active&&!g_icon_load_all_screen){
+            u64 chord=down&(HidNpadButton_A|HidNpadButton_B|HidNpadButton_X|HidNpadButton_Y|HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus|HidNpadButton_Down|HidNpadButton_Up);
+            down&=~HidNpadButton_ZL;
+            if(chord){
+                bool modal=g_confirm_action||g_context_menu||cm_confirm||fm_confirm||fm_menu||g_sidebar_focus||game_confirm||game_options_open||game_picker_open||game_art_open||launcher_menu||launcher_confirm||ds_theme_picker||ds_launcher_picker;
+                if(chord==HidNpadButton_X){
+                    if(orbit_focus_active)orbit_focus_clear();else orbit_focus_move(1,0);
+                    if(g_confirm_action)draw_confirm(&ui);else if(g_context_menu)draw_context(&ui);else if(g_versions_screen)draw_versions(&ui);else if(g_repo_manager)draw_repo_manager(&ui);else if(g_log_screen)draw_log_screen(&ui);else if(g_settings_screen)draw_settings(&ui);else draw_shop(&ui);
+                }else if(!modal&&!g_touch_down){
+                    int tab=chord==HidNpadButton_A?7:chord==HidNpadButton_B?0:chord==HidNpadButton_Y?1:chord==HidNpadButton_L?2:chord==HidNpadButton_R?4:chord==HidNpadButton_Plus?3:chord==HidNpadButton_Down?6:-1;
+                    if(tab>=0){TouchRegion direct={.kind=TCH_PRIMARY,.index=tab};handle_primary_touch(&direct);}
+                    else if(chord==HidNpadButton_Up){set_status("ZL: A Launcher / B Store / Y Connections / L Files / R Downloads / + Settings / Down Games / X Controls");if(g_settings_screen)draw_settings(&ui);else draw_shop(&ui);}
+                }
+                memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
+            }
+        }
+
         if (g_icon_load_all_screen) {
             if(touch_region&&touch_region->kind==TCH_PRIMARY&&touch_region->index<11){
                 icon_prefetch_set_lazy();g_icon_load_all_screen=false;
@@ -7512,7 +7534,7 @@ int main(int argc, char** argv) {
             break; /* close program */
         }
 
-        if ((down & HidNpadButton_ZL) || key_settings) {
+        if (key_settings) {
             g_settings_screen = true;
             draw_settings(&ui);
             memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));

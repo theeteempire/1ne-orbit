@@ -308,6 +308,7 @@ static void cm_draw(Ui*u){
     }
     if(cm_wait!=-1)ui_text(u,422,116,"Waiting for active transfers to finish",16,ORBIT_M);
     if(cm_confirm){
+        ui_orbit_enter(127,g_settings.animations);
         touch_targets_clear();ui_rect(u,0,0,1280,720,RGBA8(0,0,0,150));
         orbit_panel(u,312,236,656,250,24,false);
         ui_text(u,342,262,"Transfer in progress",26,COLOR_TEXT);

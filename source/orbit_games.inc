@@ -216,6 +216,7 @@ static void game_draw(Ui*u){
    if(g->addon_count){char info[80];snprintf(info,sizeof info,"%u add-on file%s",g->addon_count,g->addon_count==1?"":"s");ui_text_truncated(u,718,606,info,15,ORBIT_B,240);}
  }
  if(game_options_open&&game_library.count){
+   ui_orbit_enter(130,g_settings.animations);
    GameEntry*g=&game_library.entries[g_section_selected];engine_options_load(g->path);
    touch_targets_clear();orbit_panel(u,537,143,705,480,20,false);
    orbit_title(u,562,160,"Game options",26,ORBIT_W);
@@ -232,8 +233,8 @@ static void game_draw(Ui*u){
    char info[112];snprintf(info,sizeof info,"Language %s  /  Loader %u MB  /  GPU %u MB",game_engine_options.language[0]?game_engine_options.language:"System",game_engine_options.loader_mb,game_engine_options.gpu_mb);
    ui_text_truncated(u,562,586,game_engine_options.update[0]?game_engine_options.update:info,14,ORBIT_M,650);
  }
- if(game_picker_open){game_picker_draw(u);ui_text_truncated(u,278,598,game_picker_message,15,ORBIT_B,730);}
- if(game_art_open)game_suggestions_draw(u);
+ if(game_picker_open){ui_orbit_enter(131,g_settings.animations);game_picker_draw(u);ui_text_truncated(u,278,598,game_picker_message,15,ORBIT_B,730);}
+ if(game_art_open){ui_orbit_enter(132,g_settings.animations);game_suggestions_draw(u);}
 
 }
 static void game_folder_edit(void){
@@ -248,10 +249,18 @@ static void game_launch_stage(int stage,const char*message){
  if(!g_ui||!game_library.count)return;
  GameEntry*g=&game_library.entries[g_section_selected];
  ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,6,"Games","Launching game");
- orbit_panel(g_ui,320,250,650,210,22,false);orbit_label(g_ui,350,279,g->title,26,ORBIT_W,590);
- ui_text(g_ui,350,330,message,19,ORBIT_M);
- char number[24];snprintf(number,sizeof number,"Step %d of 3",stage);
- ui_text(g_ui,350,405,number,16,ORBIT_B);orbit_bar(g_ui,350,382,590,stage/3.);
+ ui_orbit_enter(200,g_settings.animations);
+ orbit_panel(g_ui,235,180,850,360,24,false);
+ GameArt*art=game_cover_get(g_section_selected);
+ if(art&&art->pixels&&art->w>0&&art->h>0){float scale=fminf(180.f/art->w,264.f/art->h);int iw=(int)(art->w*scale),ih=(int)(art->h*scale);if(iw>0&&ih>0)ui_image_rounded(g_ui,266+(180-iw)/2,218+(264-ih)/2,iw,ih,14,art->pixels,art->w,art->h);}
+ else {ui_fill_gradient(g_ui,266,218,180,264,16,RGBA8(36,65,112,255),RGBA8(10,23,48,255));orbit_icon(g_ui,344,338,12,ORBIT_B);}
+ orbit_label(g_ui,480,237,g->title,27,ORBIT_W,570);
+ ui_text(g_ui,480,286,message,19,ORBIT_M);
+ const char*steps[]={"Validate","Prepare loader","Start"};
+ for(int i=0;i<3;i++){int x=480+i*180;orbit_icon(g_ui,x,341,i+1<stage?10:i==2?14:20,i+1<=stage?ORBIT_B:ORBIT_M);ui_text(g_ui,x,378,steps[i],16,i+1<=stage?ORBIT_W:ORBIT_M);}
+ orbit_bar(g_ui,480,423,555,stage/3.);
+ char number[32];snprintf(number,sizeof number,"Step %d of 3",stage);
+ ui_text(g_ui,480,449,number,16,ORBIT_B);
  ui_end(g_ui);
 }
 static void game_launch(void){

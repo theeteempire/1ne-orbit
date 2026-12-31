@@ -500,11 +500,10 @@ void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
     if(radius>w/2)radius=w/2;if(radius>h/2)radius=h/2;
     orbit_gpu_focus(x,y,w,h,radius);
 }
-static struct { int page; bool capture,playing; double start,last; u32*image; } motion={.page=-1};
+static struct { int page,next; bool capture,playing; double start,last; u32*image; } motion={.page=-1,.next=-1};
 void ui_orbit_enter(int page,bool enabled){
     gpu_animation=enabled;
-    motion.capture=enabled&&motion.page>=0&&motion.page!=page;
-    motion.page=page;
+    motion.next=page;
 }
 static void orbit_blit(Ui*ui,double progress){
     double t=1.-progress;
@@ -603,7 +602,7 @@ void ui_clip_clear(Ui* ui) {
 }
 
 void ui_begin(Ui* ui) {
-    motion.capture=motion.playing=false;gpu_animation=false;orbit_gpu_focus(0,0,0,0,0);
+    motion.capture=false;motion.next=-1;gpu_animation=false;orbit_gpu_focus(0,0,0,0,0);
     ui->frame_start_ms = monotonic_ms();
     if(ui->gpu){ui->pixels=ui->gpu_pixels;ui->stride=UI_WIDTH*4;}
     else ui->pixels=ui->framebuffer_open?framebufferBegin(&ui->framebuffer,&ui->stride):NULL;
@@ -617,13 +616,19 @@ void ui_set_frame_hook(void (*hook)(const Ui*)) { frame_hook=hook; }
 void ui_end(Ui* ui) {
     if (ui->active) {
         if(frame_hook)frame_hook(ui);
+        motion.capture=gpu_animation&&!gpu_busy&&motion.page>=0&&motion.next>=0&&motion.page!=motion.next;
+        if(motion.next>=0)motion.page=motion.next;
         if(ui->gpu){
-            double now=monotonic_ms();gpu_ready=true;gpu_last=now;gpu_start=now;
-            motion.playing=motion.capture&&gpu_animation&&!gpu_busy;
+            double now=monotonic_ms();gpu_ready=true;gpu_last=now;
+            if(motion.capture){gpu_start=now;motion.playing=true;}
+            if(!gpu_animation||gpu_busy||now-gpu_start>=190.)motion.playing=false;
             if(!motion.playing)gpu_start=now-190.;
-            if(!orbit_gpu_present(ui->gpu_pixels,motion.playing?0.f:1.f,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
+            float phase=motion.playing?1.f-(float)pow(1.-(now-gpu_start)/190.,3.):1.f;
+            orbit_gpu_scene(motion.page>=200?2:motion.page>=100?1:0);
+            if(!orbit_gpu_present(ui->gpu_pixels,phase,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
             ui->active=false;ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);return;
         }
+        motion.playing=false;
         if(motion.capture){
             if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
             if(motion.image){

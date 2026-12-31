@@ -29,6 +29,7 @@ static int ds_theme_slot(int id){
 }
 static void ds_draw_themes(Ui*u){
     orbit_shell(u,4,"Settings","Appearance   /   Color theme");
+    ui_orbit_enter(128,g_settings.animations);
     touch_add(124,48,380,42,TCH_SETTING_BACK,0);
     int first=ds_theme_focus/6*6;
     for(int i=first;i<first+6&&i<BUTTON_THEME_COUNT;i++){
@@ -56,6 +57,7 @@ static void ds_draw_themes(Ui*u){
    or decoded in this screen. Selecting one persists only the preference. */
 static void ds_draw_launcher_layouts(Ui*u){
     orbit_shell(u,4,"Settings","Launcher   /   Layout");
+    ui_orbit_enter(129,g_settings.animations);
     touch_add(124,48,380,42,TCH_SETTING_BACK,0);
     const char*names[]={"Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus"};
     for(int i=0;i<4;i++){

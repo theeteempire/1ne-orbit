@@ -1,5 +1,6 @@
 /* The Library stays visible behind this modal. Only the drawer receives input. */
 static void orbit_details(Ui*u,HbPackage*p,int selected,bool favorite){
+    ui_orbit_enter(121,g_settings.animations);
     touch_targets_clear();
     touch_add(0,0,1280,720,TCH_CONTEXT_CLOSE,0);
     ui_rect(u,0,0,1280,720,RGBA8(2,6,14,180));
@@ -39,7 +40,7 @@ static void orbit_details(Ui*u,HbPackage*p,int selected,bool favorite){
         orbit_control(u,961,580,205,"Versions",selected==1,TCH_CONTEXT,1);
     }else{
         const char*actions[]={is_marked(p)?"Unmark":"Mark",favorite?"Unfavorite":"Favorite","Remove"};
-        for(int i=0;i<3;i++){if(i==2){orbit_danger(u,740+162*i,580,152,"Delete",selected==i+2,TCH_CONTEXT,i+2);orbit_icon(u,750+162*i,588,18,COLOR_RED); }else orbit_control(u,740+162*i,580,152,actions[i],selected==i+2,TCH_CONTEXT,i+2);}
+        for(int i=0;i<3;i++){if(i==2){orbit_danger(u,740+162*i,580,152,"Delete",selected==i+2,TCH_CONTEXT,i+2); }else orbit_control(u,740+162*i,580,152,actions[i],selected==i+2,TCH_CONTEXT,i+2);}
     }
     ui_circle(u,751,661,11,RGBA8(195,211,233,255));ui_text(u,746,653,"B",15,ORBIT_D);
     ui_text(u,770,651,"Close",18,ORBIT_M);touch_add(730,640,136,42,TCH_CONTEXT_CLOSE,0);

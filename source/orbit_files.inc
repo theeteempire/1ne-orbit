@@ -45,6 +45,7 @@ static void fm_focus(void){
     fm_velocity=0;
 }
 static void fm_actions(Ui*u){
+    ui_orbit_enter(fm_confirm?126:125,g_settings.animations);
     touch_targets_clear();
     ui_rect(u,0,0,1280,720,RGBA8(2,6,14,145));
     touch_add(0,0,1280,720,TCH_SECTION_ACTION,28);

@@ -71,6 +71,7 @@ static void library_row601(Ui*u,HbPackage*p,int id,int y,int w,int h){
 }
 /* Attached to the category control. Outside taps close without selecting the card beneath. */
 static void nav_draw601(Ui*u){
+    ui_orbit_enter(122,g_settings.animations);
     touch_targets_clear();
     touch_add(0,0,1280,720,TCH_NAV_PICK,-1);
     int top=library_list6()?130:272,left=library_list6()?124:623;

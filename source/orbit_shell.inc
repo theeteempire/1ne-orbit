@@ -44,14 +44,37 @@ static void orbit_label(Ui*u,int x,int y,const char*text,int size,u32 color,int 
     ui_text_truncated(u,x,y,text,size,color,width-1);
     ui_text_truncated(u,x+1,y,text,size,color,width-1);
 }
+/* One icon grammar for action controls throughout all tabs. */
+static int orbit_action_glyph(const char*s){
+    if(strcasestr(s,"delete")||strcasestr(s,"remove"))return 18;
+    if(strcasestr(s,"search")||strcasestr(s,"find"))return 5;
+    if(strcasestr(s,"refresh")||strcasestr(s,"check now")||strcasestr(s,"sync"))return 1;
+    if(strcasestr(s,"update"))return 16;
+    if(strcasestr(s,"install")||strcasestr(s,"download"))return 3;
+    if(strcasestr(s,"folder")||strcasestr(s,"file"))return 2;
+    if(strcasestr(s,"settings")||strcasestr(s,"options")||strcasestr(s,"sort")||strcasestr(s,"filter"))return 4;
+    if(strcasestr(s,"play")||strcasestr(s,"launch"))return 14;
+    if(strcasestr(s,"grid")||strcasestr(s,"compact")||strcasestr(s,"apps"))return 0;
+    if(strcasestr(s,"detail")||strcasestr(s,"metadata")||strcasestr(s,"log")||strcasestr(s,"version"))return 20;
+    if(strcasestr(s,"cancel")||strcasestr(s,"back")||strcasestr(s,"prev"))return 11;
+    if(strcasestr(s,"select")||strcasestr(s,"done"))return 10;
+    if(strcasestr(s,"wi-fi"))return 7;
+    if(strcasestr(s,"usb"))return 1;
+    if(strcasestr(s,"theme"))return 9;
+    if(strcasestr(s,"kaihen"))return 12;
+    return 13;
+}
 static void orbit_button(Ui*u,int x,int y,int w,const char*s,bool active){
     if(active)ui_fill_gradient(u,x,y,w,42,21,g_settings.button_theme?ux_mix(COLOR_ACCENT,ORBIT_W,36):RGBA8(139,236,255,255),g_settings.button_theme?COLOR_ACCENT:RGBA8(67,182,255,255));
     else ui_rect_rounded(u,x,y,w,42,21,RGBA8(152,195,255,22));
     ui_rect_rounded_outline(u,x,y,w,42,21,1,active?RGBA8(182,241,255,255):ORBIT_E);
-    int size=ui_text_width(u,s,18)>w-13?15:18;
-    int tw=ui_text_width(u,s,size);
-    if(tw>w-12)tw=w-12;
-    orbit_label(u,x+(w-tw)/2,y+11,s,size,active?ORBIT_D:ORBIT_W,w-10);
+    int glyph=orbit_action_glyph(s);
+    int available=w-42;int size=ui_text_width(u,s,18)>available?15:18;
+    if(ui_text_width(u,s,size)>available)size=14;
+    int tw=ui_text_width(u,s,size);if(tw>available)tw=available;
+    int start=x+(w-tw-30)/2;
+    orbit_icon(u,start,y+9,glyph,active?ORBIT_D:ORBIT_B);
+    orbit_label(u,start+30,y+(42-size)/2,s,size,active?ORBIT_D:ORBIT_W,available);
 }
 static void orbit_hint(Ui*u,int x,const char*k,const char*label){
     ui_circle(u,x,686,11,RGBA8(195,211,233,255));
@@ -126,7 +149,7 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
         ui_text_truncated(u,407,670,metric,15,ORBIT_B,397);
         ui_rect_rounded(u,407,697,397,4,2,RGBA8(39,59,86,255));
         if(inet.total&&pct>0)ui_rect_rounded(u,407,697,(int)fmin(397.,397.*pct/100.),4,2,ORBIT_B);
-    }
+    }else if(armGetSystemTick()>=orbit_status_until){ui_text(u,407,677,"ZL + X  Controls",15,ORBIT_M);}
     touch_add(824,662,136,51,TCH_PRIMARY,11);
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);
@@ -150,7 +173,7 @@ static void orbit_bar(Ui*u,int x,int y,int w,double fraction){
 static void orbit_danger(Ui*u,int x,int y,int w,const char*label,bool active,TouchKind kind,int action){
     ui_fill_gradient(u,x,y,w,42,21,active?RGBA8(251,119,135,255):RGBA8(161,60,78,255),active?RGBA8(211,54,78,255):RGBA8(102,34,52,255));
     ui_rect_rounded_outline(u,x,y,w,42,21,1,RGBA8(255,131,146,255));
-    int tw=ui_text_width(u,label,18);orbit_label(u,x+(w-tw)/2,y+11,label,18,ORBIT_W,w-12);touch_add(x,y,w,42,kind,action);
+    int tw=ui_text_width(u,label,18);int start=x+(w-tw-30)/2;orbit_icon(u,start,y+9,18,ORBIT_W);orbit_label(u,start+30,y+11,label,18,ORBIT_W,w-42);touch_add(x,y,w,42,kind,action);
 }
 static void orbit_control(Ui*u,int x,int y,int w,const char*label,bool active,TouchKind kind,int action){
     orbit_button(u,x,y,w,label,active);

@@ -7,5 +7,6 @@
 #include <stdint.h>
 bool orbit_gpu_init(void);
 bool orbit_gpu_present(const uint32_t *pixels,float transition,float seconds,bool animate);
+void orbit_gpu_scene(int kind);
 void orbit_gpu_focus(float x,float y,float w,float h,float radius);
 void orbit_gpu_close(void);
