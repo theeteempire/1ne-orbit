@@ -99,6 +99,7 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
             ui_rect_rounded(u,0,y-3,4,31,2,ORBIT_B);
             ui_fill_gradient(u,17,y-15,56,55,17,RGBA8(31,111,200,255),RGBA8(18,56,115,255));
             ui_rect_rounded_outline(u,17,y-15,56,55,17,1,RGBA8(109,211,255,139));
+            ui_orbit_focus(u,17,y-15,56,55,17);
         }
         orbit_icon(u,33,y,glyphs[i],selected?ORBIT_W:ORBIT_M);
         touch_add(14,y-15,62,55,TCH_PRIMARY,actions[i]);
@@ -138,6 +139,7 @@ static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
     if(g_settings.button_theme)ui_fill_gradient(u,x,y,w,h,radius,focus?ux_mix(COLOR_CARD_HOVER,COLOR_ACCENT,25):COLOR_CARD_HOVER,focus?COLOR_ACCENT_DIM:COLOR_PANEL);
     else ui_fill_gradient(u,x,y,w,h,radius,focus?RGBA8(22,59,100,255):RGBA8(22,39,65,255),focus?RGBA8(11,37,75,255):RGBA8(12,24,44,255));
     ui_rect_rounded_outline(u,x,y,w,h,radius,focus?2:1,focus?ORBIT_B:ORBIT_E);
+    if(focus)ui_orbit_focus(u,x,y,w,h,radius);
 }
 
 static void orbit_bar(Ui*u,int x,int y,int w,double fraction){

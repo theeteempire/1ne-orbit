@@ -40,6 +40,7 @@ void ui_set_frame_hook(void (*hook)(const Ui*));
 void ui_orbit_enter(int page,bool enabled);
 void ui_orbit_tick(Ui*ui);
 void ui_orbit_busy(bool busy);
+void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius);
 void ui_clear(Ui* ui, u32 color);
 void ui_clip_set(Ui* ui, int x, int y, int width, int height);
 void ui_clip_clear(Ui* ui);

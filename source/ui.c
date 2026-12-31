@@ -494,6 +494,12 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
 static bool gpu_animation,gpu_busy,gpu_ready;
 static double gpu_last,gpu_start;
 void ui_orbit_busy(bool busy){gpu_busy=busy;}
+void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
+    if(!ui||!ui->gpu||!gpu_animation||w<12||h<12)return;
+    if(ui->clip_active&&(x<ui->clip_x0||y<ui->clip_y0||x+w>ui->clip_x1||y+h>ui->clip_y1))return;
+    if(radius>w/2)radius=w/2;if(radius>h/2)radius=h/2;
+    orbit_gpu_focus(x,y,w,h,radius);
+}
 static struct { int page; bool capture,playing; double start,last; u32*image; } motion={.page=-1};
 void ui_orbit_enter(int page,bool enabled){
     gpu_animation=enabled;
@@ -597,7 +603,7 @@ void ui_clip_clear(Ui* ui) {
 }
 
 void ui_begin(Ui* ui) {
-    motion.capture=motion.playing=false;gpu_animation=false;
+    motion.capture=motion.playing=false;gpu_animation=false;orbit_gpu_focus(0,0,0,0,0);
     ui->frame_start_ms = monotonic_ms();
     if(ui->gpu){ui->pixels=ui->gpu_pixels;ui->stride=UI_WIDTH*4;}
     else ui->pixels=ui->framebuffer_open?framebufferBegin(&ui->framebuffer,&ui->stride):NULL;

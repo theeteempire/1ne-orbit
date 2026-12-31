@@ -9,7 +9,7 @@
 #define OG_GL(X) \
  X(PFNGLCREATESHADERPROC,glCreateShader) X(PFNGLSHADERSOURCEPROC,glShaderSource) X(PFNGLCOMPILESHADERPROC,glCompileShader) X(PFNGLGETSHADERIVPROC,glGetShaderiv) X(PFNGLDELETESHADERPROC,glDeleteShader) \
  X(PFNGLCREATEPROGRAMPROC,glCreateProgram) X(PFNGLATTACHSHADERPROC,glAttachShader) X(PFNGLLINKPROGRAMPROC,glLinkProgram) X(PFNGLGETPROGRAMIVPROC,glGetProgramiv) X(PFNGLDELETEPROGRAMPROC,glDeleteProgram) X(PFNGLUSEPROGRAMPROC,glUseProgram) \
- X(PFNGLGETATTRIBLOCATIONPROC,glGetAttribLocation) X(PFNGLGETUNIFORMLOCATIONPROC,glGetUniformLocation) X(PFNGLUNIFORM1IPROC,glUniform1i) X(PFNGLUNIFORM1FPROC,glUniform1f) \
+ X(PFNGLGETATTRIBLOCATIONPROC,glGetAttribLocation) X(PFNGLGETUNIFORMLOCATIONPROC,glGetUniformLocation) X(PFNGLUNIFORM1IPROC,glUniform1i) X(PFNGLUNIFORM1FPROC,glUniform1f) X(PFNGLUNIFORM4FPROC,glUniform4f) \
  X(PFNGLGENBUFFERSPROC,glGenBuffers) X(PFNGLBINDBUFFERPROC,glBindBuffer) X(PFNGLBUFFERDATAPROC,glBufferData) X(PFNGLDELETEBUFFERSPROC,glDeleteBuffers) X(PFNGLVERTEXATTRIBPOINTERPROC,glVertexAttribPointer) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,glEnableVertexAttribArray) \
  X(PFNGLGENTEXTURESPROC,glGenTextures) X(PFNGLBINDTEXTUREPROC,glBindTexture) X(PFNGLTEXIMAGE2DPROC,glTexImage2D) X(PFNGLTEXSUBIMAGE2DPROC,glTexSubImage2D) X(PFNGLTEXPARAMETERIPROC,glTexParameteri) X(PFNGLDELETETEXTURESPROC,glDeleteTextures) X(PFNGLACTIVETEXTUREPROC,glActiveTexture) \
  X(PFNGLVIEWPORTPROC,glViewport) X(PFNGLDRAWARRAYSPROC,glDrawArrays) X(PFNGLGETERRORPROC,glGetError)
@@ -21,12 +21,14 @@ static EGLSurface surface=EGL_NO_SURFACE;
 static EGLContext context=EGL_NO_CONTEXT;
 static bool initialized,current,loaded;
 static GLuint program,texture,buffer;
-static GLint loc_motion,loc_time,loc_on;
+static GLint loc_motion,loc_time,loc_on,loc_focus,loc_radius;
+static float focus_rect[4],focus_radius;
+void orbit_gpu_focus(float x,float y,float w,float h,float radius){focus_rect[0]=x;focus_rect[1]=y;focus_rect[2]=w;focus_rect[3]=h;focus_radius=radius;}
 static const char vertex[]="attribute vec2 pos,uv;varying vec2 v;void main(){v=uv;gl_Position=vec4(pos,0.,1.);}";
 /* Keep the raster UI exactly where it is. Animate subtle blue light only in
  * dark background pixels and gloss in the existing logo bounds; no extra art. */
 static const char fragment[]=
- "precision highp float;varying vec2 v;uniform sampler2D frame;uniform float motion,tm,enabled;"
+ "precision highp float;varying vec2 v;uniform sampler2D frame;uniform float motion,tm,enabled,radius;uniform vec4 focus;"
  "void main(){vec2 q=v;float slide=(1.-motion)*.006;"
  "if(v.x>.071){q.x=max(.071,v.x-slide);}vec3 c=texture2D(frame,q).rgb;"
  "if(v.x>.071)c*=.72+.28*motion;"
@@ -37,7 +39,14 @@ static const char fragment[]=
  "vec2 xy=v*vec2(1280.,720.);vec2 d=abs(xy-vec2(45.,48.))-vec2(25.,25.);"
  "float mask=1.-smoothstep(-2.,1.,length(max(d,0.))+min(max(d.x,d.y),0.));"
  "float z2=(xy.x+xy.y-40.-mod(tm*32.,135.))*.10;float glint=exp(-z2*z2);"
- "c+=enabled*mask*glint*vec3(.035,.06,.085);gl_FragColor=vec4(clamp(c,0.,1.),1.);}";
+ "c+=enabled*mask*glint*vec3(.035,.06,.085);"
+ "if(enabled>.5&&focus.z>1.){vec2 local=xy-focus.xy-focus.zw*.5;"
+ "vec2 edge=abs(local)-focus.zw*.5+radius;"
+ "float dist=length(max(edge,0.))+min(max(edge.x,edge.y),0.)-radius;"
+ "float trail=.25+.75*pow(max(0.,cos((local.x+local.y)*.019-tm*1.8)),4.);"
+ "float halo=exp(-abs(dist)*.45)*(1.-smoothstep(4.,8.,abs(dist)));"
+ "c+=halo*trail*vec3(.035,.10,.15);}"
+ "gl_FragColor=vec4(clamp(c,0.,1.),1.);}";
 static GLuint compile(GLenum type,const char *src){
  GLuint shader=p_glCreateShader(type);if(!shader)return 0;
  p_glShaderSource(shader,1,&src,NULL);p_glCompileShader(shader);GLint ok=0;p_glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
@@ -71,8 +80,8 @@ bool orbit_gpu_init(void){
  program=p_glCreateProgram();if(!program)goto fail;p_glAttachShader(program,vs);p_glAttachShader(program,fs);p_glLinkProgram(program);
  GLint ok=0;p_glGetProgramiv(program,GL_LINK_STATUS,&ok);p_glDeleteShader(vs);p_glDeleteShader(fs);vs=fs=0;if(!ok)goto fail;
  GLint pos=p_glGetAttribLocation(program,"pos"),uv=p_glGetAttribLocation(program,"uv"),image=p_glGetUniformLocation(program,"frame");
- loc_motion=p_glGetUniformLocation(program,"motion");loc_time=p_glGetUniformLocation(program,"tm");loc_on=p_glGetUniformLocation(program,"enabled");
- if(pos<0||uv<0||image<0||loc_motion<0||loc_time<0||loc_on<0)goto fail;
+ loc_motion=p_glGetUniformLocation(program,"motion");loc_time=p_glGetUniformLocation(program,"tm");loc_on=p_glGetUniformLocation(program,"enabled");loc_focus=p_glGetUniformLocation(program,"focus");loc_radius=p_glGetUniformLocation(program,"radius");
+ if(pos<0||uv<0||image<0||loc_motion<0||loc_time<0||loc_on<0||loc_focus<0||loc_radius<0)goto fail;
  const float quad[]={-1,-1,0,1,1,-1,1,1,-1,1,0,0,1,1,1,0};
  p_glUseProgram(program);p_glGenBuffers(1,&buffer);p_glBindBuffer(GL_ARRAY_BUFFER,buffer);p_glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
  p_glVertexAttribPointer(pos,2,GL_FLOAT,GL_FALSE,16,(void*)0);p_glVertexAttribPointer(uv,2,GL_FLOAT,GL_FALSE,16,(void*)8);p_glEnableVertexAttribArray(pos);p_glEnableVertexAttribArray(uv);
@@ -88,10 +97,12 @@ bool orbit_gpu_present(const uint32_t*pixels,float transition,float seconds,bool
  p_glViewport(0,0,w,h);
  if(pixels)p_glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
  p_glUniform1f(loc_motion,transition);p_glUniform1f(loc_time,seconds);p_glUniform1f(loc_on,animate?1.f:0.f);
+ p_glUniform4f(loc_focus,focus_rect[0],focus_rect[1],focus_rect[2],focus_rect[3]);p_glUniform1f(loc_radius,focus_radius);
  p_glDrawArrays(GL_TRIANGLE_STRIP,0,4);return p_glGetError()==GL_NO_ERROR&&eglSwapBuffers(display,surface);
 }
 #else
 bool orbit_gpu_init(void){return false;}
 bool orbit_gpu_present(const uint32_t*p,float t,float s,bool a){(void)p;(void)t;(void)s;(void)a;return false;}
+void orbit_gpu_focus(float x,float y,float w,float h,float r){(void)x;(void)y;(void)w;(void)h;(void)r;}
 void orbit_gpu_close(void){}
 #endif
