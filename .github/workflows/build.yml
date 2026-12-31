@@ -122,8 +122,8 @@ jobs:
       - name: Verify unchanged engine source against Beta 6
         if: github.ref == 'refs/heads/review/orbit-performance-beta7'
         run: |
-          git fetch --depth 1 origin 8b75c17967f50f7cfb7080d39c81ceae549bb5dc
-          git diff --exit-code 8b75c17967f50f7cfb7080d39c81ceae549bb5dc HEAD -- tools/integrate_game_engine.py tools/orbit_engine.cpp
+          git -c safe.directory="$GITHUB_WORKSPACE" fetch --depth 1 origin 8b75c17967f50f7cfb7080d39c81ceae549bb5dc
+          git -c safe.directory="$GITHUB_WORKSPACE" diff --exit-code 8b75c17967f50f7cfb7080d39c81ceae549bb5dc HEAD -- tools/integrate_game_engine.py tools/orbit_engine.cpp
       - name: Retrieve engine from successful Beta 6 build
         if: github.ref == 'refs/heads/review/orbit-performance-beta7'
         uses: actions/download-artifact@v4
