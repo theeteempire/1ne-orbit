@@ -165,6 +165,13 @@ static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
     if(focus)ui_orbit_focus(u,x,y,w,h,radius);
 }
 
+static void orbit_refresh_indicator(Ui*u,const OrbitScroll*s,int y){
+    const char*label=os_refresh_label(s);if(!label)return;
+    int dy=(int)fminf(s->pull_vis*.22f,12.f);
+    orbit_panel(u,480,y+dy,320,40,12,false);
+    orbit_icon(u,494,y+dy+8,1,ORBIT_B);
+    orbit_label(u,530,y+dy+11,label,17,ORBIT_B,255);
+}
 static void orbit_bar(Ui*u,int x,int y,int w,double fraction){
     ui_rect_rounded(u,x,y,w,8,4,RGBA8(39,59,86,255));
     int n=fraction>=1?w:fraction>0?(int)(w*fraction):0;

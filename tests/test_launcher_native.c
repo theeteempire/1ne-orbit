@@ -71,6 +71,8 @@ static void touch_add(int x,int y,int w,int h,int k,int i){assert(x>=0&&y>=0&&w>
 #define ui_rect(...) ((void)0)
 #define touch_targets_clear() ((void)0)
 static int ui_load_image_memory(const unsigned char*a,size_t n,u32**b,int*w,int*h){(void)a;(void)n;(void)b;(void)w;(void)h;return -1;}
+#include "self_nro_path.h"
+static bool is_self_nro_path(const char*p){return self_nro_path_matches(p,g_self_nro_path);}
 #define LAUNCHER_HOST_TEST 1
 static unsigned g_launcher_revision=1;
 #include "orbit_launcher.inc"
@@ -79,7 +81,12 @@ static void fixture(const char*p){unsigned char n[32]={0};memcpy(n+16,"NRO0",4);
 int main(void){
  char d[]="/tmp/launcher-native-XXXXXX";assert(mkdtemp(d));
  for(int i=0;i<12;i++){snprintf(g_nro_paths[i],sizeof g_nro_paths[i],"%s/App%02d.nro",d,i);fixture(g_nro_paths[i]);}
- snprintf(g_nro_paths[12],sizeof g_nro_paths[12],"%s/protected.nro",d);fixture(g_nro_paths[12]);g_nro_count=13;
+ snprintf(g_nro_paths[12],sizeof g_nro_paths[12],"%s/protected.nro",d);fixture(g_nro_paths[12]);g_nro_count=14;
+ snprintf(g_nro_paths[13],sizeof g_nro_paths[13],"%s/AllNROStore.nro",d);fixture(g_nro_paths[13]);
+ snprintf(g_self_nro_path,sizeof g_self_nro_path,"%s",g_nro_paths[13]);
+ assert(is_self_nro_path("SDMC:/SWITCH/ALLNROSTORE/ALLNROSTORE.NRO"));
+ assert(is_self_nro_path("sdmc:/switch/sw2store/sw2store.nro"));
+ assert(!is_self_nro_path("sdmc:/switch/new/allnrostore.nro"));
  snprintf(g_manifest.items[0].name,64,"managed");snprintf(g_manifest.items[0].expected,512,"%s",g_nro_paths[0]);g_manifest.count=1;
  launcher_refresh();assert(launcher_total==13&&launcher_apps[0].update&&reads==1);
  int cached_reads=reads;launcher_enter();launcher_enter();assert(reads==cached_reads);

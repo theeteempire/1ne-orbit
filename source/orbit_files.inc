@@ -6,10 +6,11 @@ static int fm_command(int index){
     return ids[index];
 }
 static float fm_top,fm_velocity;
+static OrbitScroll fm_pull;
 static char fm_clip[FB_MAX][256],fm_source[FB_PATH];
 static void fm_reset(void){
     memset(fm_mark,0,sizeof fm_mark);fm_count=0;fm_menu=false;fm_confirm=fm_confirm_yes=false;
-    fm_top=fm_velocity=0;g_section_selected=0;fm_reverse=false;
+    fm_top=fm_velocity=0;fm_pull=(OrbitScroll){.page=-1};g_section_selected=0;fm_reverse=false;
 }
 static bool fm_peer_valid;
 static FileBrowser fm_peer;
@@ -42,7 +43,7 @@ static void fm_focus(void){
     int end=y-(fm_rows()-1)*fm_pitch();
     if(y<fm_top)fm_top=y;
     if(end>fm_top)fm_top=end;
-    fm_velocity=0;
+    fm_velocity=0;fm_pull=(OrbitScroll){.page=-1};
 }
 static void fm_actions(Ui*u){
     ui_orbit_enter(fm_confirm?126:125,g_settings.animations);

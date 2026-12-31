@@ -35,8 +35,10 @@ static bool engine_handoff_staged(EngineRequest *r,EngineStageCallback stage){
  if(stage)stage(1,"Validating game options");
  if(!engine_request_valid(r))return false;
  if(stage)stage(2,"Verifying internal loader");
- if(!engine_install()||!engine_request_write(ORBIT_ENGINE_REQUEST,r))return false;
- if(stage)stage(3,"Starting game");
+ if(!engine_install())return false;
+ if(stage)stage(3,"Writing handoff");
+ if(!engine_request_write(ORBIT_ENGINE_REQUEST,r))return false;
+ if(stage)stage(4,"Launching");
  if(R_SUCCEEDED(envSetNextLoad(ORBIT_ENGINE_PATH,"\"" ORBIT_ENGINE_PATH "\""))){g_quit=true;return true;}
  remove(ORBIT_ENGINE_REQUEST);return false;
 }

@@ -1,3 +1,4 @@
+#include "http_torbox_errors.h"
 // SPDX-License-Identifier: MIT
 // A deliberately small HTTPS GET client. It uses the console's SSL service
 // (the same trust store as system clients) and writes one file at a time.
@@ -51,7 +52,7 @@ typedef struct {
     unsigned char* buffer;
     size_t position;
     size_t length;
-    bool eof;
+    bool eof,failed;
 } Reader;
 
 typedef struct {
@@ -313,8 +314,7 @@ static int reader_fill(Reader* reader) {
     u32 received = 0;
     const Result rc = sslConnectionRead(reader->connection, reader->buffer,
                                         HTTP_BUFFER_SIZE, &received);
-    if (R_FAILED(rc))
-        return -1;
+    if (R_FAILED(rc)){reader->failed=true;return -1;}
     if (received == 0) {
         reader->eof = true;
         return 0;
@@ -813,9 +813,15 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
     for(const char*p=key;*p;p++)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='-'||*p=='_'||*p=='.'))return -1;
     for(const char*p=path;*p;p++)if((unsigned char)*p<=32||(unsigned char)*p>=127)return -1;
     out[0]=0;
-    char err[128];Tls tls;int rc=503;
+    char err[128]={0};Tls tls;int rc=TB_NET;
     mutexLock(&g_download_lock);
-    if(tls_open(&tls,"api.torbox.app",443,true,err,sizeof err))goto end;
+    if(tls_open(&tls,"api.torbox.app",443,true,err,sizeof err)){
+        rc=!strncmp(err,"DNS failed",10)?TB_DNS:
+           (strstr(err,"timed out")||strstr(err,"Timed out"))?TB_TIMEOUT:
+           !strncmp(err,"connect ",8)?TB_CONNECT:TB_TLS;
+        goto end;
+    }
+    Reader reader={.connection=&tls.connection,.buffer=g_reader_buffer};Response response;
     char request[2048];
     int n=snprintf(request,sizeof request,"%s %s HTTP/1.1\r\nHost: api.torbox.app\r\nAuthorization: Bearer %s\r\nUser-Agent: AllNROStore\r\nAccept: application/json\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",form?"POST":"GET",path,key,form?(form[0]=='{'?"Content-Type: application/json\r\n":!strncmp(form,"--" TORBOX_BOUNDARY,strlen("--" TORBOX_BOUNDARY))?"Content-Type: multipart/form-data; boundary=" TORBOX_BOUNDARY "\r\n":"Content-Type: application/x-www-form-urlencoded\r\n"):"",form?strlen(form):0);
     if(n<=0||(size_t)n>=sizeof request)goto close_tls;
@@ -823,10 +829,9 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
         const char*data=phase?form:request;size_t len=phase?strlen(form):(size_t)n;
         for(size_t at=0;at<len;){u32 done=0;if(R_FAILED(sslConnectionWrite(&tls.connection,data+at,(u32)(len-at),&done))||!done)goto close_tls;at+=done;}
     }
-    Reader reader={.connection=&tls.connection,.buffer=g_reader_buffer};Response response;
-    if(read_response_headers(&reader,&response,err,sizeof err))goto close_tls;
+    if(read_response_headers(&reader,&response,err,sizeof err)){rc=reader.failed?TB_NET:TB_RESPONSE;goto close_tls;}
     if(response.status<200||response.status>=300){rc=response.status;goto close_tls;}
-    if(response.content_length>=cap)goto close_tls;
+    rc=TB_RESPONSE;if(response.content_length>=cap)goto close_tls;
     size_t used=0;unsigned long long remain=response.content_length;
     for(;;){
         if(response.chunked){
@@ -850,8 +855,9 @@ int http_torbox_json(const char*path,const char*key,const char*form,char*out,siz
         if(used==cap-1)goto close_tls;
         break;
     }
-    out[used]=0;rc=used?0:-1;
+    out[used]=0;rc=used?0:TB_RESPONSE;
 close_tls:
+    if(reader.failed && rc==TB_RESPONSE)rc=TB_NET;
     memset(request,0,sizeof request);tls_close(&tls);
 end:
     mutexUnlock(&g_download_lock);if(rc)out[0]=0;return rc;

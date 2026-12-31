@@ -38,6 +38,7 @@ void ui_end(Ui* ui);
 /* Callback receives a live framebuffer before presentation. */
 void ui_set_frame_hook(void (*hook)(const Ui*));
 void ui_orbit_enter(int page,bool enabled);
+void ui_orbit_launch(int x,int y,int w,int h);
 void ui_orbit_tick(Ui*ui);
 void ui_orbit_busy(bool busy);
 void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius);

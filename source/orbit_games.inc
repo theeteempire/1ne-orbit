@@ -25,7 +25,8 @@ static void game_key_edit(void){
  }memset(key,0,sizeof key);
 }
 #define GAME_CACHE_COUNT 48
-typedef struct {int index,w,h;u32*pixels;} GameArt;
+#include "game_art_identity.h"
+typedef struct {int index,w,h;u32*pixels;GameArtIdentity identity;} GameArt;
 static GameArt game_art[GAME_CACHE_COUNT];
 static bool game_art_initialized;
 static unsigned game_art_next;
@@ -34,9 +35,32 @@ static void game_covers_clear(void){
  for(int i=0;i<GAME_CACHE_COUNT;i++){free(game_art[i].pixels);game_art[i]=(GameArt){.index=-1};}
  game_art_initialized=true;game_art_next=0;game_wanted=-1;
 }
-static struct {Thread thread;atomic_bool done;bool running,ok;unsigned revision;char folder[GAME_PATH];GameLibrary library;} game_index;
+static struct {Thread thread;atomic_bool done;bool running,ok;unsigned revision;char folder[GAME_PATH];GameLibrary library;GameArtIdentity identities[GAME_MAX];} game_index;
 static struct {Thread thread;atomic_bool done;bool running;unsigned revision;GameEntry entry;GameArt art;} game_image;
-static void game_scan_worker(void*unused){(void)unused;game_index.ok=games_scan(&game_index.library,game_index.folder)==0;atomic_store(&game_index.done,true);}
+static GameArtIdentity game_cover_identity(const GameEntry*g){
+ char metadata_art[128];const char*source=g->cover[0]?g->cover:g->path;
+ if(!g->cover[0]&&g->type==3&&game_meta_path(metadata_art,sizeof metadata_art,g->path,".img"))source=metadata_art;
+ return game_art_identity(source,g->cover[0]?0:g->art_offset,g->cover[0]?0:g->art_size);
+}
+static void game_scan_worker(void*unused){
+ (void)unused;game_index.ok=games_scan(&game_index.library,game_index.folder)==0;
+ for(size_t i=0;i<game_index.library.count;i++)game_index.identities[i]=game_cover_identity(&game_index.library.entries[i]);
+ atomic_store(&game_index.done,true);
+}
+static void game_reconcile_art(void){
+ if(!game_art_initialized)game_covers_clear();
+ for(int j=0;j<GAME_CACHE_COUNT;j++){
+    GameArt*a=&game_art[j];int old=a->index,new_index=-1;
+    if(old>=0&&old<(int)game_library.count){
+      const char*path=game_library.entries[old].path;
+      for(size_t i=0;i<game_index.library.count;i++)
+        if(!strcmp(path,game_index.library.entries[i].path)&&game_art_same(&a->identity,&game_index.identities[i])){new_index=(int)i;break;}
+    }
+    if(new_index<0){free(a->pixels);*a=(GameArt){.index=-1};}
+    else a->index=new_index;
+ }
+ game_wanted=-1;
+}
 typedef struct {uint32_t magic,w,h;uint64_t size,mtime,offset,art_size;char path[GAME_PATH];} GameCoverCache;
 static bool game_image_cache(GameArt*a,const GameEntry*g,bool write){
  char metadata_art[128];const char*source=g->cover[0]?g->cover:g->path;
@@ -61,6 +85,7 @@ static bool game_image_cache(GameArt*a,const GameEntry*g,bool write){
 }
 static void game_image_worker(void*unused){
  (void)unused;GameEntry*g=&game_image.entry;GameArt*a=&game_image.art;
+ a->identity=game_cover_identity(g);
  if(game_image_cache(a,g,false)){atomic_store(&game_image.done,true);return;}
  u32*raw=NULL;int w=0,h=0;int rc=g->cover[0]?ui_load_image(g->cover,&raw,&w,&h):-1;
  if(rc&&g->art_size){size_t bytes=0;unsigned char*art=games_embedded_art(g,&bytes);if(art){rc=ui_load_image_memory(art,bytes,&raw,&w,&h);free(art);}}
@@ -82,20 +107,23 @@ static void game_image_worker(void*unused){
  atomic_store(&game_image.done,true);
 }
 static void game_refresh(void){game_options_open=false;game_revision++;game_ready=false;g_section_selected=0;}
-static void game_enter(void){if(!game_art_initialized)game_covers_clear();if(g_section_selected>=(int)game_library.count)g_section_selected=0;}
+static void game_enter(void){if(g_section_selected>=(int)game_library.count)g_section_selected=0;}
 static bool game_tick(void){
  bool changed=false;
  if(game_image.running&&atomic_load(&game_image.done)){
     threadWaitForExit(&game_image.thread);threadClose(&game_image.thread);game_image.running=false;
     if(game_image.revision==game_seen&&game_seen==game_revision){
-      GameArt*a=&game_art[game_art_next++%GAME_CACHE_COUNT];free(a->pixels);*a=game_image.art;changed=true;
+      int slot=-1;for(int j=0;j<GAME_CACHE_COUNT;j++)if(game_art[j].index<0){slot=j;break;}
+      if(slot<0)slot=game_art_next++%GAME_CACHE_COUNT;
+      GameArt*a=&game_art[slot];free(a->pixels);*a=game_image.art;changed=true;
     }else free(game_image.art.pixels);
     game_image.art.pixels=NULL;
  }
  if(game_index.running&&atomic_load(&game_index.done)&&!game_options_open&&!game_picker_open&&!game_art_open){
     threadWaitForExit(&game_index.thread);threadClose(&game_index.thread);game_index.running=false;
     if(game_index.revision==game_revision){
-      game_library=game_index.library;game_seen=game_revision;game_ready=true;game_scan_ok=game_index.ok;game_covers_clear();changed=true;
+      game_reconcile_art();
+      game_library=game_index.library;game_seen=game_revision;game_ready=true;game_scan_ok=game_index.ok;changed=true;
       if(g_section_view==6&&g_section_selected>=(int)game_library.count)g_section_selected=0;
     }
  }
@@ -249,17 +277,17 @@ static void game_launch_stage(int stage,const char*message){
  if(!g_ui||!game_library.count)return;
  GameEntry*g=&game_library.entries[g_section_selected];
  ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,6,"Games","Launching game");
- ui_orbit_enter(200,g_settings.animations);
+ ui_orbit_enter(200,g_settings.animations);ui_orbit_launch(266,218,180,264);
  orbit_panel(g_ui,235,180,850,360,24,false);
  GameArt*art=game_cover_get(g_section_selected);
  if(art&&art->pixels&&art->w>0&&art->h>0){float scale=fminf(180.f/art->w,264.f/art->h);int iw=(int)(art->w*scale),ih=(int)(art->h*scale);if(iw>0&&ih>0)ui_image_rounded(g_ui,266+(180-iw)/2,218+(264-ih)/2,iw,ih,14,art->pixels,art->w,art->h);}
  else {ui_fill_gradient(g_ui,266,218,180,264,16,RGBA8(36,65,112,255),RGBA8(10,23,48,255));orbit_icon(g_ui,344,338,12,ORBIT_B);}
  orbit_label(g_ui,480,237,g->title,27,ORBIT_W,570);
  ui_text(g_ui,480,286,message,19,ORBIT_M);
- const char*steps[]={"Validate","Prepare loader","Start"};
- for(int i=0;i<3;i++){int x=480+i*180;orbit_icon(g_ui,x,341,i+1<stage?10:i==2?14:20,i+1<=stage?ORBIT_B:ORBIT_M);ui_text(g_ui,x,378,steps[i],16,i+1<=stage?ORBIT_W:ORBIT_M);}
- orbit_bar(g_ui,480,423,555,stage/3.);
- char number[32];snprintf(number,sizeof number,"Step %d of 3",stage);
+ const char*steps[]={"Check","Prepare","Handoff","Launch"};
+ for(int i=0;i<4;i++){int x=480+i*135;orbit_icon(g_ui,x,341,i+1<stage?10:i==2?14:20,i+1<=stage?ORBIT_B:ORBIT_M);ui_text(g_ui,x,378,steps[i],16,i+1<=stage?ORBIT_W:ORBIT_M);}
+ orbit_bar(g_ui,480,423,555,(stage-1)/4.);
+ char number[32];snprintf(number,sizeof number,"Step %d of 4",stage);
  ui_text(g_ui,480,449,number,16,ORBIT_B);
  ui_end(g_ui);
 }
@@ -273,13 +301,14 @@ static void game_launch(void){
   if(engine_needs_recovery()||access(ORBIT_ENGINE_STATE,F_OK)==0||access(ORBIT_ENGINE_FOREIGN,F_OK)==0||access(ORBIT_ENGINE_FOREIGN2,F_OK)==0){set_status("Restore previous LayeredFS session first");return;}
   if(store_busy()){set_status("Stop active transfers before launching");return;}
   engine_options_load(p);
-  if(!engine_handoff_staged(&game_engine_options,game_launch_stage)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");}return;
+  if(!engine_handoff_staged(&game_engine_options,game_launch_stage)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");local_report(REPORT_ENGINE_HANDOFF,-1);}return;
  }
  if(!game_nro_valid(p)){set_status("Invalid NRO");return;}
  if(store_busy()){set_status("Stop active transfers before launching");return;}
+ game_launch_stage(4,"Launching NRO");
  char args[GAME_PATH+4];snprintf(args,sizeof args,"\"%s\"",p);
  if(R_SUCCEEDED(envSetNextLoad(p,args)))g_quit=true;
- else{transfer_server_resume(g_transfer_server);set_status("hbmenu rejected launch");}
+ else{transfer_server_resume(g_transfer_server);set_status("hbmenu rejected launch");local_report(REPORT_NRO_HANDOFF,-1);}
 }
 static void game_find_cover(void){
  if(!game_library.count||game_seen!=game_revision){set_status("Wait for game library indexing");return;}

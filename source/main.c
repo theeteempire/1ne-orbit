@@ -753,6 +753,7 @@ static void clamp_selection(void);
 static void draw_shop(Ui* ui);
 static void save_nav_state_throttled(void);
 static void catalog_sync_request(void);
+static bool pull_refresh_allowed(void);
 static bool catalog_sync_start(void);
 static bool catalog_sync_pending(void);
 static bool g_update_all_pending;
@@ -987,6 +988,8 @@ static void log_status_failure(const char* action, const char* detail) {
 }
 
 /* --- Self NRO location -------------------------------------------------- */
+#include "self_nro_path.h"
+static bool is_self_nro_path(const char*path){return self_nro_path_matches(path,g_self_nro_path);}
 static void self_nro_set_path(const char* path) {
     if (!path || strncmp(path, "sdmc:/", 6) != 0 || !ends_with_ci(path, ".nro"))
         return;
@@ -1802,7 +1805,12 @@ static void scroll_by_touch(int dy){
 }
 static bool tick_scroll_inertia(float dt_ms,bool*changed){
     if(g_touch_down)return false;
-    if(os_refresh_release(&store_scroll)){catalog_sync_request();g_scroll_settling=false;*changed=true;return true;}
+    if(store_scroll.refreshing&&!catalog_sync_pending()){os_refresh_finish(&store_scroll);*changed=true;}
+    if(os_refresh_release(&store_scroll)){
+        if(pull_refresh_allowed()){catalog_sync_request();if(!catalog_sync_pending())os_refresh_finish(&store_scroll);}
+        else{os_refresh_finish(&store_scroll);set_status("Finish active transfers before refreshing.");}
+        g_scroll_settling=false;*changed=true;
+    }
     bool moved=os_tick(&store_scroll,dt_ms,false,g_settings.animations);
     store_scroll_publish();
     g_scroll_settling=store_scroll.dragging||fabsf(store_scroll.target-store_scroll.pos)>.4f;
@@ -2390,6 +2398,13 @@ static void usb_meter_sample(const MtpServerStatus* s) {
 static bool wifi_pending;
 static bool startup_handled;
 static bool wifi_boot_retry;
+/* Read-only check: unlike store_busy(), does not pause the LAN service. */
+static bool pull_refresh_allowed(void){
+    if(g_batch_active||mtp_server_running()||catalog_sync_pending())return false;
+    TransferServerStatus st;transfer_server_get_status(g_transfer_server,&st);
+    InternetDownloadStatus inet;transfer_server_internet_status(g_transfer_server,&inet);
+    return st.active_transfers==0&&inet.state!=1;
+}
 static bool store_busy(void) {
     return catalog_sync_active() || mtp_server_running() ||
            !transfer_server_pause_for_store(g_transfer_server);
@@ -6012,13 +6027,20 @@ static void browse_row(int x,int y,int w,int h,int index,int x0,int y0,int x1,in
     touch_add(x,y,w,h,TCH_SECTION_ROW,index);
 }
 static void browse_scrollbar(Ui*u,bool horizontal,int x,int y,int length){
-    if(browse.dragging&&browse.pull>=24){orbit_panel(u,490,153,300,42,12,false);ui_text(u,510,165,browse.pull>=72?"Release to refresh":"Pull to refresh",17,ORBIT_B);}
     if(browse.opacity<=0||os_max(&browse)<=0)return;
     int a=(int)(browse.opacity*205),size=(int)((float)length*browse.viewport/browse.total);
     if(size<24)size=24;
     int off=(int)((length-size)*browse.pos/os_max(&browse));
     ui_rect_rounded(u,x,y,horizontal?length:4,horizontal?4:length,2,RGBA8(55,83,115,a/3));
     ui_rect_rounded(u,x+(horizontal?off:0),y+(horizontal?0:off),horizontal?size:4,horizontal?4:size,2,RGBA8(102,213,255,a));
+}
+#include "crash_report.h"
+static void local_report(LocalReportKind kind,int rc){
+ const char*dir=BREWSTORE_ROOT "/reports";if(path_mkdirs(dir))return;
+ char p[256];time_t now=time(NULL);
+ snprintf(p,sizeof p,"%s/%lld-%u.txt",dir,(long long)now,(unsigned)armGetSystemTick());
+ FILE*f=fopen(p,"wb");if(!f)return;bool ok=report_write(f,kind,rc,now);if(fclose(f))ok=false;if(!ok)remove(p);
+ else set_status("Launch error. Local report saved in allnrostore/reports; not sent.");
 }
 #include "orbit_games.inc"
 #include "orbit_launcher.inc"
@@ -6050,6 +6072,9 @@ static void draw_section(Ui*u){
         if(g_section_selected<0)g_section_selected=0;
         orbit_downloads(u,marked,false,NULL,NULL,NULL,0,false);
     }
+    if(g_section_view==7&&!launcher_menu&&!launcher_confirm)orbit_refresh_indicator(u,&browse,153);
+    else if(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)orbit_refresh_indicator(u,&browse,153);
+    else if(g_section_view==2&&!fm_menu&&!fm_confirm)orbit_refresh_indicator(u,&fm_pull,153);
     ui_end(u);
 }
 static void section_action(int action) {
@@ -6157,6 +6182,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
         if((down&HidNpadButton_ZR)||(region&&region->kind==TCH_SECTION_ACTION&&region->index==107)){launcher_plugins=!launcher_plugins;g_section_selected=0;launcher_filter();draw_shop(g_ui);return;}
     }
     if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
+        if(browse.page!=g_section_view)os_config(&browse,g_section_view,0,0,1,0,1);
         bool horizontal=g_section_view==6||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
         if(g_touch_down&&g_touch_moved&&g_touch_start_x>=124&&g_touch_start_y>=149&&g_touch_start_y<550&&!g_touch_multi){
             int delta=horizontal?g_touch_drag_dx:g_touch_drag_dy;
@@ -6164,11 +6190,16 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
             return;
         }
         if(!g_touch_down){
+            bool refresh_changed=false;
+            if(browse.refreshing&&((g_section_view==6&&game_seen==game_revision)||(g_section_view==7&&launcher_seen_revision==g_launcher_revision))){os_refresh_finish(&browse);refresh_changed=true;}
             if(os_refresh_release(&browse)){
-                if(g_section_view==6)game_refresh();else launcher_refresh();
-                set_status("Refreshing library in background");
+                if(pull_refresh_allowed()){
+                    if(g_section_view==6)game_refresh();else launcher_refresh();
+                    set_status("Refreshing library in background");
+                }else{os_refresh_finish(&browse);set_status("Finish active transfers before refreshing.");}
+                refresh_changed=true;
             }
-            if(os_tick(&browse,dt,false,g_settings.animations))draw_shop(g_ui);
+            if(os_tick(&browse,dt,false,g_settings.animations)||refresh_changed)draw_shop(g_ui);
         }
     }
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
@@ -6193,14 +6224,22 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     }
     if(g_section_view==2&&!fm_menu){
         bool list=g_touch_start_x>=124&&(!fm_split||g_touch_start_x<682)&&g_touch_start_y>=(fm_grid?166:190)&&g_touch_start_y<640;
-        if(g_touch_down)fm_velocity=0;
-        if(list && g_touch_moved && (dy||g_scroll_settling)){
-            fm_top-=dy;fm_limit();touch_mark_handled();
-            if(!g_touch_down){fm_velocity=g_scroll_velocity;g_scroll_settling=false;}
-            draw_shop(g_ui);return;
+        if(list&&g_touch_down&&g_touch_moved&&dy){
+            int cols=fm_grid?4:1,rows=((int)g_files.count+cols-1)/cols;
+            if(!fm_pull.dragging){os_config(&fm_pull,2,g_settings.file_layout,rows*fm_pitch(),fm_rows()*fm_pitch(),-1,fm_pitch());fm_pull.pos=fm_pull.target=fm_top;}
+            os_drag(&fm_pull,dy,dt);fm_top=fm_pull.pos;fm_limit();touch_mark_handled();draw_shop(g_ui);return;
         }
-        if(!g_touch_down&&!region&&!down&&fabsf(fm_velocity)>0.015f){
-            fm_top-=fm_velocity*dt;fm_velocity*=expf(-0.006f*dt);fm_limit();draw_shop(g_ui);return;
+        if(!g_touch_down&&!region&&!down){
+            bool refresh=os_refresh_release(&fm_pull);
+            if(refresh){
+                if(pull_refresh_allowed()){
+                    draw_shop(g_ui);fm_peer_valid=false;
+                    if(!fb_scan(&g_files,"sdmc:/")){fm_reset();set_status("Folder refreshed.");}
+                    else set_status("Unable to refresh folder.");
+                }else set_status("Finish active transfers before refreshing.");
+                os_refresh_finish(&fm_pull);draw_shop(g_ui);return;
+            }
+            if(fm_pull.page==2&&os_tick(&fm_pull,dt,false,g_settings.animations)){fm_top=fm_pull.pos;fm_limit();draw_shop(g_ui);return;}
         }
     }
     if(region) {
@@ -6665,7 +6704,7 @@ int main(int argc, char** argv) {
     ui_set_frame_hook(remote_frame_hook);
     mutexInit(&g_icon_lock);
     mutexInit(&g_icon_snapshot_lock);
-    draw_loading(&ui, "Starting...", 10);
+    draw_loading(&ui, "Settings / local cache", 0);
 
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
@@ -6726,7 +6765,7 @@ int main(int argc, char** argv) {
     /* Startup preference selects Wi-Fi or exclusive USB. */
 
     hidInitializeKeyboard();
-    if(g_settings.launcher_startup!=0)draw_loading(&ui,"Starting...",40);
+    if(g_settings.launcher_startup!=0)draw_loading(&ui,"Library / network initialized",75);
     refresh_catalogs(false);
     restore_nav_state();
     if(g_settings.launcher_startup==0){g_section_view=7;launcher_enter();}

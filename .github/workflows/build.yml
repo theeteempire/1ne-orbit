@@ -38,6 +38,7 @@ jobs:
           ./test_orbit_focus
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_orbit_scroll.c -lm -o test_orbit_scroll
           ./test_orbit_scroll
+          cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_cinema.c -o test_cinema && ./test_cinema
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_package_bundle.c source/package_bundle.c source/path_safe.c -o test_package_bundle
           ./test_package_bundle
           cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_transfer_limits.c -o test_transfer_limits
@@ -79,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned engine source and signed official Switch 2 SDK
-        if: github.ref != 'refs/heads/review/orbit-performance-beta9'
+        if: github.ref != 'refs/heads/review/orbit-performance-beta9' && github.ref != 'refs/heads/review/orbit-aurora-cinema-beta10'
         run: |
           set -eu
           git init /tmp/orbit-upstream
@@ -112,7 +113,7 @@ jobs:
           test -f /opt/devkitpro/portlibs/switch2/lib/libkaihen.a
           test -f /opt/devkitpro/portlibs/switch2/lib/libEGL.a
       - name: Build private engine and verify all Switch 2 runtime packages
-        if: github.ref != 'refs/heads/review/orbit-performance-beta9'
+        if: github.ref != 'refs/heads/review/orbit-performance-beta9' && github.ref != 'refs/heads/review/orbit-aurora-cinema-beta10'
         run: |
           set -eu
           python3 -m venv /tmp/orbit-python
@@ -122,12 +123,12 @@ jobs:
       # Beta 7 leaves the engine source unchanged. Reuse the successful pinned
       # Beta 6 engine while upstream SDK package servers return 403.
       - name: Verify unchanged engine source against Beta 6
-        if: github.ref == 'refs/heads/review/orbit-performance-beta9'
+        if: github.ref == 'refs/heads/review/orbit-performance-beta9' || github.ref == 'refs/heads/review/orbit-aurora-cinema-beta10'
         run: |
           git -c safe.directory="$GITHUB_WORKSPACE" fetch --depth 1 origin 8b75c17967f50f7cfb7080d39c81ceae549bb5dc
           git -c safe.directory="$GITHUB_WORKSPACE" diff --exit-code 8b75c17967f50f7cfb7080d39c81ceae549bb5dc HEAD -- tools/integrate_game_engine.py tools/orbit_engine.cpp
       - name: Retrieve engine from successful Beta 6 build
-        if: github.ref == 'refs/heads/review/orbit-performance-beta9'
+        if: github.ref == 'refs/heads/review/orbit-performance-beta9' || github.ref == 'refs/heads/review/orbit-aurora-cinema-beta10'
         uses: actions/download-artifact@v4
         with:
           name: orbit-internal-engine
@@ -135,7 +136,7 @@ jobs:
           run-id: 52828997314
           github-token: ${{ github.token }}
       - name: Verify reused engine and corresponding source
-        if: github.ref == 'refs/heads/review/orbit-performance-beta9'
+        if: github.ref == 'refs/heads/review/orbit-performance-beta9' || github.ref == 'refs/heads/review/orbit-aurora-cinema-beta10'
         run: |
           printf '%s\n' '2b47ce059176ea2a4802aecc5f0559535952f3d4464153b618fce25c1f99bcc9  engine-output/orbit_engine.bin' '6ebe4fef33d27d93c49868f9b02719309ffbb0048443a36389989168d6635e13  engine-output/orbit-engine-source.zip' | sha256sum -c -
       - uses: actions/upload-artifact@v4

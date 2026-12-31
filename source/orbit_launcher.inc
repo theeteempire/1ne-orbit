@@ -52,7 +52,7 @@ static void launcher_scan_directory(LauncherSnapshot*s,const char*dir,int depth,
         if(n<0||(size_t)n>=sizeof path)continue;
         struct stat st;if(lstat(path,&st))continue;
         if(S_ISDIR(st.st_mode)&&recurse)launcher_scan_directory(s,path,depth+1,true);
-        else if(S_ISREG(st.st_mode)&&ends_with_ci(path,".nro")){
+        else if(S_ISREG(st.st_mode)&&ends_with_ci(path,".nro")&&!is_self_nro_path(path)){
             LauncherApp*a=&s->apps[s->count];memset(a,0,sizeof *a);
             if(games_read_nro(path,&a->game))s->count++;
         }
@@ -65,6 +65,7 @@ static void launcher_build(LauncherSnapshot*s){
 #ifdef LAUNCHER_HOST_TEST
     rebuild_nro_index();
     for(int i=0;i<g_nro_count;i++){
+        if(is_self_nro_path(g_nro_paths[i]))continue;
         LauncherApp*a=&s->apps[s->count];memset(a,0,sizeof *a);
         if(games_read_nro(g_nro_paths[i],&a->game))s->count++;
     }
@@ -108,14 +109,16 @@ static void launcher_cache_load(void){
     unsigned h[3];bool ok=fread(h,sizeof h,1,f)==1&&h[0]==0x4f524237&&h[1]==sizeof(LauncherApp)&&h[2]<=MAX_DISCOVERED_NROS;
     if(ok)ok=fread(launcher_apps,sizeof launcher_apps[0],h[2],f)==h[2]&&fgetc(f)==EOF;
     fclose(f);if(!ok)return;
+    unsigned kept=0;
     for(unsigned i=0;i<h[2];i++){
         LauncherApp*a=&launcher_apps[i];GameEntry*g=&a->game;
         if(!memchr(g->path,0,sizeof g->path)||!memchr(g->title,0,sizeof g->title)||!memchr(g->version,0,sizeof g->version)||!memchr(g->author,0,sizeof g->author)||
            !memchr(a->package,0,sizeof a->package)||!games_path_valid(g->path)||strncmp(g->path,"sdmc:/",6)||!ends_with_ci(g->path,".nro")||g->type!=1)return;
         /* Never use an unverified receipt association from disk for mutation. */
         a->package[0]=0;a->update=false;
+        if(!is_self_nro_path(g->path)){if(kept!=i)launcher_apps[kept]=*a;kept++;}
     }
-    launcher_count=h[2];launcher_ready=true;launcher_clear_art();launcher_filter();
+    launcher_count=kept;launcher_ready=true;launcher_clear_art();launcher_filter();
 }
 #else
 static void launcher_cache_save(void){}
@@ -390,7 +393,7 @@ static void launcher_set_layout(int value){
 static bool launcher_protected(const LauncherApp*a){
     if(!a)return true;
     const HbPackage*p=launcher_package(a);
-    return is_protected_path(a->game.path)||!strcasecmp(a->game.path,g_self_nro_path)||(p&&(p->local_only||p->protected_entry));
+    return is_protected_path(a->game.path)||is_self_nro_path(a->game.path)||(p&&(p->local_only||p->protected_entry));
 }
 static void launcher_delete(void){
     LauncherApp*a=launcher_selected();if(!a||launcher_protected(a)){set_status("This application is protected.");return;}
@@ -425,13 +428,20 @@ static void launcher_action(int action){
     if(action==105)launcher_search();
     else if(action==104){launcher_refresh();set_status("Refreshing installed applications in background.");}
     else if(action==110&&a){
-        if(!strcasecmp(a->game.path,g_self_nro_path)){g_section_view=0;return;}
+        if(is_self_nro_path(a->game.path)){g_section_view=0;return;}
         if(!envHasNextLoad()){set_status("This launch environment does not support starting another NRO.");return;}
         GameEntry check;if(!games_read_nro(a->game.path,&check)){set_status("App no longer available.");launcher_refresh();return;}
         if(store_busy()){set_status("Finish active transfers before launching.");return;}
+#ifndef LAUNCHER_HOST_TEST
+        if(g_ui){ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,7,"Launcher","Launching application");ui_orbit_enter(201,g_settings.animations);orbit_panel(g_ui,235,180,850,360,24,false);launcher_icon(g_ui,launcher_visible[g_section_selected],266,256,180);ui_orbit_launch(266,256,180,180);orbit_label(g_ui,480,237,a->game.title,27,ORBIT_W,570);ui_text(g_ui,480,286,"Launching application",19,ORBIT_M);ui_end(g_ui);}
+#endif
         char args[GAME_PATH+4];snprintf(args,sizeof args,"\"%s\"",a->game.path);
         if(R_SUCCEEDED(envSetNextLoad(a->game.path,args)))g_quit=true;
-        else{transfer_server_resume(g_transfer_server);set_status("Application launch rejected.");}
+        else{transfer_server_resume(g_transfer_server);set_status("Application launch rejected.");
+#ifndef LAUNCHER_HOST_TEST
+            local_report(REPORT_NRO_HANDOFF,-1);
+#endif
+        }
     }else if(action==111){launcher_menu=true;launcher_choice=0;}
     else if(action==112&&a){const HbPackage*p=launcher_package(a);if(p&&a->update){install_package(p,g_pad,NULL);launcher_refresh();}else set_status("No verified Store update for this application.");}
     else if(action==113&&a){if(launcher_protected(a))set_status("This application is protected.");else{launcher_confirm=true;launcher_yes=false;}}

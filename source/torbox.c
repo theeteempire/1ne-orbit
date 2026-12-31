@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "torbox.h"
+#include "http_torbox_errors.h"
 #include "http.h"
 #include "public_download.h"
 #include "json_util.h"
@@ -25,7 +26,8 @@ static int call(Doc*d,const char*k,const char*p,const char*form){
  int rc=http_torbox_json(p,k,form,d->j,TB_JSON_CAP);
  if(rc){done(d);return rc;}
  jsmn_parser parser;jsmn_init(&parser);d->n=jsmn_parse(&parser,d->j,strlen(d->j),d->t,TB_TOKENS);
- bool success=false;if(d->n<1||d->t[0].type!=JSMN_OBJECT||json_object_get_bool(d->j,d->t,d->n,0,"success",&success)||!success){done(d);return -1;}
+ bool success=false;if(d->n<1||d->t[0].type!=JSMN_OBJECT||json_object_get_bool(d->j,d->t,d->n,0,"success",&success) ){done(d);return TB_RESPONSE;}
+ if(!success){done(d);return TB_REJECTED;}
  return 0;
 }
 static int num(Doc*d,int i,const char*name,uint64_t*out){

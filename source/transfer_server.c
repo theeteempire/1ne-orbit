@@ -1,3 +1,4 @@
+#include "http_torbox_errors.h"
 // SPDX-License-Identifier: MIT
 #include "transfer_server.h"
 #include "web_guard.h"
@@ -1045,7 +1046,7 @@ static bool remote_client_id(const char* query,char client[33]) {
 }
 static void handle_remote_control(TransferServer* s,int fd,const char* query,bool start) {
     char client[33]={0};
-    if(!remote_client_id(query,client)){send_json_error(fd,400,"invalid client");return;}
+    if(!remote_client_id(query,client)){send_json_error(fd,400,"Invalid or expired remote session; reload page");return;}
     mutexLock(&s->frame_lock);
     if(start){
         if(s->remote_wanted_until && armGetSystemTick()<s->remote_wanted_until && !remote_owner_locked(s,client)){
@@ -1063,10 +1064,10 @@ static void remote_empty(int fd,const char* state) {
 }
 static void handle_screen(TransferServer* s,int fd,const char* query) {
     char client[33]={0},since[24]={0};
-    if(!remote_client_id(query,client)){send_json_error(fd,403,"Start Remote View first");return;}
+    if(!remote_client_id(query,client)){send_json_error(fd,403,"Invalid or expired remote session; reload page");return;}
     query_get(query,"since",since,sizeof since);
     mutexLock(&s->frame_lock);
-    if(!remote_owner_locked(s,client)){mutexUnlock(&s->frame_lock);send_json_error(fd,403,"Remote stopped or expired");return;}
+    if(!remote_owner_locked(s,client)){mutexUnlock(&s->frame_lock);send_json_error(fd,403,"Invalid or expired remote session; reload page");return;}
     s->remote_wanted_until=armGetSystemTick()+armNsToTicks(REMOTE_LEASE_NS);
     if(remote_busy(s)){s->frame_valid=false;mutexUnlock(&s->frame_lock);remote_empty(fd,"transfer");return;}
     if(!s->frame_valid || !s->frame){mutexUnlock(&s->frame_lock);remote_empty(fd,"waiting");return;}
@@ -1160,7 +1161,8 @@ static void handle_input(TransferServer* s, int fd, const char* query) {
     else if (strcasecmp(btn, "Right")==0) mask = HidNpadButton_Right;
     else { send_json_error(fd, 400, "unknown button"); return; }
     char client[33]={0};
-    if(!remote_client_id(query,client) || !remote_queue_input(s,client,mask,0,0,false)) {send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
+    if(!remote_client_id(query,client)){send_json_error(fd,400,"Invalid or expired remote session; reload page");return;}
+    if(!remote_queue_input(s,client,mask,0,0,false)) {send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
     send_simple(fd, 200, "OK", "application/json", "{\"ok\":true}");
 }
 
@@ -1352,8 +1354,10 @@ static void handle_internet(TransferServer*s,int fd,const char*query,const char*
     }
     internet_save(s,fd,query,url,"HTTPS");memset(url,0,sizeof url);
 }
-static void tb_error(int fd,int rc){
-    const char*msg=rc==401?"TorBox key invalid or expired":rc==403?"TorBox plan or permissions do not allow this action":rc==429?"TorBox rate limit, wait before retrying":rc==400?"TorBox rejected the link or parameters":rc==404?"TorBox item not found":rc==503?"TorBox connection unavailable (DNS/TLS/timeout)":"TorBox rejected the request or returned an unexpected response";
+static void tb_error(int fd,int rc,const char*op,int kind){
+    char msg[128];snprintf(msg,sizeof msg,"%s",tb_message(rc));
+    if(rc>0&&!strcmp(tb_reason(rc),"http")&&rc!=400&&rc!=401&&rc!=403&&rc!=404&&rc!=429&&rc!=503)snprintf(msg,sizeof msg,"TorBox HTTP %d",rc);
+    fprintf(stderr,"TorBox op=%s kind=%d rc=%d reason=%s\n",op,kind,rc,tb_reason(rc));
     send_json_error(fd,rc==429?429:rc==401||rc==403?403:502,msg);
 }
 static bool tb_num(const char*query,const char*field,uint64_t*out){
@@ -1374,7 +1378,7 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
         int rc=torbox_verify(key);
         if(!rc){mutexLock(&s->lock);memcpy(s->torbox_key,key,sizeof key);mutexUnlock(&s->lock);}
         memset(key,0,sizeof key);
-        if(rc)tb_error(fd,rc);else tb_response(fd,"{\"ok\":true}");
+        if(rc)tb_error(fd,rc,"verify",-1);else tb_response(fd,"{\"ok\":true}");
         return;
     }
     mutexLock(&s->lock);memcpy(key,s->torbox_key,sizeof key);mutexUnlock(&s->lock);
@@ -1390,14 +1394,14 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
             send_json_error(fd,400,"Invalid link or password");goto finish;
         }
         uint64_t id=0;int rc=torbox_create_kind(key,kind,url,pw,&id);memset(url,0,sizeof url);memset(pw,0,sizeof pw);
-        if(rc)tb_error(fd,rc);else {char json[100];snprintf(json,sizeof json,"{\"ok\":true,\"id\":\"%" PRIu64 "\"}",id);tb_response(fd,json);}
+        if(rc)tb_error(fd,rc,"create",kind);else {char json[100];snprintf(json,sizeof json,"{\"ok\":true,\"id\":\"%" PRIu64 "\"}",id);tb_response(fd,json);}
     }else if(!strcmp(method,"GET")&&!strcmp(path,"/api/torbox/list")){
         uint64_t offset=0;tb_num(query,"offset",&offset);
         if(offset>100000){send_json_error(fd,400,"Invalid offset");goto finish;}
         TorBoxItem*items=calloc(TORBOX_MAX_ITEMS,sizeof *items);char*json=malloc(65536);
         if(!items||!json){free(items);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
         size_t count=0;int rc=torbox_list_kind(key,kind,(unsigned)offset,items,&count);
-        if(rc)tb_error(fd,rc);else{
+        if(rc)tb_error(fd,rc,"list",kind);else{
             size_t n=(size_t)snprintf(json,65536,"{\"ok\":true,\"items\":[");
             for(size_t i=0;i<count;i++){char name[1200],state[400];json_escape(items[i].name,name,sizeof name);json_escape(items[i].state,state,sizeof state);
                 n+=(size_t)snprintf(json+n,65536-n,"%s{\"id\":\"%" PRIu64 "\",\"name\":\"%s\",\"state\":\"%s\",\"size\":%" PRIu64 ",\"progress\":%.4f}",i?",":"",items[i].id,name,state,items[i].size,items[i].progress);
@@ -1408,7 +1412,7 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
         TorBoxFile*files=calloc(TORBOX_MAX_FILES,sizeof *files);char*json=malloc(262144);
         if(!files||!json){free(files);free(json);send_json_error(fd,500,"Out of memory");goto finish;}
         size_t count=0;bool ready=false;int rc=torbox_files_kind(key,kind,id,files,&count,&ready);
-        if(rc)tb_error(fd,rc);else{
+        if(rc)tb_error(fd,rc,"files",kind);else{
             size_t n=(size_t)snprintf(json,262144,"{\"ok\":true,\"ready\":%s,\"files\":[",ready?"true":"false");
             for(size_t i=0;i<count;i++){char name[1600];json_escape(files[i].name,name,sizeof name);
                 n+=(size_t)snprintf(json+n,262144-n,"%s{\"id\":\"%" PRIu64 "\",\"name\":\"%s\",\"size\":%" PRIu64 "}",i?",":"",files[i].id,name,files[i].size);
@@ -1417,12 +1421,12 @@ static void handle_torbox(TransferServer*s,int fd,const char*method,const char*p
     }else if(post&&!strcmp(path,"/api/torbox/download")){
         uint64_t id,file;if(!tb_num(query,"id",&id)||!id||!tb_num(query,"file",&file)){send_json_error(fd,400,"Invalid file or download ID");goto finish;}
         char url[1024]={0};int rc=torbox_link_kind(key,kind,id,file,url,sizeof url);
-        if(rc)tb_error(fd,rc);else internet_save(s,fd,query,url,"TorBox");
+        if(rc)tb_error(fd,rc,"download",kind);else internet_save(s,fd,query,url,"TorBox");
         memset(url,0,sizeof url);
     }else if(post&&!strcmp(path,"/api/torbox/control")){
         uint64_t id;char op[20]={0};query_get(query,"operation",op,sizeof op);
         if(!tb_num(query,"id",&id)||!id||!op[0]){send_json_error(fd,400,"Invalid action");goto finish;}
-        int rc=torbox_control(key,kind,id,op);if(rc)tb_error(fd,rc);else tb_response(fd,"{\"ok\":true}");
+        int rc=torbox_control(key,kind,id,op);if(rc)tb_error(fd,rc,"control",kind);else tb_response(fd,"{\"ok\":true}");
     }else send_json_error(fd,404,"Unknown TorBox action");
 finish:
     memset(key,0,sizeof key);
@@ -1507,7 +1511,8 @@ static void dispatch_request(TransferServer* s, int fd, char* buf, size_t hdr_le
         int x = atoi(xs), y = atoi(ys);
         if (x < 0) x = 0; if (x >= 1280) x = 1279; if (y < 0) y = 0; if (y >= 720) y = 719;
         char client[33]={0};
-        if(!xs[0] || !ys[0] || !remote_client_id(query,client) || !remote_queue_input(s,client,0,x,y,true)){send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
+        if(!remote_client_id(query,client)){send_json_error(fd,400,"Invalid or expired remote session; reload page");return;}
+        if(!xs[0] || !ys[0] || !remote_queue_input(s,client,0,x,y,true)){send_json_error(fd,409,"Remote inactive, paused or queue full");return;}
         send_simple(fd, 200, "OK", "application/json", "{\"ok\":true}");
         return;
     }

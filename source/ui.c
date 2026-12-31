@@ -501,6 +501,7 @@ void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
     orbit_gpu_focus(x,y,w,h,radius);
 }
 static struct { int page,next; bool capture,playing; double start,last; u32*image; } motion={.page=-1,.next=-1};
+void ui_orbit_launch(int x,int y,int w,int h){orbit_gpu_launch(x,y,w,h);}
 void ui_orbit_enter(int page,bool enabled){
     gpu_animation=enabled;
     motion.next=page;
@@ -512,6 +513,7 @@ static void orbit_blit(Ui*ui,double progress){
     for(int y=0;y<UI_HEIGHT;y++){
         u32*dst=ui->pixels+y*(ui->stride/4);
         const u32*src=motion.image+y*UI_WIDTH;
+        if(y<108||y>=640){memcpy(dst,src,UI_WIDTH*sizeof(u32));continue;}
         memcpy(dst,src,90*sizeof(u32));
         if(alpha==256){memcpy(dst+90,src+90,(UI_WIDTH-90)*sizeof(u32));continue;}
         for(int x=90;x<UI_WIDTH;x++){
@@ -533,7 +535,7 @@ static void gpu_fallback(Ui*ui){
 void ui_orbit_tick(Ui*ui){
     if(ui->gpu){
         if(!gpu_ready||ui->active||gpu_busy||!gpu_animation)return;
-        double now=monotonic_ms(),t=(now-gpu_start)/190.;
+        double now=monotonic_ms(),t=(now-gpu_start)/150.;
         if(now-gpu_last<(motion.playing?1000./120.:1000./30.))return;
         if(t>=1.){t=1.;motion.playing=false;}
         float ease=1.f-(float)pow(1.-t,3.);
@@ -546,7 +548,7 @@ void ui_orbit_tick(Ui*ui){
     ui->pixels=framebufferBegin(&ui->framebuffer,&ui->stride);
     if(!ui->pixels){motion.playing=false;return;}
     motion.last=monotonic_ms();
-    double t=(motion.last-motion.start)/190.;
+    double t=(motion.last-motion.start)/150.;
     if(t>=1.){t=1.;motion.playing=false;}
     orbit_blit(ui,t);
     framebufferEnd(&ui->framebuffer);
@@ -602,7 +604,7 @@ void ui_clip_clear(Ui* ui) {
 }
 
 void ui_begin(Ui* ui) {
-    motion.capture=false;motion.next=-1;gpu_animation=false;orbit_gpu_focus(0,0,0,0,0);
+    motion.capture=false;motion.next=-1;gpu_animation=false;orbit_gpu_focus(0,0,0,0,0);orbit_gpu_launch(0,0,0,0);
     ui->frame_start_ms = monotonic_ms();
     if(ui->gpu){ui->pixels=ui->gpu_pixels;ui->stride=UI_WIDTH*4;}
     else ui->pixels=ui->framebuffer_open?framebufferBegin(&ui->framebuffer,&ui->stride):NULL;
@@ -621,10 +623,10 @@ void ui_end(Ui* ui) {
         if(ui->gpu){
             double now=monotonic_ms();gpu_ready=true;gpu_last=now;
             if(motion.capture){gpu_start=now;motion.playing=true;}
-            if(!gpu_animation||gpu_busy||now-gpu_start>=190.)motion.playing=false;
-            if(!motion.playing)gpu_start=now-190.;
-            float phase=motion.playing?1.f-(float)pow(1.-(now-gpu_start)/190.,3.):1.f;
-            orbit_gpu_scene(motion.page>=200?2:motion.page>=100?1:0);
+            if(!gpu_animation||gpu_busy||now-gpu_start>=150.)motion.playing=false;
+            if(!motion.playing)gpu_start=now-150.;
+            float phase=motion.playing?1.f-(float)pow(1.-(now-gpu_start)/150.,3.):1.f;
+            orbit_gpu_scene(motion.page==200?2:motion.page==201?3:motion.page>=100?1:0);
             if(!orbit_gpu_present(ui->gpu_pixels,phase,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
             ui->active=false;ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);return;
         }
@@ -750,6 +752,7 @@ void ui_text_truncated(Ui* ui, int x, int y, const char* text, int pixel_height,
     size_t used = 0;
     float width = 0;
     unsigned previous = 0;
+    bool truncated=false;
     for (;;) {
         const char* start = cursor;
         const unsigned codepoint = utf8_next(&cursor);
@@ -761,17 +764,22 @@ void ui_text_truncated(Ui* ui, int x, int y, const char* text, int pixel_height,
         float add = advance * scale;
         if (previous)
             add += stbtt_GetCodepointKernAdvance(ui->font, (int)previous, (int)codepoint) * scale;
-        if (width + add > (float)max_width && used)
-            break;
+        if (width + add > (float)max_width){truncated=true;break;}
         const size_t bytes = (size_t)(cursor - start);
-        if (used + bytes >= sizeof(output))
-            break;
+        if (used + bytes >= sizeof(output)){truncated=true;break;}
         memcpy(output + used, start, bytes);
         used += bytes;
         width += add;
         previous = codepoint;
     }
     output[used] = '\0';
+    if(truncated){
+        while(used && (used+3>=sizeof output || ui_text_width(ui,output,pixel_height)+ui_text_width(ui,"...",pixel_height)>max_width)){
+            do{used--;}while(used&&((unsigned char)output[used]&0xc0)==0x80);
+            output[used]=0;
+        }
+        if(ui_text_width(ui,"...",pixel_height)<=max_width){memcpy(output+used,"...",4);}
+    }
     ui_text(ui, x, y, output, pixel_height, color);
 }
 
