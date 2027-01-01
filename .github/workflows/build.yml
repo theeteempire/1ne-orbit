@@ -111,7 +111,8 @@ jobs:
               sleep $((attempt * 15))
             done
           }
-          retry dkp-pacman -Sy --noconfirm devkitA64
+          # The pinned SDK installer supplies the compiler and signed packages.
+          # Avoid a redundant global repository refresh (403 on the old endpoint).
           retry sh /tmp/ounce-devkit/install.sh
           mkdir -p engine-output
           dkp-pacman -Q > engine-output/sdk-packages.txt
@@ -180,7 +181,7 @@ jobs:
           mkdir -p assets
           cp engine-output/orbit_engine.bin assets/orbit_engine.bin
       - name: Install signed GPU SDK for optional experimental candidate
-        if: matrix.variant == 'candidate' && (vars.ORBIT_EXPERIMENTAL_GPU == '1' || github.ref == 'refs/heads/review/orbit-polish-beta12' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13-sw1')
+        if: matrix.variant == 'candidate' && (vars.ORBIT_EXPERIMENTAL_GPU == '1' || github.ref == 'refs/heads/review/orbit-polish-beta12' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13-sw1' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13-fixed')
         run: |
           set -eu
           git init /tmp/orbit-gpu-sdk
