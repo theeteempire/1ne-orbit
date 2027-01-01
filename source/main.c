@@ -6883,7 +6883,7 @@ int main(int argc, char** argv) {
     apply_ui_theme(g_settings.button_theme);
     kCategoryColors[0] = COLOR_ACCENT;
     path_mkdirs(g_settings.default_install_path);
-    if(g_settings.launcher_enabled&&g_settings.launcher_startup==0)launcher_cache_load();
+    if(g_settings.launcher_enabled)launcher_cache_load();
     if(g_settings.launcher_startup==0&&g_settings.launcher_enabled){g_section_view=7;launcher_enter();draw_shop(&ui);}
 
     if (repos_load(REPOS_PATH, &g_repos, error, sizeof(error)) != 0) {
@@ -6904,7 +6904,12 @@ int main(int argc, char** argv) {
     bool nifm_ready = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
     http_set_proxy_prefix(g_settings.download_proxy);
 
-    /* Startup preference selects Wi-Fi or exclusive USB. */
+    /* Startup preference selects Wi-Fi or exclusive USB. Bring up the LAN
+     * server before any slow catalog work so remote/Visual QA is reachable
+     * immediately after the app launches. */
+    if(g_settings.wifi_auto && !g_settings.usb_auto && !g_transfer_server)
+        toggle_transfer_server();
+    wifi_boot_retry = !g_transfer_server;
 
     hidInitializeKeyboard();
     if(g_settings.launcher_startup!=0)draw_loading(&ui,"Library / network initialized",75);
@@ -6923,8 +6928,12 @@ int main(int argc, char** argv) {
     if(access(ORBIT_ENGINE_ROOT "/return-games",F_OK)==0){remove(ORBIT_ENGINE_ROOT "/return-games");if(g_settings.games_enabled){g_section_view=6;g_section_selected=0;game_enter();}}
     draw_shop(&ui);
     ui_boot_ms((unsigned)(armTicksToNs(armGetSystemTick()-boot_tick)/1000000ULL));
-    if(g_settings.wifi_auto && !g_settings.usb_auto){toggle_transfer_server();wifi_boot_retry=!g_transfer_server;}
-    if(!g_manifest.count||g_bootstrap_used)g_auto_sync_next_tick=armGetSystemTick();
+    /* Replace the embedded bootstrap catalog right away instead of waiting for
+     * an idle frame on a specific page; store, updates and launcher badges all
+     * depend on the live catalog. */
+    if(g_network_ready && (!g_manifest.count || g_bootstrap_used))catalog_sync_start();
+    else if(!g_manifest.count||g_bootstrap_used)g_auto_sync_next_tick=armGetSystemTick();
+    if(g_settings.wifi_auto && !g_settings.usb_auto) wifi_boot_retry = !g_transfer_server;
     if(g_network_ready&&g_manifest.count>0)icon_prefetch_start(false);
     /* Package-state cache belongs to the UI thread. */
 
@@ -6947,8 +6956,10 @@ int main(int argc, char** argv) {
             }
             internet_ui_state=st.state;
         }
-        bool launcher_changed=g_settings.launcher_enabled||launcher_running||launcher_image.running?launcher_tick():false;
-        bool game_changed=g_settings.games_enabled||game_index.running||game_image.running?game_tick():false;
+        /* Always tick background indexers: deferring them to the active tab
+         * left programs, updates and covers empty after boot. */
+        bool launcher_changed=launcher_tick();
+        bool game_changed=game_tick();
         if(game_changed&&g_section_view==6&&!g_settings_screen&&!g_repo_manager&&!g_log_screen&&!g_show_transfer_panel&&!g_confirm_action&&!g_context_menu&&!g_screen_off)draw_shop(&ui);
         if(launcher_changed&&g_section_view==7&&!g_settings_screen&&!g_repo_manager&&!g_log_screen&&!g_show_transfer_panel&&!g_confirm_action&&!g_context_menu&&!g_screen_off)draw_shop(&ui);
         if (!catalog_sync_active()) transfer_server_resume(g_transfer_server);

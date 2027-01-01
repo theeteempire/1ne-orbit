@@ -88,6 +88,12 @@ void ui_circle(Ui* ui, int center_x, int center_y, int radius, u32 color);
 /// round icon tiles on cards and the detail screen.
 void ui_image_rounded(Ui* ui, int x, int y, int width, int height, int radius,
                       const u32* pixels, int image_width, int image_height);
+/// Perspective-correct textured quad for physical 2.5D/3D game boxes.
+/// corners are TL,TR,BR,BL in screen space; depth[4] is positive per-corner
+/// distance used for projective interpolation; uv maps the cropped source rect.
+void ui_image_quad(Ui* ui, const float corners[4][2], const float depth[4],
+                   const u32* pixels, int image_width, int image_height,
+                   float u0, float v0, float u1, float v1, float shade);
 
 /// Loads a PNG/JPEG from SD into an RGBA8 buffer. Caller frees pixels.
 int ui_load_image_memory(const unsigned char* data, size_t length, u32** pixels, int* width, int* height);

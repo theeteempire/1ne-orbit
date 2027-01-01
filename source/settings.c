@@ -198,6 +198,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->list_view = 0;
     settings->launcher_columns=6;
     settings->games_enabled=true;settings->launcher_enabled=true;
+    settings->launcher_startup=1; /* default to Store; launcher remains one tap away */
     settings->gallery_rows=4;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;

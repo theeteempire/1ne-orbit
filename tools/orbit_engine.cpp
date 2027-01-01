@@ -52,16 +52,22 @@ static bool exists_file(const char*p){return access(p,F_OK)==0;}
 static bool foreign_state(){return exists_file(ORBIT_ENGINE_FOREIGN)||exists_file(ORBIT_ENGINE_FOREIGN2);}
 static void paint(const std::string& heading,const std::string& detail,double fraction=-1,const char* footer="B  Cancel"){
  if(!display_ready)return;
- const auto bg=MakeColor(9,17,32),panel=MakeColor(18,34,55),white=MakeColor(234,244,253),cyan=MakeColor(93,211,247),muted=MakeColor(149,173,196);
- canvas.Clear(bg);canvas.FillRoundRect(74,76,1132,568,22,panel);
- font.Draw(canvas,112,112,"AllNROStore",32,cyan);
- for(int ring=0;ring<2;ring++)for(int k=0;k<88;k++){double a=k*6.28318530718/88.0;int x=640+int(std::cos(a)*(130+ring*21)),y=205+int(std::sin(a)*(44+ring*8));canvas.FillRoundRect(x,y,3,3,1,ring?MakeColor(99,95,203):MakeColor(47,156,213));}
- canvas.FillRoundRect(604,167,72,72,16,MakeColor(15,48,85));
- canvas.FillRoundRect(617,203,12,23,5,MakeColor(59,223,235));canvas.FillRoundRect(633,191,12,35,5,MakeColor(73,154,250));canvas.FillRoundRect(649,178,12,48,5,MakeColor(138,121,253));
- font.Draw(canvas,112,248,heading,30,white);
- int y=302;for(size_t i=0;i<detail.size()&&y<500;){size_t e=std::min(i+76,detail.size());size_t nl=detail.find('\n',i);if(nl<e)e=nl;else if(e<detail.size()){size_t sp=detail.rfind(' ',e);if(sp!=std::string::npos&&sp>i)e=sp;}font.Draw(canvas,112,y,detail.substr(i,e-i),24,muted);y+=32;i=e;while(i<detail.size()&&(detail[i]==' '||detail[i]=='\n'))++i;}
- if(fraction>=0){canvas.FillRoundRect(112,519,1056,10,5,MakeColor(39,66,92));int w=int(1056*std::clamp(fraction,0.0,1.0));if(w>0)canvas.FillRoundRect(112,519,w,10,5,cyan);}
- font.Draw(canvas,112,580,footer,24,white);
+ /* Match AllNROStore's standard progress panel and bar geometry so the
+  * external "Preparing" screen is visually consistent with install/download
+  * progress inside the app. */
+ const auto bg=MakeColor(9,17,32),panel=MakeColor(18,34,55),white=MakeColor(245,249,255),cyan=MakeColor(104,208,255),muted=MakeColor(162,181,209),track=MakeColor(39,59,86);
+ canvas.Clear(bg);
+ canvas.FillRoundRect(124,104,1118,201,18,panel);
+ canvas.FillRoundRect(154,134,58,58,15,MakeColor(15,48,85));
+ canvas.FillRoundRect(168,150,10,26,4,MakeColor(59,223,235));
+ canvas.FillRoundRect(181,142,10,42,4,MakeColor(73,154,250));
+ canvas.FillRoundRect(194,135,10,56,4,MakeColor(138,121,253));
+ font.Draw(canvas,233,135,heading,26,white);
+ int y=174;for(size_t i=0;i<detail.size()&&y<212;){size_t e=std::min(i+76,detail.size());size_t nl=detail.find('\n',i);if(nl<e)e=nl;else if(e<detail.size()){size_t sp=detail.rfind(' ',e);if(sp!=std::string::npos&&sp>i)e=sp;}font.Draw(canvas,155,y,detail.substr(i,e-i),18,muted);y+=24;i=e;while(i<detail.size()&&(detail[i]==' '||detail[i]=='\n'))++i;}
+ if(fraction>=0){canvas.FillRoundRect(155,224,1050,8,4,track);int w=int(1050*std::clamp(fraction,0.0,1.0));if(w>0)canvas.FillRoundRect(155,224,w,8,w<8?w/2:4,cyan);}
+ char pct[16];std::snprintf(pct,sizeof pct,"%d%%",int(100*std::clamp(fraction,0.0,1.0)));
+ font.Draw(canvas,1146,251,pct,23,cyan);
+ font.Draw(canvas,155,265,footer,18,muted);
  void* image=nullptr;auto* win=cpuwinGet(fb.win);
  auto rc=acquire_cpu_frame(fb,image,[&](u32 slot)->Result{return win?cpuwinWaitImage(win,slot):MAKERESULT(Module_Libnx,LibnxError_NotInitialized);});
  if(R_SUCCEEDED(rc)){copy_frame(image,canvas.Data(),1280,720,[](u32 x,u32 y){return cpuwinPixelOffset(1280,x,y);});armDCacheFlush(image,fb.fb_size);cpuwinPresentImage(win,u32(fb.win->cur_slot));}

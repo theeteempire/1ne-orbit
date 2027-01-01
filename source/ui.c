@@ -1072,6 +1072,122 @@ void ui_image_rounded(Ui* ui, int x, int y, int width, int height, int radius,
     }
 }
 
+/* --- Perspective-correct textured quad rasterizer (3D game boxes) ------ */
+typedef struct {
+    float x, y;
+    float u, v, w; /* u/depth, v/depth, 1/depth */
+} QuadVert;
+
+static QuadVert quad_vert(const float corner[2], float depth, float u, float v) {
+    QuadVert q;
+    q.x = corner[0];
+    q.y = corner[1];
+    q.w = depth > 0.05f ? 1.0f / depth : 20.0f;
+    q.u = u * q.w;
+    q.v = v * q.w;
+    return q;
+}
+
+static bool quad_edge(QuadVert a, QuadVert b, float y, QuadVert* out) {
+    if ((y < a.y && y < b.y) || (y >= a.y && y >= b.y))
+        return false;
+    float t = (y - a.y) / (b.y - a.y);
+    out->x = a.x + (b.x - a.x) * t;
+    out->y = y;
+    out->u = a.u + (b.u - a.u) * t;
+    out->v = a.v + (b.v - a.v) * t;
+    out->w = a.w + (b.w - a.w) * t;
+    return true;
+}
+
+static void ui_quad_tri(Ui* ui, QuadVert a, QuadVert b, QuadVert c,
+                        const u32* pixels, int iw, int ih, float shade) {
+    if (b.y < a.y) { QuadVert t = a; a = b; b = t; }
+    if (c.y < b.y) { QuadVert t = b; b = c; c = t; }
+    if (b.y < a.y) { QuadVert t = a; a = b; b = t; }
+    if (c.y <= a.y) return;
+    int y_start = (int)ceilf(a.y - 0.5f);
+    int y_end = (int)floorf(c.y - 0.5f);
+    if (y_start < 0) y_start = 0;
+    if (y_end >= UI_HEIGHT) y_end = UI_HEIGHT - 1;
+    for (int y = y_start; y <= y_end; y++) {
+        float sy = (float)y + 0.5f;
+        QuadVert hits[2];
+        int count = 0;
+        QuadVert h;
+        if (quad_edge(a, b, sy, &h)) hits[count++] = h;
+        if (quad_edge(a, c, sy, &h)) hits[count++] = h;
+        if (quad_edge(b, c, sy, &h)) hits[count++] = h;
+        if (count < 2) continue;
+        QuadVert left = hits[0], right = hits[1];
+        if (right.x < left.x) { QuadVert t = left; left = right; right = t; }
+        if (right.x - left.x < 0.01f) continue;
+        int x_start = (int)ceilf(left.x - 0.5f);
+        int x_end = (int)floorf(right.x - 0.5f);
+        if (x_start < 0) x_start = 0;
+        if (x_end >= UI_WIDTH) x_end = UI_WIDTH - 1;
+        for (int x = x_start; x <= x_end; x++) {
+            float sx = (float)x + 0.5f;
+            float span = right.x - left.x;
+            float t = (sx - left.x) / span;
+            float coverage = 1.0f;
+            if (t < 0.0f || t > 1.0f) continue;
+            float edge = (float)x - (left.x - 0.5f);
+            if (edge < 1.0f) coverage *= edge;
+            float edge2 = (right.x + 0.5f) - (float)x;
+            if (edge2 < 1.0f) coverage *= edge2;
+            float w = left.w + (right.w - left.w) * t;
+            if (w <= 0.0001f) continue;
+            float u = (left.u + (right.u - left.u) * t) / w;
+            float v = (left.v + (right.v - left.v) * t) / w;
+            if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) continue;
+            float fx = u * (float)(iw - 1);
+            float fy = v * (float)(ih - 1);
+            int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+            float tx = fx - (float)x0, ty = fy - (float)y0;
+            if (x0 < 0) x0 = 0;
+            if (y0 < 0) y0 = 0;
+            if (x0 >= iw - 1) x0 = iw - 1;
+            if (y0 >= ih - 1) y0 = ih - 1;
+            int x1 = x0 + 1 < iw ? x0 + 1 : x0;
+            int y1 = y0 + 1 < ih ? y0 + 1 : y0;
+            const u32 c00 = pixels[y0 * iw + x0];
+            const u32 c10 = pixels[y0 * iw + x1];
+            const u32 c01 = pixels[y1 * iw + x0];
+            const u32 c11 = pixels[y1 * iw + x1];
+            float b0 = (float)(c00 & 0xffu) * (1.0f - tx) + (float)(c10 & 0xffu) * tx;
+            float b1 = (float)(c01 & 0xffu) * (1.0f - tx) + (float)(c11 & 0xffu) * tx;
+            float g0 = (float)((c00 >> 8) & 0xffu) * (1.0f - tx) + (float)((c10 >> 8) & 0xffu) * tx;
+            float g1 = (float)((c01 >> 8) & 0xffu) * (1.0f - tx) + (float)((c11 >> 8) & 0xffu) * tx;
+            float r0 = (float)((c00 >> 16) & 0xffu) * (1.0f - tx) + (float)((c10 >> 16) & 0xffu) * tx;
+            float r1 = (float)((c01 >> 16) & 0xffu) * (1.0f - tx) + (float)((c11 >> 16) & 0xffu) * tx;
+            unsigned alpha = (unsigned)(((c00 >> 24) & 0xffu) * (1.0f - tx) * (1.0f - ty) +
+                                        ((c10 >> 24) & 0xffu) * tx * (1.0f - ty) +
+                                        ((c01 >> 24) & 0xffu) * (1.0f - tx) * ty +
+                                        ((c11 >> 24) & 0xffu) * tx * ty);
+            unsigned r = (unsigned)((r0 * (1.0f - ty) + r1 * ty) * shade);
+            unsigned g = (unsigned)((g0 * (1.0f - ty) + g1 * ty) * shade);
+            unsigned b = (unsigned)((b0 * (1.0f - ty) + b1 * ty) * shade);
+            if (r > 255) r = 255;
+            if (g > 255) g = 255;
+            if (b > 255) b = 255;
+            blend_cov(ui, x, y, RGBA8(r, g, b, alpha), coverage);
+        }
+    }
+}
+
+void ui_image_quad(Ui* ui, const float corners[4][2], const float depth[4],
+                   const u32* pixels, int iw, int ih,
+                   float u0, float v0, float u1, float v1, float shade) {
+    if (!ui || !pixels || iw <= 0 || ih <= 0) return;
+    QuadVert q[4];
+    for (int i = 0; i < 4; i++)
+        q[i] = quad_vert(corners[i], depth[i], i == 0 || i == 3 ? u0 : u1,
+                         i < 2 ? v0 : v1);
+    ui_quad_tri(ui, q[0], q[1], q[2], pixels, iw, ih, shade);
+    ui_quad_tri(ui, q[0], q[2], q[3], pixels, iw, ih, shade);
+}
+
 int ui_load_image_memory(const unsigned char* data, size_t length, u32** pixels, int* width, int* height) {
     *pixels=NULL;*width=0;*height=0;
     int w=0,h=0,c=0;
