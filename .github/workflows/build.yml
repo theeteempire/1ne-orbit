@@ -67,6 +67,10 @@ jobs:
         run: cc -std=gnu11 -Isource tests/test_launcher_native.c source/game_library.c -o test_launcher && ./test_launcher
       - name: Native UI route regression
         run: python3 tests/test_ui601.py
+      - name: Aurora GLES2 shader compile and link (host Mesa)
+        run: |
+          sudo apt-get install -y --no-install-recommends libegl1 libgles2 libgl1-mesa-dri
+          python3 tests/test_aurora_shader.py
       - name: Connection handoff regression
         run: python3 tests/test_connection602.py
       - name: Catalog refresh regression

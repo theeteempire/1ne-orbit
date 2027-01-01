@@ -1,0 +1,7 @@
+# Orbit Aurora Cinema 2027 — Beta 12
+- Preserves the existing 1280×720 logical layout, original icons, sidebar, content coordinates, LAN pages and transport code. GPU presentation scales to the actual EGL surface; not a claim of native 4K rendering or measured 120 Hz.
+- GPU shader: two subtle procedural dark-space aurora ribbons, tab-specific tints, orbital accent for games, focus glint and launch halo. No new texture upload on idle animation frames. Transitions target 150 ms, idle cap 24 FPS; effects are disabled during USB, active transfer, catalog sync, remote viewing or with Interface motion off. GPU SDK availability determines whether the GPU candidate can build.
+- Framebuffer fallback: one cached frame, 15 FPS idle cap, short page transitions and bounded launch rings. No delayed game or app launch; no additional synthetic progress steps.
+- Y: Launcher 7 layouts; Games 5; Store 6; Files 4; Connections cycles overview/details/activity; Downloads switches Updates and install queue; Settings cycles categories. Preferences for content layouts persist. Theme is in Settings.
+- Retains Beta 11 catalog recovery and game mode selection safeguards, without changing the embedded engine. No automatic crash report upload or hbmenu replacement.
+- Host checks are not Switch hardware checks. Real battery use, frame pacing, launch compatibility and Wi-Fi throughput need device revalidation.

@@ -169,3 +169,15 @@ assert 'game_cover_box_preview' in games and 'if(!game_suggestions.count)return;
 assert 'game_picker_start(g);return;' in games
 assert 'if(a<0||a>7)return false;' in main
 print("PASS: Beta 7 cache, uninstall refresh, plugin subview, touch gesture, visible artwork and update picker routes")
+
+# Cinema layout switch is not a theme switch; each real tab retains its action map.
+assert 'cycle_library_layout();ui_orbit_layout_changed();' in main
+assert 'ui_orbit_layout_changed();section_action(60+(g_settings.file_layout+1)%4)' in main
+assert 'ui_orbit_layout_changed();section_open(marked?5:1)' in main
+assert 'ds_section=(ds_section+1)%8' in main
+assert 'ui_orbit_layout_changed();launcher_set_layout' in launcher
+assert 'ui_orbit_layout_changed();int old=g_settings.games_view' in games
+ui=Path('source/ui.c').read_text()
+assert 'orbit_gpu_present(NULL,ease' in ui and 'orbit_cpu_ribbons' in ui
+assert 'transfer_server_remote_wanted(g_transfer_server)' in main
+print("PASS: Cinema Y routes, cached frame animation and Remote View suppression")
