@@ -63,6 +63,8 @@ jobs:
         run: cc -std=gnu11 -Wall -Wextra -Werror -Isource tests/test_torbox.c source/torbox.c source/json_util.c -o test_torbox && ./test_torbox
       - name: Internal engine handoff protocol
         run: cc -std=c11 -Wall -Wextra -Werror -Isource tests/test_engine_request.c -o test_engine && ./test_engine
+      - name: Portable Switch 1 compatibility copy test
+        run: python3 tests/test_compat_copy.py
       - name: Native Launcher host harness
         run: cc -std=gnu11 -Isource tests/test_launcher_native.c source/game_library.c -o test_launcher && ./test_launcher
       - name: Native UI route regression
@@ -178,7 +180,7 @@ jobs:
           mkdir -p assets
           cp engine-output/orbit_engine.bin assets/orbit_engine.bin
       - name: Install signed GPU SDK for optional experimental candidate
-        if: matrix.variant == 'candidate' && (vars.ORBIT_EXPERIMENTAL_GPU == '1' || github.ref == 'refs/heads/review/orbit-polish-beta12' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13')
+        if: matrix.variant == 'candidate' && (vars.ORBIT_EXPERIMENTAL_GPU == '1' || github.ref == 'refs/heads/review/orbit-polish-beta12' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13' || github.ref == 'refs/heads/review/orbit-visual-qa-beta13-sw1')
         run: |
           set -eu
           git init /tmp/orbit-gpu-sdk
