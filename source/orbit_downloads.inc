@@ -76,7 +76,7 @@ static void orbit_diagnostics(Ui*u){
     char catalog[80],timing[80]="Not measured";
     MtpServerStatus m={0};mtp_server_get_status(&m);
     snprintf(catalog,sizeof catalog,"%d applications",g_manifest.count);
-    if(u->last_frame_ms>0)snprintf(timing,sizeof timing,"%.2f ms",u->last_frame_ms);
+    float avg,p95,max;if(ui_frame_stats(u,&avg,&p95,&max))snprintf(timing,sizeof timing,"%.1f avg / %.1f p95 / %.1f max ms",avg,p95,max);
     orbit_shell(u,5,"Diagnostics","Device and connection status");
     orbit_panel(u,124,110,1118,516,18,false);
     const int icons[]={7,1,2,3,6};

@@ -16,10 +16,10 @@ int main(void) {
     assert(s.gallery_rows==4 && s.list_rows==8);
     assert(s.navigation_layout==0 && s.file_layout==0);
     assert(s.launcher_layout==0 && s.launcher_startup==0 && s.launcher_columns==6);
-    for(int i=0;i<4;i++){s.launcher_layout=i;s.launcher_startup=i%3;s.launcher_columns=4+i%3;
+    for(int i=0;i<7;i++){s.launcher_layout=i;s.games_view=i%5;s.library_layout=i%6;s.local_reports=i%2;s.launcher_startup=i%3;s.launcher_columns=4+i%3;
         assert(!settings_save(path,&s,err,sizeof err));
         assert(!settings_load(path,&s,err,sizeof err));
-        assert(s.launcher_layout==i&&s.launcher_startup==i%3&&s.launcher_columns==4+i%3);
+        assert(s.launcher_layout==i&&s.launcher_startup==i%3&&s.launcher_columns==4+i%3&&s.games_view==i%5&&s.library_layout==i%6&&s.local_reports==(bool)(i%2));
     }
     for(int i=0;i<4;i++){
         s.file_layout=i;

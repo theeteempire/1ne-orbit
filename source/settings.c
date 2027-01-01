@@ -89,6 +89,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"gamesEnabled\": %d,\n  \"gamesFolder\": ", settings->games_enabled);
     write_json_string(file, settings->games_folder);
     fprintf(file, ",\n  \"launcherLayout\": %d,\n  \"launcherStartup\": %d,\n  \"launcherColumns\": %d",settings->launcher_layout,settings->launcher_startup,settings->launcher_columns);
+    fprintf(file, ",\n  \"gamesView\": %d,\n  \"libraryLayout\": %d,\n  \"localReports\": %d",settings->games_view,settings->library_layout,settings->local_reports);
     fprintf(file, ",\n  \"featuredRank\": %d", settings->featured_rank);
     fprintf(file, ",\n  \"navigationLayout\": %d", settings->navigation_layout);
     fprintf(file, ",\n  \"galleryRows\": %d,\n  \"listRows\": %d", settings->gallery_rows, settings->list_rows);
@@ -111,12 +112,16 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
         remove(temporary);
         return fail(err, err_size, "cannot write settings.json");
     }
-    remove(path);
-    if (rename(temporary, path) != 0) {
-        remove(temporary);
-        return fail(err, err_size, "cannot replace settings.json");
+    char previous[340];snprintf(previous,sizeof previous,"%s.previous",path);
+    if(rename(temporary,path)==0){remove(previous);return 0;}
+    FILE*old=fopen(path,"rb");if(old){fclose(old);
+        FILE*backup=fopen(previous,"rb");if(backup){fclose(backup);remove(previous);}
+        if(rename(path,previous)==0){
+            if(rename(temporary,path)==0){remove(previous);return 0;}
+            rename(previous,path);
+        }
     }
-    return 0;
+    remove(temporary);return fail(err,err_size,"cannot replace settings.json");
 }
 
 static int parse_int_token(const char* text, const jsmntok_t* token, int* out) {
@@ -194,6 +199,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->gallery_rows=4;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;
+    settings->local_reports = true;
     settings->wifi_auto = true;
     settings->usb_auto = false;
     settings->wifi_password = false;
@@ -207,6 +213,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
 
     bool theme_picker_saved=false, lan_password_saved=false;
     FILE* file = fopen(path, "rb");
+    if(!file&&errno==ENOENT){char previous[340];snprintf(previous,sizeof previous,"%s.previous",path);if(rename(previous,path)==0)file=fopen(path,"rb");else errno=ENOENT;}
     if (!file) {
         if (errno == ENOENT)
             return settings_save(path, settings, err, err_size);
@@ -297,7 +304,10 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
             } else if(key_length==12&&!memcmp(key_text,"gamesEnabled",12)){settings->games_enabled=number!=0;
-            } else if(key_length==14&&!memcmp(key_text,"launcherLayout",14)){if(number>=0&&number<4)settings->launcher_layout=number;
+            } else if(key_length==14&&!memcmp(key_text,"launcherLayout",14)){if(number>=0&&number<7)settings->launcher_layout=number;
+            } else if(key_length==9&&!memcmp(key_text,"gamesView",9)){if(number>=0&&number<5)settings->games_view=number;
+            } else if(key_length==13&&!memcmp(key_text,"libraryLayout",13)){if(number>=0&&number<6)settings->library_layout=number;
+            } else if(key_length==12&&!memcmp(key_text,"localReports",12)){settings->local_reports=number!=0;
             } else if(key_length==15&&!memcmp(key_text,"launcherStartup",15)){if(number>=0&&number<3)settings->launcher_startup=number;
             } else if(key_length==15&&!memcmp(key_text,"launcherColumns",15)){if(number>=4&&number<=6)settings->launcher_columns=number;
             } else if(key_length==12&&!memcmp(key_text,"featuredRank",12)){

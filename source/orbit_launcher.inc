@@ -5,7 +5,7 @@ static int launcher_count,launcher_visible[MAX_DISCOVERED_NROS],launcher_total;
 static char launcher_query[128];
 static bool launcher_menu,launcher_confirm,launcher_yes,launcher_plugins;
 static int launcher_choice;
-static const char*launcher_layouts[]={"Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus"};
+#include "orbit_layouts.h"
 #define LAUNCHER_ART_MAX 32
 typedef struct {int index,w,h;u32*pixels;} LauncherArt;
 static LauncherArt launcher_art[LAUNCHER_ART_MAX];
@@ -289,7 +289,7 @@ static void launcher_draw(Ui*u){
     launcher_button(u,326,94,190,"Refresh",1,false,104);
     launcher_button(u,545,94,210,"Settings",4,false,106);
     launcher_button(u,767,94,230,launcher_plugins?"Apps  ZR":"KaiHEN  ZR",14,false,107);
-    ui_text(u,1050,107,launcher_layouts[g_settings.launcher_layout],16,ORBIT_M);
+    ui_text(u,1050,107,orbit_launcher_layouts[g_settings.launcher_layout].name,16,ORBIT_M);
     LauncherApp*a=launcher_selected();
     if(!a){orbit_panel(u,124,159,1118,424,18,false);orbit_title(u,154,187,launcher_ready?(launcher_plugins?"No launchable KaiHEN NRO plugins":"No installed applications"):"Loading installed applications...",27,ORBIT_W);ui_text(u,154,229,launcher_ready?"Install homebrew from Store, then open Launcher.":"The library is indexing in the background.",19,ORBIT_M);}
     else if(g_settings.launcher_layout==0){
@@ -325,10 +325,45 @@ static void launcher_draw(Ui*u){
 #endif
         if(flow){ui_fill_gradient(u,558,512,250,42,12,RGBA8(59,121,174,90),RGBA8(9,17,35,0));}
         snprintf(label,sizeof label,"%d / %d",g_section_selected+1,launcher_total);ui_text(u,635,554,label,18,ORBIT_M);
+    }else if(g_settings.launcher_layout==4){
+        int pitch=52,first=g_section_selected/8*8,shift=0;
+#ifndef LAUNCHER_HOST_TEST
+        os_config(&browse,7,4,launcher_total*pitch,416,g_section_selected,pitch);
+        first=(int)browse.pos/pitch;shift=(int)browse.pos%pitch;ui_clip_set(u,124,149,1118,424);
+#endif
+        for(int j=0;j<9&&first+j<launcher_total;j++){
+            int pos=first+j,index=launcher_visible[pos],y=149+j*pitch-shift;LauncherApp*b=&launcher_apps[index];
+            orbit_panel(u,124,y,1110,49,10,pos==g_section_selected);
+            launcher_icon(u,index,136,y+4,40);orbit_label(u,190,y+12,b->game.title,19,ORBIT_W,520);
+            ui_text_truncated(u,750,y+15,b->game.version[0]?b->game.version:"Homebrew",15,ORBIT_M,210);
+            if(b->update)orbit_icon(u,1119,y+13,16,ORBIT_B);
+#ifndef LAUNCHER_HOST_TEST
+            browse_row(124,y,1110,49,pos,124,149,1242,573);
+#else
+            touch_add(124,y,1110,49,TCH_SECTION_ROW,pos);
+#endif
+        }
+#ifndef LAUNCHER_HOST_TEST
+        ui_clip_clear(u);browse_scrollbar(u,false,1237,149,416);
+#endif
+    }else if(g_settings.launcher_layout==5){
+        int cols=4,pitch=211,first=g_section_selected/cols/2*cols*2,shift=0;
+#ifndef LAUNCHER_HOST_TEST
+        os_config(&browse,7,5,((launcher_total+cols-1)/cols)*pitch,422,g_section_selected/cols,pitch);
+        first=(int)browse.pos/pitch*cols;shift=(int)browse.pos%pitch;ui_clip_set(u,124,149,1118,424);
+#endif
+        int slots=cols*3;
+#ifdef LAUNCHER_HOST_TEST
+        slots=cols*2;
+#endif
+        for(int j=0;j<slots&&first+j<launcher_total;j++)launcher_card(u,first+j,124+j%cols*279,149+j/cols*pitch-shift,267,201,138);
+#ifndef LAUNCHER_HOST_TEST
+        ui_clip_clear(u);browse_scrollbar(u,false,1237,149,422);
+#endif
     }else{
         int first=g_section_selected/7*7,shift=0,rows=7;
 #ifndef LAUNCHER_HOST_TEST
-        os_config(&browse,7,3,launcher_total*58,406,g_section_selected,58);
+        os_config(&browse,7,g_settings.launcher_layout,launcher_total*58,406,g_section_selected,58);
         first=(int)browse.pos/58;shift=(int)browse.pos%58;rows=8;
 #endif
         orbit_panel(u,124,149,661,425,18,false);orbit_panel(u,801,149,441,425,18,false);
@@ -349,7 +384,8 @@ static void launcher_draw(Ui*u){
 #ifndef LAUNCHER_HOST_TEST
         ui_clip_clear(u);browse_scrollbar(u,false,777,157,406);
 #endif
-        launcher_icon(u,launcher_visible[g_section_selected],914,166,212);
+        launcher_icon(u,launcher_visible[g_section_selected],g_settings.launcher_layout==6?959:914,166,g_settings.launcher_layout==6?122:212);
+        if(g_settings.launcher_layout==6)ui_text_truncated(u,825,310,a->game.path,15,ORBIT_M,393);
         orbit_label(u,825,397,a->game.title,25,ORBIT_W,393);
         ui_text_truncated(u,825,435,a->game.author,18,ORBIT_M,393);
         ui_text_truncated(u,825,468,a->game.version,18,ORBIT_B,393);
@@ -433,7 +469,7 @@ static void launcher_action(int action){
         GameEntry check;if(!games_read_nro(a->game.path,&check)){set_status("App no longer available.");launcher_refresh();return;}
         if(store_busy()){set_status("Finish active transfers before launching.");return;}
 #ifndef LAUNCHER_HOST_TEST
-        if(g_ui){ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,7,"Launcher","Launching application");ui_orbit_enter(201,g_settings.animations);orbit_panel(g_ui,235,180,850,360,24,false);launcher_icon(g_ui,launcher_visible[g_section_selected],266,256,180);ui_orbit_launch(266,256,180,180);orbit_label(g_ui,480,237,a->game.title,27,ORBIT_W,570);ui_text(g_ui,480,286,"Launching application",19,ORBIT_M);ui_end(g_ui);}
+        if(g_ui){ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,7,"Launcher","Launching application");ui_orbit_enter(201,g_settings.animations);orbit_panel(g_ui,235,180,850,360,24,false);launcher_icon(g_ui,launcher_visible[g_section_selected],266,256,180);ui_orbit_launch(266,256,180,180);ui_orbit_launch_effect(g_ui,266,256,180,180,false);orbit_label(g_ui,480,237,a->game.title,27,ORBIT_W,570);ui_text(g_ui,480,286,"Launching application",19,ORBIT_M);ui_end(g_ui);}
 #endif
         char args[GAME_PATH+4];snprintf(args,sizeof args,"\"%s\"",a->game.path);
         if(R_SUCCEEDED(envSetNextLoad(a->game.path,args)))g_quit=true;
@@ -468,10 +504,10 @@ static void launcher_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool
     else if(action>=100&&action<=113)launcher_action(action);
     else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<launcher_total)g_section_selected=r->index;}
     else if(down&HidNpadButton_X)launcher_action(111);
-    else if(down&HidNpadButton_Y){launcher_set_layout((g_settings.launcher_layout+1)%4);set_status("Layout: %s",launcher_layouts[g_settings.launcher_layout]);}
+    else if(down&HidNpadButton_Y){ui_orbit_layout_changed();launcher_set_layout((g_settings.launcher_layout+1)%LAUNCHER_LAYOUT_COUNT);set_status("Layout: %s",orbit_launcher_layouts[g_settings.launcher_layout].name);}
     else if(a)launcher_action(110);
     else if(launcher_total){
-        int step=g_settings.launcher_layout==0?g_settings.launcher_columns:1;
+        int step=g_settings.launcher_layout==0?g_settings.launcher_columns:g_settings.launcher_layout==5?4:1;
         if(nav&HidNpadButton_Left)g_section_selected--;
         else if(nav&HidNpadButton_Right)g_section_selected++;
         else if(nav&HidNpadButton_Up)g_section_selected-=step;

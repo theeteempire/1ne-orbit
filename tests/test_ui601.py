@@ -87,7 +87,7 @@ typedef struct { int kind,index; } TouchRegion;
 static int g_section_view, g_transfer_tab, g_setting_row, g_selected, g_scroll_page;
 static int ds_section,cm_section,g_category,g_filter,g_scroll_pixels,g_scroll_velocity;
 static int request, action, search;
-static struct {bool games_enabled;} g_settings;
+static struct {bool games_enabled;int library_layout;} g_settings;
 static bool g_settings_screen,g_show_transfer_panel,g_log_screen,g_versions_screen,g_repo_manager;
 static bool ds_inside,cm_expanded,gallery_details,ds_theme_picker,g_sidebar_focus,g_scroll_settling;
 static char g_search[4];
@@ -147,7 +147,8 @@ print("PASS: 36 native page routes, logo reset, search, 12 filters and no transf
 launcher=Path("source/orbit_launcher.inc").read_text()
 assert "games_read_nro" in launcher and "unlink(path)" in launcher and "envSetNextLoad" in launcher
 assert "launcher_protected(a)" in launcher and "transfer_server_resume" in launcher
-assert "Orbit Compact" in launcher and "Orbit Shelf" in launcher and "Orbit Flow" in launcher and "Orbit Focus" in launcher
+layouts=Path("source/orbit_layouts.h").read_text()
+assert all(name in layouts for name in ("Orbit Compact","Orbit Shelf","Orbit Flow","Orbit Focus","Orbit Rows","Orbit Poster Wall","Orbit Split","Cover Strip","Poster Grid"))
 print("PASS: native Launcher routing and safety boundaries")
 
 # Performance routes: revisiting Launcher/Games uses the current snapshots.

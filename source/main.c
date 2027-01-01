@@ -44,6 +44,7 @@
 #include "readme.h"
 #include "repos.h"
 #include "settings.h"
+#include "orbit_layouts.h"
 #include "shortcuts.h"
 #include "text_util.h"
 #include "theme.h"
@@ -83,7 +84,7 @@
 #define LEGACY_DEFAULT_REPO_URL_2 "https://raw.githubusercontent.com/theeteempire/allnrostore-catalog/refs/heads/main/catalog.json"
 #define LEGACY_DEFAULT_REPO_URL "https://raw.githubusercontent.com/HerXayah/brewstore-repo/main/catalog.json"
 #define VISIBLE_COLUMNS 3
-#define LIST_VISIBLE_COUNT (g_settings.list_rows==6?6:g_settings.list_rows==10?10:8)
+#define LIST_VISIBLE_COUNT (g_settings.library_layout==1?6:g_settings.library_layout==3?10:g_settings.list_rows==6?6:g_settings.list_rows==10?10:8)
 #define REPO_VISIBLE_ROWS 10
 #define VERSION_VISIBLE_ROWS 8
 #define CONTENT_TOP 112
@@ -355,6 +356,7 @@ typedef struct {
     float bps;
     float peak;
     float history[USB_HISTORY_SAMPLES];
+    int history_direction[USB_HISTORY_SAMPLES];
     int head;
     int count;
 } UsbLinkMeter;
@@ -723,7 +725,7 @@ static int visible_count(void);
 
 static bool library_list6(void){return g_list_view||gallery_details;}
 static bool use_gallery6(void){return !library_list6();}
-static int rows6(void){return g_settings.gallery_rows==2?2:g_settings.gallery_rows==4?4:3;}
+static int rows6(void){return g_settings.library_layout==4?2:g_settings.gallery_rows==2?2:g_settings.gallery_rows==4?4:3;}
 static int view_page_size(void){
     return library_list6()?LIST_VISIBLE_COUNT:rows6()*3;
 }
@@ -2246,12 +2248,13 @@ static u32 ux_mix(u32 a,u32 b,int n){
 static void draw_loading(Ui*ui,const char*message,int percent){
     if(!ui)return;
     ui_begin(ui);touch_targets_clear();
+    ui_orbit_tab(7);ui_orbit_enter(202,g_settings.animations);
     ui_orbit_art(ui,0,0,1280,720,0,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     orbit_panel(ui,270,205,740,310,24,false);
     ui_orbit_art(ui,271,206,739,157,20,1,COLOR_ACCENT_DIM,COLOR_PANEL);
     if(g_app_icon_pixels)ui_image_rounded(ui,309,247,70,70,18,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     orbit_title(ui,403,255,"AllNROStore",36,ORBIT_W);
-    ui_text(ui,404,301,"Orbit Compact    /    v" APP_VERSION,16,ORBIT_M);
+    ui_text(ui,404,301,"Orbit Aurora Cinema    /    v" APP_VERSION,16,ORBIT_M);
     ui_text_truncated(ui,310,393,message?message:"Starting",19,ORBIT_W,640);
     orbit_bar(ui,310,452,660,percent/100.);
     ui_end(ui);
@@ -2385,7 +2388,7 @@ static void usb_meter_sample(const MtpServerStatus* s) {
         return;
     }
     const uint64_t elapsed = now - g_usb_meter.last_tick;
-    if (elapsed * 3 < freq) /* at most ~3 samples/s */
+    if (elapsed < freq) /* one immutable sample per second */
         return;
     const unsigned long long delta =
         bytes > g_usb_meter.last_bytes ? bytes - g_usb_meter.last_bytes : 0;
@@ -2401,7 +2404,8 @@ static void usb_meter_sample(const MtpServerStatus* s) {
         g_usb_meter.bps = g_usb_meter.bps * 0.45f + instant * 0.55f;
     if (g_usb_meter.bps < 16384.0f) /* settle to a clean zero when idle */
         g_usb_meter.bps = 0.0f;
-    g_usb_meter.history[g_usb_meter.head] = g_usb_meter.bps;
+    g_usb_meter.history[g_usb_meter.head] = instant;
+    g_usb_meter.history_direction[g_usb_meter.head]=s->direction;
     g_usb_meter.head = (g_usb_meter.head + 1) % USB_HISTORY_SAMPLES;
     if (g_usb_meter.count < USB_HISTORY_SAMPLES)
         g_usb_meter.count++;
@@ -3261,6 +3265,14 @@ static void select_button_theme(int next) {
     if(g_settings_screen)draw_settings(g_ui);
 }
 
+static void cycle_library_layout(void){
+    AppSettings old=g_settings;bool old_list=g_list_view,old_detail=gallery_details;
+    g_settings.library_layout=(g_settings.library_layout+1)%LIBRARY_LAYOUT_COUNT;
+    int mode=g_settings.library_layout;g_list_view=mode>=1&&mode<=3;gallery_details=mode==2;g_settings.list_view=g_list_view;
+    char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings=old;g_list_view=old_list;gallery_details=old_detail;set_status("Layout not saved");}
+    else set_status("Library layout: %s",orbit_library_layouts[mode]);
+    clamp_selection();store_scroll=(OrbitScroll){.page=-1};
+}
 static void clear_catalog_cache(void) {
     if (store_busy()) {set_status("Wait for sync and stop transfers before clearing caches.");draw_settings(g_ui);return;}
     path_remove_tree(REPO_CACHE_DIR);
@@ -6070,7 +6082,7 @@ static void install_version_choice(void) {
 
 #include "orbit_files.inc"
 #include "orbit_scroll.h"
-static OrbitScroll browse;
+static OrbitScroll browse,downloads_pull;
 static void browse_row(int x,int y,int w,int h,int index,int x0,int y0,int x1,int y1){
     if(x<x0){w-=x0-x;x=x0;}if(y<y0){h-=y0-y;y=y0;}
     if(x+w>x1)w=x1-x;if(y+h>y1)h=y1-y;
@@ -6086,6 +6098,7 @@ static void browse_scrollbar(Ui*u,bool horizontal,int x,int y,int length){
 }
 #include "crash_report.h"
 static void local_report(LocalReportKind kind,int rc){
+ if(!g_settings.local_reports)return;
  const char*dir=BREWSTORE_ROOT "/reports";if(path_mkdirs(dir))return;
  char p[256];time_t now=time(NULL);
  snprintf(p,sizeof p,"%s/%lld-%u.txt",dir,(long long)now,(unsigned)armGetSystemTick());
@@ -6125,6 +6138,7 @@ static void draw_section(Ui*u){
     if(g_section_view==7&&!launcher_menu&&!launcher_confirm)orbit_refresh_indicator(u,&browse,153);
     else if(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)orbit_refresh_indicator(u,&browse,153);
     else if(g_section_view==2&&!fm_menu&&!fm_confirm)orbit_refresh_indicator(u,&fm_pull,153);
+    else if(g_section_view==1||g_section_view==5)orbit_refresh_indicator(u,&downloads_pull,398);
     ui_end(u);
 }
 static void section_action(int action) {
@@ -6209,7 +6223,7 @@ static bool handle_primary_touch(const TouchRegion*region){
     cm_expanded=false;cm_section=0;
     if(a==0){
         g_category=CAT_ALL;g_filter=FILTER_ALL;g_search[0]=0;
-        g_scroll_page=g_selected=0;g_scroll_pixels=0;gallery_details=false;
+        g_scroll_page=g_selected=0;g_scroll_pixels=0;gallery_details=g_settings.library_layout==2;
         invalidate_visible();clamp_selection();
     }
     if(a==5&&g_section_view==2){section_action(24);return true;}
@@ -6233,7 +6247,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     }
     if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
         if(browse.page!=g_section_view)os_config(&browse,g_section_view,0,0,1,0,1);
-        bool horizontal=g_section_view==6||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
+        bool horizontal=(g_section_view==6&&g_settings.games_view==0)||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
         if(g_touch_down&&g_touch_moved&&g_touch_start_x>=124&&g_touch_start_y>=149&&g_touch_start_y<550&&!g_touch_multi){
             int delta=horizontal?g_touch_drag_dx:g_touch_drag_dy;
             if(delta){os_drag(&browse,delta,dt);g_touch_drag_dx=g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);}
@@ -6255,12 +6269,18 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
     if(g_section_view==6){game_input(region,down,nav,key_accept,key_exit);return;}
     int dy=touch_take_drag_dy();
-    static int queue_drag;
-    if(!g_touch_down)queue_drag=0;
-    if((g_section_view==1||g_section_view==5)&&g_touch_down&&g_touch_moved&&g_touch_start_y>=398&&g_touch_start_y<560){
-        queue_drag+=dy;touch_mark_handled();
-        if(abs(queue_drag)>=36){g_section_selected-=queue_drag/36;queue_drag%=36;draw_shop(g_ui);}
-        return;
+    if(g_section_view==1||g_section_view==5){
+        int count=g_section_view==1?g_marked_count:available_update_count();
+        os_config(&downloads_pull,g_section_view,0,count*81,162,g_section_selected,81);
+        if(g_touch_down&&g_touch_moved&&g_touch_start_y>=398&&g_touch_start_y<590){
+            if(dy){os_drag(&downloads_pull,dy,dt);touch_mark_handled();g_section_selected=(int)(downloads_pull.pos/81);draw_shop(g_ui);}return;
+        }
+        if(!g_touch_down){
+            bool redraw=false;
+            if(downloads_pull.refreshing&&!catalog_sync_pending()){os_refresh_finish(&downloads_pull);redraw=true;}
+            if(os_refresh_release(&downloads_pull)){if(pull_refresh_allowed())catalog_sync_request();else{os_refresh_finish(&downloads_pull);set_status("Finish active operations first.");}redraw=true;}
+            if(os_tick(&downloads_pull,dt,false,g_settings.animations)||redraw){if(!region&&!down&&!nav)g_section_selected=(int)(downloads_pull.pos/81);draw_shop(g_ui);}
+        }
     }
     if(g_section_view==2&&fm_confirm){
         if(nav&(HidNpadButton_Left|HidNpadButton_Right)){fm_confirm_yes=!fm_confirm_yes;draw_shop(g_ui);return;}
@@ -6320,7 +6340,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     if(g_section_view==5||g_section_view==1){
         bool marked=g_section_view==1;
         if(down&HidNpadButton_X){section_open(marked?5:1);return;}
-        if(down&HidNpadButton_Y){section_action(marked?2:51);return;}
+        if(down&HidNpadButton_Y){ui_orbit_layout_changed();section_open(marked?5:1);return;}
         if((down&HidNpadButton_A)||key_accept){section_action(marked?1:g_section_selected?53:available_update_count()?52:51);return;}
         if((nav&HidNpadButton_Up)||key_up){g_section_selected--;draw_shop(g_ui);}
         if((nav&HidNpadButton_Down)||key_down){g_section_selected++;draw_shop(g_ui);}
@@ -6332,7 +6352,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
             section_action(60+(g_settings.file_layout+((down&HidNpadButton_ZR)?1:3))%4);return;
         }
         if(down&HidNpadButton_X){section_action(4000+g_section_selected);return;}
-        if(down&HidNpadButton_Y){section_action(2000+g_section_selected);return;}
+        if(down&HidNpadButton_Y){ui_orbit_layout_changed();section_action(60+(g_settings.file_layout+1)%4);return;}
         int step=fm_grid?4:1;
         int delta=(nav&HidNpadButton_Up)||key_up?-step:(nav&HidNpadButton_Down)||key_down?step:0;
         if(fm_grid&&(nav&HidNpadButton_Left))delta=-1;
@@ -6378,7 +6398,7 @@ static void activate_sidebar_index(int index) {
         return;
     }
     if (index == SIDEBAR_NAV_VIEW) {
-        g_list_view = library_list6()?false:true;gallery_details=false;
+        g_list_view = library_list6()?false:true;gallery_details=false;g_settings.library_layout=0;
         g_settings.list_view = g_list_view ? 1 : 0;
         g_scroll_page = visible_count() ? g_selected / view_page_size() : 0;
         char view_error[128] = {0};
@@ -6595,6 +6615,7 @@ static void ds_connection_option(int i){
 static void ds_activate_row(int row){
     ds_inside=true;g_setting_row=row;
     if(!row&&ds_section>=6){g_setting_row=1;row=1;}
+    if(!row&&ds_section==4){g_settings_screen=false;section_open(2);if(path_mkdirs(BREWSTORE_ROOT "/reports")==0){snprintf(g_files.relative,sizeof g_files.relative,"allnrostore/reports");fb_scan(&g_files,"sdmc:/");}set_status("Reports are local only. Review and manually copy a selected report.");draw_shop(g_ui);return;}
     if(!row){ds_theme_picker=true;ds_theme_focus=ds_theme_slot(g_settings.button_theme);draw_settings(g_ui);return;}
     int i=row-1;
     if(!ds_section){
@@ -6626,10 +6647,12 @@ static void ds_activate_row(int row){
         else if(i==4)game_key_edit();
     }else if(ds_section==5){
         if(i==0){g_settings.featured_rank=(g_settings.featured_rank+1)%3;}
-        else if(i==1){g_settings.list_rows=LIST_VISIBLE_COUNT==10?6:LIST_VISIBLE_COUNT+2;}
+        else if(i==1){cycle_library_layout();draw_settings(g_ui);return;}
         else {g_settings_screen=false;g_filter=i==2?FILTER_INSTALLED:i==3?FILTER_FAVORITES:FILTER_ALL;g_category=CAT_ALL;g_search[0]=0;invalidate_visible();clamp_selection();draw_shop(g_ui);return;}
         char err[128]={0};if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))set_status("Cannot save preference: %s",err);
-    }else if((ds_section==3&&i==3)||(ds_section==4&&i==4)){
+    }else if(ds_section==4&&i==4){
+        bool old=g_settings.local_reports;g_settings.local_reports=!old;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))g_settings.local_reports=old;set_status(g_settings.local_reports?"Local reports enabled; never sent automatically.":"Local reports disabled.");
+    }else if(ds_section==3&&i==3){
         g_settings_screen=false;g_repo_manager=true;g_repo_selected=g_repo_scroll=0;draw_repo_manager(g_ui);return;
     }else if(ds_section==3){
         if(!i){manual_self_update_check();return;}
@@ -6646,14 +6669,15 @@ static void ds_activate_row(int row){
     draw_settings(g_ui);
 }
 static void ds_input(const TouchRegion*r,u64 down,u64 nav){
+    if((down&HidNpadButton_Y)&&!ds_theme_picker&&!ds_launcher_picker){ds_section=(ds_section+1)%8;ds_inside=false;g_setting_row=0;ui_orbit_layout_changed();draw_settings(g_ui);return;}
     int i=r&&r->kind==TCH_SETTING?r->index:-1;
     bool back=(down&HidNpadButton_B)||(r&&r->kind==TCH_SETTING_BACK);
     int dx=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:0;
     int dy=(nav&HidNpadButton_Down)?1:(nav&HidNpadButton_Up)?-1:0;
     if(ds_launcher_picker){
         if(back)ds_launcher_picker=false;
-        else if((i>=150&&i<=153)||(down&HidNpadButton_A)){launcher_set_layout(i>=150?i-150:ds_launcher_focus);ds_launcher_picker=false;}
-        else if(dx||dy)ds_launcher_focus=(ds_launcher_focus+4+dx+2*dy)%4;
+        else if((i>=150&&i<150+LAUNCHER_LAYOUT_COUNT)||(down&HidNpadButton_A)){launcher_set_layout(i>=150?i-150:ds_launcher_focus);ds_launcher_picker=false;}
+        else if(dx||dy)ds_launcher_focus=(ds_launcher_focus+LAUNCHER_LAYOUT_COUNT+dx+2*dy)%LAUNCHER_LAYOUT_COUNT;
         else return;
     }else if(ds_theme_picker){
         if(back)ds_theme_picker=false;
@@ -6764,7 +6788,7 @@ int main(int argc, char** argv) {
 
     self_nro_detect(argc, argv);
     if(engine_needs_recovery()){
-        if(!engine_recover()){draw_loading(&ui,"LayeredFS recovery pending. No transfers started.",100);svcSleepThread(3000000000LL);}
+        if(!engine_recover()){draw_loading(&ui,"LayeredFS recovery pending. No transfers started.",100);}
         if(g_keep_awake)appletSetMediaPlaybackState(false);
         ui_exit(&ui);
         return 0;
@@ -6790,6 +6814,7 @@ int main(int argc, char** argv) {
         snprintf(g_status, sizeof(g_status), "settings.json: %s", error);
     ds_guest = !g_settings.wifi_password;
     g_list_view = g_settings.list_view != 0;
+    if(g_settings.library_layout){g_list_view=g_settings.library_layout<=3;gallery_details=g_settings.library_layout==2;}
     apply_ui_theme(g_settings.button_theme);
     kCategoryColors[0] = COLOR_ACCENT;
     path_mkdirs(g_settings.default_install_path);
@@ -6880,12 +6905,16 @@ int main(int argc, char** argv) {
                 if(rtap){g_remote_touch_pending=true;g_remote_touch_x=rtx;g_remote_touch_y=rty;}
             }
         }
-        ui_orbit_busy(mtp_server_running()||cm_busy());
+        ui_orbit_busy(mtp_server_running()||cm_busy()||g_batch_active||catalog_sync_active()||transfer_server_remote_wanted(g_transfer_server));
         if(!g_screen_off)ui_orbit_tick(&ui);
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);
         if (g_remote_buttons_down) { down |= g_remote_buttons_down; g_remote_buttons_down = 0; }
         const u64 now_tick = armGetSystemTick();
+        static u64 frame_log_tick;static unsigned frame_logged;
+        if(ui.frame_count!=frame_logged&&now_tick-frame_log_tick>=armNsToTicks(30000000000ULL)&&!store_busy()){
+            float avg,p95,max;if(ui_frame_stats(&ui,&avg,&p95,&max)){log_event("Frame draw ms: avg %.2f p95 %.2f max %.2f; total frames %u",avg,p95,max,ui.frame_count);frame_logged=ui.frame_count;frame_log_tick=now_tick;}
+        }
         /* Capture USB state transitions into usb.log every 500 ms while USB
          * runs, even with the transfer panel closed, so enumeration
          * problems remain traceable from the PC. */
@@ -7534,7 +7563,7 @@ int main(int argc, char** argv) {
                 tchanged=true;
             }
             if(down&(HidNpadButton_X|HidNpadButton_StickR)){cm_expanded=!cm_expanded;cm_section=0;tchanged=true;}
-            if(down&HidNpadButton_Y){cm_section=cm_expanded?(cm_section+1)%4:1;cm_expanded=true;tchanged=true;}
+            if(down&HidNpadButton_Y){ui_orbit_layout_changed();if(!cm_expanded){cm_expanded=true;cm_section=0;}else if(cm_section==3){cm_expanded=false;cm_section=0;}else cm_section++;tchanged=true;}
             if(down&HidNpadButton_Minus){g_screen_off_requested=true;memset(g_previous_keys,0,sizeof g_previous_keys);continue;}
             int*scroll=&cm_scroll[g_transfer_tab][cm_section];
             /* Left stick also scrolls the transfer list (edge + hold repeat). */
@@ -7675,7 +7704,7 @@ int main(int argc, char** argv) {
                 continue;
             }
         } else if ((down & HidNpadButton_Minus) || key_view) {
-            g_list_view = library_list6()?false:true;gallery_details=false;
+            g_list_view = library_list6()?false:true;gallery_details=false;g_settings.library_layout=0;
             g_settings.list_view = g_list_view ? 1 : 0;
             g_scroll_page = visible_count() ? g_selected / view_page_size() : 0;
             char view_error[128] = {0};
@@ -7683,7 +7712,7 @@ int main(int argc, char** argv) {
                 set_status("Could not save view: %s", view_error);
             changed = true;
         } else if (down & HidNpadButton_Y) {
-            select_button_theme((g_settings.button_theme+1)%BUTTON_THEME_COUNT);
+            cycle_library_layout();ui_orbit_layout_changed();
             changed=true;
         } else if (key_test) {
             open_transfer_panel(g_transfer_tab);changed=true;

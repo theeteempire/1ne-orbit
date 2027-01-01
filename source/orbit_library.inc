@@ -174,33 +174,35 @@ static void gallery(Ui*u,int total,int first){
     for(int slot=lo;slot<=hi;slot++){
         int id=first+slot;if(id<0||id>=total)continue;
         HbPackage*p=visible_package(id);if(!p)continue;
-        int x=124+((slot%3+3)%3)*377,y=ORBIT_GRID_TOP+(int)floorf(slot/3.f)*pitch+shift;
+        int col=(slot%3+3)%3;bool mosaic=g_settings.library_layout==5;int w=mosaic?(col==0?430:324):364;
+        int x=124+(mosaic?(col==0?0:col==1?443:780):col*377),y=ORBIT_GRID_TOP+(int)floorf(slot/3.f)*pitch+shift;
         bool focus=id==g_selected,marked=is_marked(p);
         int h=pitch-10;if(y+h<=ORBIT_GRID_TOP||y>=ORBIT_GRID_BOTTOM)continue;
         bool dense=rows6()==4;int side=dense?58:rows6()==3?78:110;
+        if(mosaic&&side>58)side=58;
         int iy=y+(h-side)/2,tx=x+side+26;
-        orbit_panel(u,x,y,364,h,14,focus);
+        orbit_panel(u,x,y,w,h,14,focus);
         const CachedIcon*ic=icon_for(p);
         if(ic)ui_image_rounded(u,x+13,iy,side,side,15,ic->pixels,ic->width,ic->height);
         else{ui_fill_gradient(u,x+13,iy,side,side,15,kCategoryColors[package_category_index(p)],COLOR_PANEL);
             char initial[2]={p->title[0],0};ui_text(u,x+13+(side-ui_text_width(u,initial,27))/2,iy+(side-27)/2,initial,27,ORBIT_W);}
         int font=dense?20:22,ty=y+(dense?9:13);
-        ui_text_truncated(u,tx,ty,p->title,font,ORBIT_W,x+292-tx);
+        ui_text_truncated(u,tx,ty,p->title,font,ORBIT_W,x+w-72-tx);
         char info[150];snprintf(info,sizeof info,"%s    /    %s",package_category_name(p),display_version(p));
-        ui_text_truncated(u,tx,ty+font+5,info,15,ORBIT_M,x+299-tx);
+        ui_text_truncated(u,tx,ty+font+5,info,15,ORBIT_M,x+w-65-tx);
         orbit_metric(u,tx,y+h-28,p);
-        if(marked)ui_circle(u,x+348,y+10,4,ORBIT_G);
+        if(marked)ui_circle(u,x+w-16,y+10,4,ORBIT_G);
         int top=y<ORBIT_GRID_TOP?ORBIT_GRID_TOP:y,bot=y+h>ORBIT_GRID_BOTTOM?ORBIT_GRID_BOTTOM:y+h;
-        if(bot>top)touch_add(x,top,364,bot-top,TCH_ITEM,id);
-        int bx=x+318,by=y+(h-24)/2;
+        if(bot>top)touch_add(x,top,w,bot-top,TCH_ITEM,id);
+        int bx=x+w-46,by=y+(h-24)/2;
         const InstalledState*state=package_state(p);
         bool installed=state&&state->installed&&!package_has_update(p);
         bool enabled=package_touch_installable(p);
         if(installed)orbit_icon(u,bx,by,10,ORBIT_G);
         else if(enabled)orbit_icon(u,bx,by,3,ORBIT_B);
-        else ui_text(u,x+292,by+3,package_reference_label(p),15,ORBIT_B);
+        else ui_text(u,x+w-72,by+3,package_reference_label(p),15,ORBIT_B);
         if(enabled&&!installed&&by>=ORBIT_GRID_TOP&&by+24<=ORBIT_GRID_BOTTOM)
-            touch_add(x+302,y+(h-46)/2,60,46,TCH_ITEM_ACTION,id);
+            touch_add(x+w-62,y+(h-46)/2,60,46,TCH_ITEM_ACTION,id);
     }
     ui_clip_clear(u);
     if(!total)ui_text(u,140,310,catalog_sync_active()?"Refreshing library...":"No results. Try another filter or search.",23,COLOR_TEXT);

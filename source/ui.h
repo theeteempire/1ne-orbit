@@ -28,6 +28,8 @@ typedef struct {
     /// Milliseconds the last complete ui_begin()..ui_end() pair took to draw.
     float last_frame_ms;
     double frame_start_ms;
+    float frame_samples[120];
+    unsigned frame_count,frame_head;
 } Ui;
 
 int ui_init(Ui* ui, char* err, size_t err_size);
@@ -35,10 +37,14 @@ void ui_exit(Ui* ui);
 
 void ui_begin(Ui* ui);
 void ui_end(Ui* ui);
+bool ui_frame_stats(const Ui*ui,float*avg,float*p95,float*max);
 /* Callback receives a live framebuffer before presentation. */
 void ui_set_frame_hook(void (*hook)(const Ui*));
 void ui_orbit_enter(int page,bool enabled);
+void ui_orbit_tab(int tab);
+void ui_orbit_layout_changed(void);
 void ui_orbit_launch(int x,int y,int w,int h);
+void ui_orbit_launch_effect(Ui*ui,int x,int y,int w,int h,bool portal);
 void ui_orbit_tick(Ui*ui);
 void ui_orbit_busy(bool busy);
 void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius);

@@ -15,6 +15,7 @@ bool favorites_has(const Favorites* f, const char* name) {
 }
 bool favorites_load(Favorites* f,const char* path) {
     FILE* fp=fopen(path,"rb");
+    if(!fp&&errno==ENOENT){char prev[1040];int n=snprintf(prev,sizeof prev,"%s.previous",path);if(n>0&&(size_t)n<sizeof prev&&rename(prev,path)==0)fp=fopen(path,"rb");else errno=ENOENT;}
     if (!fp) return errno==ENOENT;
     Favorites* next=calloc(1,sizeof *next);
     if (!next) { fclose(fp); return false; }
@@ -59,6 +60,13 @@ bool favorites_save(const Favorites* f,const char* path) {
     for(unsigned i=0;i<f->count;i++)if(fprintf(fp,"%s\n",f->names[i])<0)ok=false;
     if(fflush(fp)!=0)ok=false;
     if(fclose(fp)!=0)ok=false;
-    if(ok&&rename(tmp,path)==0)return true;
+    char prev[1040];n=snprintf(prev,sizeof prev,"%s.previous",path);
+    if(ok&&n>0&&(size_t)n<sizeof prev){
+        if(rename(tmp,path)==0){remove(prev);return true;}
+        if(access(path,F_OK)==0&&access(prev,F_OK)!=0&&rename(path,prev)==0){
+            if(rename(tmp,path)==0){remove(prev);return true;}
+            rename(prev,path);
+        }
+    }
     remove(tmp);return false;
 }

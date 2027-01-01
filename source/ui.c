@@ -259,7 +259,9 @@ static float rounded_inset(int row, int height, int radius) {
     const float r = (float)radius;
     if (dy >= r)
         return r;
-    return r - sqrtf(r * r - dy * dy);
+    /* Integrate two vertical sample points across each corner row. */
+    const float a=fmaxf(0.f,dy-.25f), b=fminf(r,dy+.25f);
+    return r-.5f*(sqrtf(fmaxf(0.f,r*r-a*a))+sqrtf(fmaxf(0.f,r*r-b*b)));
 }
 
 static void fill_rounded(Ui* ui, int x, int y, int width, int height, int radius,
@@ -493,7 +495,10 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
 
 /* Cache only the arriving view. A new draw supersedes an unfinished animation.
  * Frame pacing is a ceiling, independent of the display's presentation interval. */
-static bool gpu_animation,gpu_busy,gpu_ready;
+static bool gpu_animation,gpu_busy,gpu_ready,gpu_layout_pending,gpu_was_busy;
+static int gpu_tab;
+void ui_orbit_tab(int tab){gpu_tab=tab;}
+void ui_orbit_layout_changed(void){gpu_layout_pending=true;}
 static double gpu_last,gpu_start;
 void ui_orbit_busy(bool busy){gpu_busy=busy;}
 void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
@@ -504,25 +509,73 @@ void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
 }
 static struct { int page,next; bool capture,playing; double start,last; u32*image; } motion={.page=-1,.next=-1};
 void ui_orbit_launch(int x,int y,int w,int h){orbit_gpu_launch(x,y,w,h);}
+/* Native launch artwork: a restrained orbital accent even on the CPU path.
+ * It never delays the actual launch or introduces another progress screen. */
+void ui_orbit_launch_effect(Ui*ui,int x,int y,int w,int h,bool portal){
+    if(!gpu_animation||gpu_busy||!ui->active)return;
+    const int cx=x+w/2,cy=y+h/2;
+    const float rx=w*.72f,ry=h*(portal?.29f:.38f);
+    const float tilt=portal?-.19f:-.36f,cs=cosf(tilt),sn=sinf(tilt);
+    for(int ring=0;ring<2;ring++){
+        int px=0,py=0;
+        for(int i=0;i<=64;i++){
+            float a=i*6.2831853f/64.f;
+            float xx=cosf(a)*(rx+ring*7), yy=sinf(a)*(ry+ring*5);
+            int nx=cx+(int)(xx*cs-yy*sn),ny=cy+(int)(xx*sn+yy*cs);
+            if(i&&((nx<x||nx>=x+w||ny<y||ny>=y+h)&&(px<x||px>=x+w||py<y||py>=y+h))){
+                u32 color=portal?(ring?0x807d73d0u:0xbbffb05au):(ring?0x607ddc8bu:0xbbffdc65u);
+                ui_line(ui,px,py,nx,ny,ring?1:2,color);
+            }
+            px=nx;py=ny;
+        }
+    }
+}
 void ui_orbit_enter(int page,bool enabled){
     gpu_animation=enabled;
     motion.next=page;
 }
-static void orbit_blit(Ui*ui,double progress){
+/* CPU fallback: reuse the last raster and touch only narrow background
+ * ribbons. No decoding, new drawing tree, network or filesystem work. */
+static void orbit_cpu_ribbons(Ui*ui,double now){
+    float y1[UI_WIDTH],y2[UI_WIDTH];
+    float phase=(float)fmod(now/1000.,3600.)*.23f;
+    for(int x=90;x<UI_WIDTH;x++){
+        float f=x/(float)UI_WIDTH;
+        y1[x]=137.f+54.f*sinf(f*7.1f-phase)+25.f*sinf(f*14.f+phase);
+        y2[x]=504.f+64.f*sinf(f*5.4f+phase*.68f);
+    }
+    const int purple=gpu_tab==6||gpu_tab==4;
+    for(int x=90;x<UI_WIDTH;x+=1){
+        for(int band=0;band<2;band++){
+            int cy=(int)(band?y2[x]:y1[x]);
+            for(int y=cy-22;y<=cy+22;y++){
+                if(y<90||y>=640)continue;
+                u32 *dst=ui->pixels+y*(ui->stride/4)+x;
+                u32 c=*dst;unsigned r=c&255,g=(c>>8)&255,b=(c>>16)&255;
+                unsigned peak=r>g?r:g;peak=peak>b?peak:b;
+                if(peak>=63)continue;
+                unsigned light=(unsigned)((22-abs(y-cy))*(63-peak)/63);
+                r+=purple?light/3:light/7;g+=purple?light/3:light/2;b+=light;
+                *dst=0xff000000u|(b<<16)|(g<<8)|r;
+            }
+        }
+    }
+}
+static void orbit_blit(Ui*ui,double progress,double now){
     double t=1.-progress;
     int offset=(int)(8*t*t*t+0.5);
-    int alpha=(int)(256-88*t*t*t);
+    int alpha=(int)(256-30*t*t*t);
     for(int y=0;y<UI_HEIGHT;y++){
         u32*dst=ui->pixels+y*(ui->stride/4);
         const u32*src=motion.image+y*UI_WIDTH;
-        if(y<108||y>=640){memcpy(dst,src,UI_WIDTH*sizeof(u32));continue;}
+        if(y<108||y>=640||alpha==256){memcpy(dst,src,UI_WIDTH*sizeof(u32));continue;}
         memcpy(dst,src,90*sizeof(u32));
-        if(alpha==256){memcpy(dst+90,src+90,(UI_WIDTH-90)*sizeof(u32));continue;}
         for(int x=90;x<UI_WIDTH;x++){
             u32 c=src[x<90+offset?90:x-offset];
             dst[x]=0xff000000u|((((c&0xff00ffu)*alpha)>>8)&0xff00ffu)|((((c&0xff00u)*alpha)>>8)&0xff00u);
         }
     }
+    orbit_cpu_ribbons(ui,now);
 }
 static void gpu_fallback(Ui*ui){
     orbit_gpu_close();ui->gpu=false;gpu_ready=false;motion.playing=false;
@@ -536,24 +589,30 @@ static void gpu_fallback(Ui*ui){
 }
 void ui_orbit_tick(Ui*ui){
     if(ui->gpu){
-        if(!gpu_ready||ui->active||gpu_busy||!gpu_animation||!motion.playing)return;
-        double now=monotonic_ms(),t=(now-gpu_start)/150.;
-        if(now-gpu_last<(motion.playing?1000./60.:1000./30.))return;
+        if(!gpu_ready||ui->active||!gpu_animation)return;
+        if(gpu_busy){gpu_was_busy=true;return;}
+        double now=monotonic_ms();
+        if(gpu_was_busy){gpu_was_busy=false;motion.playing=false;gpu_last=now;}
+        if(now-gpu_last<(motion.playing?1000./120.:1000./24.))return;
+        double t=motion.playing?(now-gpu_start)/150.:1.;
         if(t>=1.){t=1.;motion.playing=false;}
         float ease=1.f-(float)pow(1.-t,3.);
         if(!orbit_gpu_present(NULL,ease,(float)fmod(now/1000.,3600.),true))gpu_fallback(ui);
         gpu_last=now;return;
     }
-    if(!motion.playing||ui->active)return;
+    if(!motion.image||ui->active||!gpu_animation||!gpu_ready||!ui->framebuffer_open)return;
+    if(gpu_busy){gpu_was_busy=true;return;}
     double now=monotonic_ms();
-    if(now-motion.last<1000./60.)return;
+    if(gpu_was_busy){gpu_was_busy=false;motion.playing=false;motion.last=now;}
+    if(now-motion.last<(motion.playing?1000./60.:1000./15.))return;
     ui->pixels=framebufferBegin(&ui->framebuffer,&ui->stride);
     if(!ui->pixels){motion.playing=false;return;}
     motion.last=monotonic_ms();
-    double t=(motion.last-motion.start)/150.;
+    double t=motion.playing?(motion.last-motion.start)/150.:1.;
     if(t>=1.){t=1.;motion.playing=false;}
-    orbit_blit(ui,t);
-    framebufferEnd(&ui->framebuffer);
+    orbit_blit(ui,t,motion.last);
+    framebufferEnd(&ui->framebuffer);ui->pixels=NULL;
+
 }
 
 void ui_exit(Ui* ui) {
@@ -617,23 +676,50 @@ void ui_begin(Ui* ui) {
 static void (*frame_hook)(const Ui*);
 void ui_set_frame_hook(void (*hook)(const Ui*)) { frame_hook=hook; }
 
+static void ui_record_frame(Ui*ui){
+ ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);
+ ui->frame_samples[ui->frame_head++%120]=ui->last_frame_ms;
+ ui->frame_count++;
+}
+bool ui_frame_stats(const Ui*ui,float*avg,float*p95,float*max){
+ unsigned n=ui->frame_count<120?ui->frame_count:120;if(!n)return false;
+ float a[120],sum=0;for(unsigned i=0;i<n;i++){a[i]=ui->frame_samples[i];sum+=a[i];}
+ for(unsigned i=1;i<n;i++){float v=a[i];unsigned j=i;while(j&&a[j-1]>v){a[j]=a[j-1];j--;}a[j]=v;}
+ *avg=sum/n;*p95=a[(n*95+99)/100-1];*max=a[n-1];return true;
+}
 void ui_end(Ui* ui) {
     if (ui->active) {
         if(frame_hook)frame_hook(ui);
-        motion.capture=gpu_animation&&!gpu_busy&&motion.page>=0&&motion.next>=0&&motion.page!=motion.next;
+        motion.capture=gpu_animation&&!gpu_busy&&motion.page>=0&&motion.next>=0&&(motion.page!=motion.next||gpu_layout_pending);
+        gpu_layout_pending=false;
         if(motion.next>=0)motion.page=motion.next;
         if(ui->gpu){
             double now=monotonic_ms();gpu_ready=true;gpu_last=now;
-            motion.playing=false;gpu_start=now;
+            if(motion.capture){gpu_start=now;motion.playing=true;}
+            else if(!gpu_animation||gpu_busy||now-gpu_start>=150.)motion.playing=false;
             orbit_gpu_scene(motion.page==200?2:motion.page==201?3:motion.page>=100?1:0);
-            if(!orbit_gpu_present(ui->gpu_pixels,1.f,0.f,false))gpu_fallback(ui);
-            ui->active=false;ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);return;
+            orbit_gpu_theme(gpu_tab);
+            float progress=motion.playing?1.f-(float)pow(1.-fmin(1.,(now-gpu_start)/150.),3.):1.f;
+            if(!orbit_gpu_present(ui->gpu_pixels,progress,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
+            ui->active=false;ui_record_frame(ui);return;
         }
-        motion.playing=false;
+        /* Keep just one immutable fallback frame, reused for transitions and
+         * ambient motion. Do not retain it if animations are disabled. */
+        if(gpu_animation){
+            if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
+            if(motion.image){
+                for(int y=0;y<UI_HEIGHT;y++)memcpy(motion.image+y*UI_WIDTH,ui->pixels+y*(ui->stride/4),UI_WIDTH*4);
+                gpu_ready=true;
+                double now=monotonic_ms();motion.last=now;
+                if(motion.capture){motion.start=now;motion.playing=true;}
+                else if(now-motion.start>=150.)motion.playing=false;
+                double progress=motion.playing?fmin(1.,(now-motion.start)/150.):1.;
+                if(!gpu_busy)orbit_blit(ui,progress,now);
+            }
+        }else{motion.playing=false;gpu_ready=false;if(!gpu_animation){free(motion.image);motion.image=NULL;}}
         framebufferEnd(&ui->framebuffer);
-        ui->active = false;
+        ui->active = false;ui_record_frame(ui);
     }
-    ui->last_frame_ms = (float)(monotonic_ms() - ui->frame_start_ms);
 }
 
 void ui_clear(Ui* ui, u32 color) {

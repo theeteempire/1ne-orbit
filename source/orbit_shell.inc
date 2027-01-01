@@ -66,8 +66,9 @@ static int orbit_action_glyph(const char*s){
 }
 static void orbit_button(Ui*u,int x,int y,int w,const char*s,bool active){
     if(active)ui_fill_gradient(u,x,y,w,42,21,g_settings.button_theme?ux_mix(COLOR_ACCENT,ORBIT_W,36):RGBA8(139,236,255,255),g_settings.button_theme?COLOR_ACCENT:RGBA8(67,182,255,255));
-    else ui_rect_rounded(u,x,y,w,42,21,RGBA8(152,195,255,22));
+    else ui_fill_gradient(u,x,y,w,42,21,RGBA8(115,167,229,32),RGBA8(80,125,190,13));
     ui_rect_rounded_outline(u,x,y,w,42,21,1,active?RGBA8(182,241,255,255):ORBIT_E);
+    if(active)ui_orbit_focus(u,x,y,w,42,21);
     int glyph=orbit_action_glyph(s);
     int available=w-42;int size=ui_text_width(u,s,18)>available?15:18;
     if(ui_text_width(u,s,size)>available)size=14;
@@ -106,6 +107,7 @@ static void orbit_battery(Ui*u,int x,int y,bool show_label){
     if(show_label)ui_text(u,x+44,y-3,label,18,color);
 }
 static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
+    ui_orbit_tab(active);
     ui_orbit_enter(active,g_settings.animations&&!g_batch_active);
     ui_orbit_art(u,0,0,1280,720,0,0,COLOR_BACKGROUND_ALT,COLOR_BACKGROUND);
     ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
@@ -149,7 +151,7 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
         ui_text_truncated(u,407,670,metric,15,ORBIT_B,397);
         ui_rect_rounded(u,407,697,397,4,2,RGBA8(39,59,86,255));
         if(inet.total&&pct>0)ui_rect_rounded(u,407,697,(int)fmin(397.,397.*pct/100.),4,2,ORBIT_B);
-    }else if(armGetSystemTick()>=orbit_status_until){ui_text(u,407,677,"ZL + X  Controls",15,ORBIT_M);}
+    }else if(armGetSystemTick()>=orbit_status_until){ui_text(u,407,677,active==4?"Y  Section   ·   ZL + X  Controls":active==1||active==3?"Y  View   ·   ZL + X  Controls":"Y  Layout   ·   ZL + X  Controls",15,ORBIT_M);}
     touch_add(824,662,136,51,TCH_PRIMARY,11);
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);

@@ -70,6 +70,7 @@ static void touch_add(int x,int y,int w,int h,int k,int i){assert(x>=0&&y>=0&&w>
 #define orbit_danger(...) ((void)0)
 #define ui_rect(...) ((void)0)
 #define touch_targets_clear() ((void)0)
+#define ui_orbit_layout_changed() ((void)0)
 static int ui_load_image_memory(const unsigned char*a,size_t n,u32**b,int*w,int*h){(void)a;(void)n;(void)b;(void)w;(void)h;return -1;}
 #include "self_nro_path.h"
 static bool is_self_nro_path(const char*p){return self_nro_path_matches(p,g_self_nro_path);}
@@ -90,7 +91,7 @@ int main(void){
  snprintf(g_manifest.items[0].name,64,"managed");snprintf(g_manifest.items[0].expected,512,"%s",g_nro_paths[0]);g_manifest.count=1;
  launcher_refresh();assert(launcher_total==13&&launcher_apps[0].update&&reads==1);
  int cached_reads=reads;launcher_enter();launcher_enter();assert(reads==cached_reads);
- for(int m=0;m<4;m++){launcher_set_layout(m);for(int i=0;i<launcher_total;i++){g_section_selected=i;launcher_draw(NULL);}}
+ for(int m=0;m<LAUNCHER_LAYOUT_COUNT;m++){launcher_set_layout(m);for(int i=0;i<launcher_total;i++){g_section_selected=i;launcher_draw(NULL);}}
  g_section_selected=0;launcher_action(112);assert(installed==1);
  busy=true;launcher_action(110);assert(!launches);busy=false;
  next_load=false;launcher_action(110);assert(!launches);next_load=true;
