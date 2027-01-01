@@ -467,7 +467,8 @@ static void launcher_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool
     }else if(b){if(launcher_plugins){launcher_plugins=false;g_section_selected=0;launcher_filter();}else g_section_view=0;draw_shop(g_ui);return;}
     else if(action>=100&&action<=113)launcher_action(action);
     else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<launcher_total)g_section_selected=r->index;}
-    else if(down&(HidNpadButton_X|HidNpadButton_Y))launcher_action(111);
+    else if(down&HidNpadButton_X)launcher_action(111);
+    else if(down&HidNpadButton_Y){launcher_set_layout((g_settings.launcher_layout+1)%4);set_status("Layout: %s",launcher_layouts[g_settings.launcher_layout]);}
     else if(a)launcher_action(110);
     else if(launcher_total){
         int step=g_settings.launcher_layout==0?g_settings.launcher_columns:1;

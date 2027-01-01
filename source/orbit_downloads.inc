@@ -34,14 +34,17 @@ static void orbit_downloads(Ui*u,bool marked,bool running,const char*title,const
     orbit_tile(u,154,134,first,0);
     const char*name=title?title:first?first->title:marked?(count?g_marked[0]:"Queue is empty"):"No pending updates";
     orbit_label(u,233,135,name,26,ORBIT_W,782);
-    const char*state=step?step:g_update_all_pending?"Checking for updates":count?marked?"Ready to install":"Ready to update":marked?"Mark an app with Y":"Check the catalog for updates";
+    const char*state=step?step:g_update_all_pending?"Checking for updates":count?marked?"Ready to install":"Ready to update":marked?"Queue apps from Options":"Check the catalog for updates";
     ui_text_truncated(u,234,172,state,18,ORBIT_M,782);
     if(!running){
         orbit_control(u,1042,139,166,marked?"Install queue":count?"Update all":"Check now",true,TCH_SECTION_ACTION,marked?1:count?52:51);
         touch_add(138,116,866,91,TCH_SECTION_ACTION,marked?1:53);
     }else if(cancel)orbit_control(u,1042,139,166,"Cancel",false,TCH_PROGRESS_CANCEL,0);
     orbit_bar(u,155,224,1050,percent/100.);
-    ui_text_truncated(u,155,254,metric&&metric[0]?metric:running?"In progress":count?"Waiting to start":"Idle",18,ORBIT_M,940);
+    char catalog_status[128];
+    char synced[32]="";if(g_catalog_last_sync){struct tm*tm=localtime(&g_catalog_last_sync);if(tm)strftime(synced,sizeof synced," / synced %H:%M",tm);}
+    snprintf(catalog_status,sizeof catalog_status,"Catalog v%s / %s / %d pending%s",g_catalog_version,g_catalog_date,available_update_count(),g_bootstrap_used?" (bundled)":synced);
+    ui_text_truncated(u,155,254,metric&&metric[0]?metric:running?"In progress":marked?"Queue ready":catalog_status,18,ORBIT_M,940);
     if(percent>=0){snprintf(s,sizeof s,"%d%%",percent);orbit_title(u,1146,251,s,23,ORBIT_B);}
     orbit_title(u,125,343,"Up next",26,ORBIT_W);
     snprintf(s,sizeof s,"%d app%s queued",next,next==1?"":"s");

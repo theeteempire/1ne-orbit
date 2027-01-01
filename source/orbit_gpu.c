@@ -105,7 +105,7 @@ bool orbit_gpu_present(const uint32_t*pixels,float transition,float seconds,bool
  if(pixels)p_glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
  p_glUniform4f(loc_launch,launch_rect[0],launch_rect[1],launch_rect[2],launch_rect[3]);p_glUniform1f(loc_scene,(float)scene_kind);p_glUniform1f(loc_motion,transition);p_glUniform1f(loc_time,seconds);p_glUniform1f(loc_on,animate?1.f:0.f);
  p_glUniform4f(loc_focus,focus_rect[0],focus_rect[1],focus_rect[2],focus_rect[3]);p_glUniform1f(loc_radius,focus_radius);
- p_glDrawArrays(GL_TRIANGLE_STRIP,0,4);return p_glGetError()==GL_NO_ERROR&&eglSwapBuffers(display,surface);
+ p_glDrawArrays(GL_TRIANGLE_STRIP,0,4);return eglSwapBuffers(display,surface);
 }
 #else
 bool orbit_gpu_init(void){return false;}

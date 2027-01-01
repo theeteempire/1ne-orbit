@@ -473,9 +473,11 @@ int ui_init(Ui* ui, char* err, size_t err_size) {
         ui_exit(ui);
         return -1;
     }
+#ifdef ORBIT_GPU
     ui->gpu_pixels=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
     if(ui->gpu_pixels&&orbit_gpu_init()){ui->gpu=true;return 0;}
     free(ui->gpu_pixels);ui->gpu_pixels=NULL;
+#endif
     rc = framebufferCreate(&ui->framebuffer, nwindowGetDefault(), UI_WIDTH, UI_HEIGHT,
                            PIXEL_FORMAT_RGBA_8888, 2);
     if (R_FAILED(rc)) {
@@ -534,9 +536,9 @@ static void gpu_fallback(Ui*ui){
 }
 void ui_orbit_tick(Ui*ui){
     if(ui->gpu){
-        if(!gpu_ready||ui->active||gpu_busy||!gpu_animation)return;
+        if(!gpu_ready||ui->active||gpu_busy||!gpu_animation||!motion.playing)return;
         double now=monotonic_ms(),t=(now-gpu_start)/150.;
-        if(now-gpu_last<(motion.playing?1000./120.:1000./30.))return;
+        if(now-gpu_last<(motion.playing?1000./60.:1000./30.))return;
         if(t>=1.){t=1.;motion.playing=false;}
         float ease=1.f-(float)pow(1.-t,3.);
         if(!orbit_gpu_present(NULL,ease,(float)fmod(now/1000.,3600.),true))gpu_fallback(ui);
@@ -544,7 +546,7 @@ void ui_orbit_tick(Ui*ui){
     }
     if(!motion.playing||ui->active)return;
     double now=monotonic_ms();
-    if(now-motion.last<1000./120.)return;
+    if(now-motion.last<1000./60.)return;
     ui->pixels=framebufferBegin(&ui->framebuffer,&ui->stride);
     if(!ui->pixels){motion.playing=false;return;}
     motion.last=monotonic_ms();
@@ -622,25 +624,12 @@ void ui_end(Ui* ui) {
         if(motion.next>=0)motion.page=motion.next;
         if(ui->gpu){
             double now=monotonic_ms();gpu_ready=true;gpu_last=now;
-            if(motion.capture){gpu_start=now;motion.playing=true;}
-            if(!gpu_animation||gpu_busy||now-gpu_start>=150.)motion.playing=false;
-            if(!motion.playing)gpu_start=now-150.;
-            float phase=motion.playing?1.f-(float)pow(1.-(now-gpu_start)/150.,3.):1.f;
+            motion.playing=false;gpu_start=now;
             orbit_gpu_scene(motion.page==200?2:motion.page==201?3:motion.page>=100?1:0);
-            if(!orbit_gpu_present(ui->gpu_pixels,phase,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
+            if(!orbit_gpu_present(ui->gpu_pixels,1.f,0.f,false))gpu_fallback(ui);
             ui->active=false;ui->last_frame_ms=(float)(monotonic_ms()-ui->frame_start_ms);return;
         }
         motion.playing=false;
-        if(motion.capture){
-            if(!motion.image)motion.image=malloc(UI_WIDTH*UI_HEIGHT*sizeof(u32));
-            if(motion.image){
-                for(int y=0;y<UI_HEIGHT;y++)
-                    memcpy(motion.image+y*UI_WIDTH,ui->pixels+y*(ui->stride/4),UI_WIDTH*sizeof(u32));
-                motion.start=motion.last=monotonic_ms();
-                motion.playing=true;
-                orbit_blit(ui,0.);
-            }
-        }
         framebufferEnd(&ui->framebuffer);
         ui->active = false;
     }

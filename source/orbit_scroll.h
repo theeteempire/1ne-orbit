@@ -3,12 +3,12 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
-typedef struct {float pos,target,velocity,opacity,pull,pull_vis;int page,layout,viewport,total,selected;bool dragging,refreshing,refresh_armed;} OrbitScroll;
+typedef struct {float pos,target,velocity,opacity,pull,pull_vis;int page,layout,viewport,total,selected,pitch;bool dragging,refreshing,refresh_armed;} OrbitScroll;
 static inline float os_clamp(float x,float low,float high){return x<low?low:x>high?high:x;}
 static inline float os_max(const OrbitScroll*s){return s->total>s->viewport?s->total-s->viewport:0;}
 static inline void os_config(OrbitScroll*s,int page,int layout,int total,int viewport,int selected,int pitch){
     if(s->page!=page||s->layout!=layout||s->viewport!=viewport)*s=(OrbitScroll){.page=page,.layout=layout,.viewport=viewport,.total=total,.selected=-1};
-    s->total=total;s->pos=os_clamp(s->pos,0,os_max(s));s->target=os_clamp(s->target,0,os_max(s));
+    s->pitch=pitch;s->total=total;s->pos=os_clamp(s->pos,0,os_max(s));s->target=os_clamp(s->target,0,os_max(s));
     if(s->selected!=selected&&!s->dragging){
         float at=selected*pitch;s->selected=selected;
         if(at<s->target)s->target=at;
@@ -46,8 +46,8 @@ static inline bool os_tick(OrbitScroll*s,float dt,bool touching,bool motion){
     dt=os_clamp(dt,1,35);
     float old=s->pos,alpha=s->opacity,pull=s->pull_vis;
     if(!touching){
-        if(s->dragging){s->dragging=false;s->target=os_clamp(s->pos+(motion?s->velocity*115:0),0,os_max(s));s->velocity=0;s->pull=0;s->refresh_armed=false;}
-        float k=motion?1-expf(-dt/65.f):1;
+        if(s->dragging){s->dragging=false;s->target=os_clamp(s->pos+(motion?s->velocity*180:0),0,os_max(s));if(s->pitch>0)s->target=os_clamp(roundf(s->target/s->pitch)*s->pitch,0,os_max(s));s->velocity=0;s->pull=0;s->refresh_armed=false;}
+        float k=motion?1-expf(-dt/100.f):1;
         s->pos+=(s->target-s->pos)*k;
         s->pull_vis+=(0-s->pull_vis)*k;
         if(s->pull_vis<.35f)s->pull_vis=0;

@@ -51,6 +51,19 @@ static inline int engine_request_write(const char *path,const EngineRequest *r){
  FILE*f=fopen(tmp,"wb");if(!f)return 0;
  int ok=fwrite(r,1,sizeof *r,f)==sizeof *r;
  if(fclose(f))ok=0;
- if(ok&&rename(tmp,path)==0)return 1;
+ /* Validate the staged bytes before replacing any existing preference. */
+ EngineRequest check;
+ if(ok)ok=engine_request_read(tmp,&check)&&memcmp(r,&check,sizeof check)==0;
+ char prev[640];n=snprintf(prev,sizeof prev,"%s.previous",path);
+ if(ok&&n>0&&(size_t)n<sizeof prev){
+  if(rename(tmp,path)==0){remove(prev);return 1;}
+  /* FAT may reject rename-over-existing. An existing valid current file
+     supersedes an orphan backup from a previously completed replacement. */
+  if(engine_request_read(path,&check))remove(prev);
+  FILE *existing=fopen(path,"rb");if(existing){fclose(existing);
+   FILE *prior=fopen(prev,"rb");if(prior){fclose(prior);remove(tmp);return 0;}
+   if(rename(path,prev)==0){if(rename(tmp,path)==0){remove(prev);return 1;}rename(prev,path);}
+  }
+ }
  remove(tmp);return 0;
 }

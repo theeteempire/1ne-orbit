@@ -29,6 +29,7 @@ static bool engine_install(void){
 }
 typedef void (*EngineStageCallback)(int,const char*);
 static bool engine_handoff_staged(EngineRequest *r,EngineStageCallback stage){
+ EngineRequest request=*r;r=&request;
  r->version=ORBIT_ENGINE_ABI;
  if(strlen(g_self_nro_path)>=sizeof r->menu)return false;
  strcpy(r->menu,g_self_nro_path);
@@ -60,7 +61,11 @@ static void engine_options_load(const char *path){
  /* Per-game preferences are keyed by path; verify the complete path on read. */
  uint64_t key=1469598103934665603ull;for(const unsigned char*p=(const unsigned char*)path;*p;p++)key=(key^*p)*1099511628211ull;
  char file[128];snprintf(file,sizeof file,ORBIT_ENGINE_ROOT "/%016llx.cfg",(unsigned long long)key);
- EngineRequest saved;if(engine_request_read(file,&saved)&&!strcmp(saved.game,path)&&saved.mode<ENGINE_RESTORE)game_engine_options=saved;
+ EngineRequest saved;char prev[144];snprintf(prev,sizeof prev,"%s.previous",file);
+ bool valid=engine_request_read(file,&saved);
+ if(!valid&&access(file,F_OK)!=0&&engine_request_read(prev,&saved)&&!strcmp(saved.game,path)&&saved.mode<ENGINE_RESTORE){valid=true;rename(prev,file);}
+ if(valid&&!strcmp(saved.game,path)&&saved.mode<ENGINE_RESTORE)game_engine_options=saved;
+ snprintf(game_engine_options.menu,sizeof game_engine_options.menu,"%s",g_self_nro_path);
 }
 static bool engine_options_save(void){
  uint64_t key=1469598103934665603ull;for(const unsigned char*p=(const unsigned char*)game_engine_options.game;*p;p++)key=(key^*p)*1099511628211ull;

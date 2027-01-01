@@ -280,6 +280,9 @@ static int g_confirm_index;
 static bool g_confirm_yes;
 static int g_pending_update_count;
 static bool g_update_prompt_shown;
+static bool g_bootstrap_used;
+static time_t g_catalog_last_sync;
+static char g_catalog_version[32]="unknown",g_catalog_date[40]="unknown";
 static HbPackage* g_delete_package;
 static char g_delete_path[MAX_NRO_PATH];
 static AppSettings g_settings;
@@ -345,7 +348,7 @@ static MtpServerStatus g_mtp_status;
 /* 0 = Wi-Fi (HTTP, port 7777), 1 = USB device mode (MTP). */
 static int g_transfer_tab = 0;
 /* USB link meter sampled from the MTP counters on every panel redraw. */
-#define USB_HISTORY_SAMPLES 48
+#define USB_HISTORY_SAMPLES 60
 typedef struct {
     uint64_t last_tick;
     unsigned long long last_bytes;
@@ -1457,8 +1460,7 @@ static const InstalledState* package_state(const HbPackage* package) {
                     installed_status.st_mtime > 0 &&
                     (unsigned long long)installed_status.st_mtime < published)
                     state->update = true;
-                /* No store state: avoid hashing large files on UI thread.
-                 * External hash hint is deferred; keep UI responsive. */
+                check_external_update(package,state);
             }
         } else {
             state->times_known = true;
@@ -1468,12 +1470,13 @@ static const InstalledState* package_state(const HbPackage* package) {
     return &g_installed[index];
 }
 
-/* Called once per package while the visible list is rebuilt at startup, so
-   update badges and the Updates filter are ready without opening a card. */
+/* Only bounded, directly comparable external NRO assets; receipt-based versions remain authoritative. */
 static void check_external_update(const HbPackage* package, InstalledState* state) {
     if (!state || !state->found_external || !state->found_path[0] || state->hash_checked)
         return;
     state->hash_checked = true;
+    struct stat st;
+    if(!package->sha256[0]||!ends_with_ci(package->asset,".nro")||stat(state->found_path,&st)||st.st_size>1024*1024)return;
     if (!file_sha256(state->found_path, state->found_hash))
         return;
     if (package->sha256[0] && strcasecmp(package->sha256, state->found_hash) != 0)
@@ -1655,6 +1658,18 @@ static bool queue_toggle_name(const char* name) {
     }
     return queue_mirror();
 }
+static void queue_remove_installed(const char*name){
+ if(g_queue_ready&&favorites_has(&g_queue_saved,name)&&favorites_toggle(&g_queue_saved,QUEUE_PATH,name))queue_mirror();
+}
+static void queue_migrate_beta10(void){
+ const char*flag=BREWSTORE_ROOT "/queue-beta11.done";
+ if(access(flag,F_OK)==0||!g_queue_ready)return;
+ if(g_queue_saved.count==1&&favorites_has(&g_queue_saved,"90dns-tester-ounce")){
+  if(!favorites_toggle(&g_queue_saved,QUEUE_PATH,"90dns-tester-ounce"))return;
+  queue_mirror();
+ }
+ FILE*f=fopen(flag,"wb");if(f)fclose(f);
+}
 static void toggle_mark(const HbPackage* package) {
     if(!package)return;
     if((package->local_only||package->protected_entry)&&!is_marked(package)) {
@@ -1799,8 +1814,9 @@ static void store_scroll_publish(void){
     if(page>max_scroll_page())page=max_scroll_page();
     g_scroll_page=page;g_scroll_pixels=page*height-store_scroll.pos;
 }
-static void scroll_by_touch(int dy){
-    store_scroll_config();os_drag(&store_scroll,dy,16);
+static void scroll_by_touch(int dy,float dt){
+    if(!pull_refresh_allowed())return;
+    store_scroll_config();os_drag(&store_scroll,dy,dt);
     g_touch_scrolled=true;store_scroll_publish();
 }
 static bool tick_scroll_inertia(float dt_ms,bool*changed){
@@ -3242,7 +3258,7 @@ static void select_button_theme(int next) {
     } else {
         set_status("Theme: %s", button_theme_name(next));
     }
-    draw_settings(g_ui);
+    if(g_settings_screen)draw_settings(g_ui);
 }
 
 static void clear_catalog_cache(void) {
@@ -4233,6 +4249,7 @@ static void install_package(const HbPackage* package, PadState* pad,
     log_event("OK install %s v%s -> %s sha=%s", package->name, package->version,
               state_file[0] ? state_file : "(no file)",
               installed_hash[0] ? installed_hash : hash);
+    queue_remove_installed(package->name);
     remove(cache); /* Do not leave the downloaded asset on the SD card. */
     install_redraw();
 }
@@ -5140,6 +5157,37 @@ static bool load_catalog_file(const char* path, const char* base, bool fetch,
     return true;
 }
 
+
+extern const u8 catalog_bootstrap_json[];
+extern const u32 catalog_bootstrap_json_size;
+static void catalog_metadata(const char*cache){
+ FILE*f=fopen(cache,"rb");if(!f)return;
+ char head[1024]={0};fread(head,1,sizeof head-1,f);fclose(f);
+ const char*keys[]={"\"catalog_version\"","\"updated_at\""};char*dest[]={g_catalog_version,g_catalog_date};size_t caps[]={sizeof g_catalog_version,sizeof g_catalog_date};
+ for(int i=0;i<2;i++){char*p=strstr(head,keys[i]);if(!p||(p=strchr(p,':'))==NULL||(p=strchr(p,'"'))==NULL)continue;char*end=strchr(++p,'"');if(end&&end-p>0&&(size_t)(end-p)<caps[i]){memcpy(dest[i],p,end-p);dest[i][end-p]=0;}}
+}
+static void catalog_seed_default(void){
+ for(int i=0;i<g_repos.count;i++){
+  if(!g_repos.enabled[i]||strcmp(g_repos.urls[i],DEFAULT_REPO_URL))continue;
+  char cache[640],err[128];repo_cache_path(g_repos.urls[i],cache,sizeof cache);
+  if(access(cache,F_OK)==0&&validate_cache_file(cache,err,sizeof err)==0)return;
+  /* Prefer recoverable previous snapshot over bundled data. */
+  char prev[720];snprintf(prev,sizeof prev,"%s.previous",cache);
+  if(access(prev,F_OK)==0&&validate_cache_file(prev,err,sizeof err)==0){
+   if(access(cache,F_OK)==0)remove(cache);
+   if(rename(prev,cache)==0)return;
+  }
+  char tmp[720];snprintf(tmp,sizeof tmp,"%s.seed",cache);
+  FILE*f=fopen(tmp,"wb");if(!f)return;
+  bool ok=fwrite(catalog_bootstrap_json,1,catalog_bootstrap_json_size,f)==catalog_bootstrap_json_size;
+  if(fclose(f))ok=false;
+  if(ok&&validate_cache_file(tmp,err,sizeof err)==0){
+   if(access(cache,F_OK)==0)remove(cache); /* only an invalid cache reaches here */
+   if(rename(tmp,cache)==0){g_bootstrap_used=true;return;}
+  }
+  remove(tmp);return;
+ }
+}
 static void refresh_catalogs(bool fetch) {
     if (catalog_sync_active()) return; /* worker owns repository cache files */
     /* g_manifest.items may be reallocated only during this refresh. No UI/state
@@ -5154,6 +5202,7 @@ static void refresh_catalogs(bool fetch) {
     g_cache_corrupt = false;
     invalidate_visible();
     path_mkdirs(REPO_CACHE_DIR);
+    catalog_seed_default();
     g_catalog_log = fopen(CACHE_DIR "/catalog.log", "w");
 
     for (int i = 0; i < g_repos.count; i++) {
@@ -5169,6 +5218,7 @@ static void refresh_catalogs(bool fetch) {
             failures++;
             continue;
         }
+        if(!strcmp(g_repos.urls[i],DEFAULT_REPO_URL))catalog_metadata(cache);
         load_catalog_file(cache, g_repos.urls[i], fetch, 0, &failures,
                           error, sizeof(error));
     }
@@ -6723,6 +6773,7 @@ int main(int argc, char** argv) {
     path_mkdirs(BREWSTORE_ROOT);
     g_favorites_ready = favorites_load(&g_favorites, FAVORITES_PATH);
     g_queue_ready = favorites_load(&g_queue_saved, QUEUE_PATH) && queue_mirror();
+    queue_migrate_beta10();
     path_mkdirs(CACHE_DIR);
     path_mkdirs(ICON_DIR);
     path_mkdirs(INSTALLED_DIR);
@@ -6747,6 +6798,7 @@ int main(int argc, char** argv) {
 
     if (repos_load(REPOS_PATH, &g_repos, error, sizeof(error)) != 0) {
         snprintf(g_status, sizeof(g_status), "repos.json: %s", error);
+        if(!g_repos.count)repos_add(&g_repos,DEFAULT_REPO_URL);
     } else {
         migrate_default_repository();
         if (g_repos.count == 0) {
@@ -6781,7 +6833,7 @@ int main(int argc, char** argv) {
     if(access(ORBIT_ENGINE_ROOT "/return-games",F_OK)==0){remove(ORBIT_ENGINE_ROOT "/return-games");if(g_settings.games_enabled){g_section_view=6;g_section_selected=0;game_enter();}}
     draw_shop(&ui);
     if(g_settings.wifi_auto && !g_settings.usb_auto){toggle_transfer_server();wifi_boot_retry=!g_transfer_server;}
-    if(!g_manifest.count)g_auto_sync_next_tick=armGetSystemTick();
+    if(!g_manifest.count||g_bootstrap_used)g_auto_sync_next_tick=armGetSystemTick();
     if(g_network_ready&&g_manifest.count>0)icon_prefetch_start(false);
     /* Package-state cache belongs to the UI thread. */
 
@@ -7007,7 +7059,8 @@ int main(int argc, char** argv) {
                 bool manual=g_update_all_pending;
                 g_update_all_pending=false;
                 if (sync_result==0) {
-                    set_status("Catalog refreshed: %d apps, %d updates.",g_manifest.count,updates);
+                    g_catalog_last_sync=time(NULL);g_bootstrap_used=false;
+                    set_status("Catalog v%s: %d apps, %d pending updates.",g_catalog_version,g_manifest.count,updates);
                 } else {
                     log_status_failure("catalog sync",sync_error);
                     set_status("Partial refresh: %d fresh / %d cached / %d unavailable; %d known updates.",
@@ -7016,8 +7069,8 @@ int main(int argc, char** argv) {
                 }
                 /* Update all always checks a fresh snapshot first. On partial failure
                    don't silently install based on stale data; offer existing known updates only by confirmation. */
-                if (!g_show_transfer_panel && (!g_section_view || (manual && g_section_view==5)) && (manual || (!g_update_prompt_shown && sync_result==0))) {
-                    g_update_prompt_shown=true;
+                if (!g_show_transfer_panel && (!g_section_view || g_section_view==5) && (manual || (!g_update_prompt_shown && sync_result==0))) {
+                    g_update_prompt_shown=updates>0;
                     g_pending_update_count=updates;
                     g_update_all_partial=sync_result!=0;
                     if (updates>0 && (sync_result==0 || (manual && g_catalog_sync.fresh>0))) {
@@ -7055,7 +7108,7 @@ int main(int argc, char** argv) {
             } else startup_handled = true;
         }
         if (!self_update_checked && !g_touch_down && !g_scroll_settling && g_network_ready && now_tick >= self_update_check_at &&
-            !g_catalog_sync.running && !mtp_server_running() && (!g_section_view || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) && !g_show_transfer_panel &&
+            !g_catalog_sync.running && !mtp_server_running() && (!g_section_view || g_section_view==5 || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) && !g_show_transfer_panel &&
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
             !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
             self_update_checked = true;
@@ -7070,7 +7123,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && (!g_section_view || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) &&
+        if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && (!g_section_view || g_section_view==5 || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) &&
             g_network_ready && !g_catalog_sync.running && !g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
@@ -7427,7 +7480,7 @@ int main(int argc, char** argv) {
             if (!g_show_transfer_panel && !g_sidebar_focus && g_touch_moved && drag_dy && (touch_started_in_list() ||
                             drag_kind == TCH_ITEM || drag_kind == TCH_ITEM_ACTION ||
                             drag_kind == TCH_SCROLLBAR)) {
-                scroll_by_touch(drag_dy);
+                scroll_by_touch(drag_dy,frame_dt_ms);
                 draw_shop(&ui);
                 touch_mark_handled();
                 memcpy(g_previous_keys, keyboard.keys, sizeof(g_previous_keys));
@@ -7630,11 +7683,8 @@ int main(int argc, char** argv) {
                 set_status("Could not save view: %s", view_error);
             changed = true;
         } else if (down & HidNpadButton_Y) {
-            HbPackage* package = visible_package(g_selected);
-            if (package) {
-                toggle_mark(package);
-                changed = true;
-            }
+            select_button_theme((g_settings.button_theme+1)%BUTTON_THEME_COUNT);
+            changed=true;
         } else if (key_test) {
             open_transfer_panel(g_transfer_tab);changed=true;
         } else if ((down & HidNpadButton_A) || key_accept) {

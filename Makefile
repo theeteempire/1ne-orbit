@@ -16,12 +16,13 @@ DATA		:=	assets
 INCLUDES	:=	include
 APP_TITLE	:=	AllNROStore
 APP_AUTHOR	:=	theeteempire
-APP_VERSION	:=	6.2.0-beta.10
+APP_VERSION	:=	6.2.0-beta.11
 
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
 ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
+ORBIT_GPU ?= 0
 GPU_FLAGS := $(if $(filter 1,$(ORBIT_GPU)),-DORBIT_GPU,)
 GPU_LIBS := $(if $(filter 1,$(ORBIT_GPU)),-lEGL,)
 ENGINE_DEFINE = $(if $(filter orbit_engine.bin.o,$(OFILES_BIN)),-DORBIT_ENGINE_EMBEDDED,)

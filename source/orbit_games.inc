@@ -198,6 +198,7 @@ static void game_suggestions_draw(Ui*u){
  if(!game_suggestions.count)orbit_label(u,150,280,game_art_message,20,ORBIT_W,1060);
  ui_text(u,150,600,game_suggestions.count?"A Use selected artwork    X Edit search    B Cancel":"X Edit search    B Cancel",18,ORBIT_M);
 }
+static bool game_mode_allowed(const GameEntry*g,unsigned mode);
 static void game_draw(Ui*u){
  game_key_receive();game_wanted=-1;
  if(!game_art_initialized)game_covers_clear();
@@ -207,7 +208,7 @@ static void game_draw(Ui*u){
  orbit_control(u,287,91,175,"Library folder",false,TCH_SECTION_ACTION,61);
  orbit_control(u,475,91,200,"Find cover",false,TCH_SECTION_ACTION,65);
  orbit_control(u,688,91,200,"Local metadata",false,TCH_SECTION_ACTION,68);
- if(game_library.count)orbit_control(u,901,91,220,"Game options  Y",false,TCH_SECTION_ACTION,67);
+ if(game_library.count)orbit_control(u,901,91,220,"Game options  X",false,TCH_SECTION_ACTION,67);
  if(!game_library.count){
    orbit_panel(u,124,153,1118,388,18,false);
    orbit_title(u,160,192,!game_ready?"Indexing game library...":game_scan_ok?"No games in this folder":"Select a readable game folder",27,ORBIT_W);
@@ -253,8 +254,9 @@ static void game_draw(Ui*u){
    const int glyph[]={12,14,14,9,21,2,18,4,4,4,2,3,1,11};
    for(int i=0;i<14;i++){int col=i>=7,y=224+(i-(col?7:0))*51,x=555+col*339;
      bool focus=i==game_options_row;orbit_panel(u,x,y,324,46,10,focus);
-     orbit_icon(u,x+11,y+14,glyph[i],ORBIT_B);
-     orbit_label(u,x+44,y+15,names[i],17,ORBIT_W,272);
+     bool enabled=i>=4||game_mode_allowed(g,(unsigned)i);
+     orbit_icon(u,x+11,y+14,glyph[i],enabled?ORBIT_B:ORBIT_M);
+     orbit_label(u,x+44,y+15,names[i],17,enabled?ORBIT_W:ORBIT_M,272);
      if(i<4&&(unsigned)i==game_engine_options.mode)orbit_icon(u,x+290,y+14,10,ORBIT_G);
      touch_add(x,y,324,46,TCH_SECTION_ACTION,70+i);
    }
@@ -291,6 +293,13 @@ static void game_launch_stage(int stage,const char*message){
  ui_text(g_ui,480,449,number,16,ORBIT_B);
  ui_end(g_ui);
 }
+static bool game_mode_allowed(const GameEntry*g,unsigned mode){
+ if(mode==ENGINE_AUTO)return true;
+ if(g->type==1||g->role)return false;
+ if(mode==ENGINE_DIRECT2)return g->type==2&&games_platform(g)!=1;
+ if(mode==ENGINE_DIRECT1)return g->type==3&&!ends_with_ci(g->path,".nsz")&&games_platform(g)!=2;
+ return mode==ENGINE_LAYERED;
+}
 static void game_launch(void){
  if(!game_library.count)return;
  if(game_seen!=game_revision){set_status("Wait for the game index to refresh");return;}
@@ -301,7 +310,10 @@ static void game_launch(void){
   if(engine_needs_recovery()||access(ORBIT_ENGINE_STATE,F_OK)==0||access(ORBIT_ENGINE_FOREIGN,F_OK)==0||access(ORBIT_ENGINE_FOREIGN2,F_OK)==0){set_status("Restore previous LayeredFS session first");return;}
   if(store_busy()){set_status("Stop active transfers before launching");return;}
   engine_options_load(p);
-  if(!engine_handoff_staged(&game_engine_options,game_launch_stage)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");local_report(REPORT_ENGINE_HANDOFF,-1);}return;
+  EngineRequest request=game_engine_options;
+  if(!game_mode_allowed(g,request.mode)){request.mode=ENGINE_AUTO;set_status("Unsupported saved mode; using Automatic");}
+  if(request.mode==ENGINE_DIRECT1||request.mode==ENGINE_DIRECT2||request.mode==ENGINE_AUTO){request.update[0]=0;memset(request.dlc,0,sizeof request.dlc);request.donor=0;request.gpu_mb=0;}
+  if(!engine_handoff_staged(&request,game_launch_stage)){transfer_server_resume(g_transfer_server);set_status("Internal engine handoff failed");local_report(REPORT_ENGINE_HANDOFF,-1);}return;
  }
  if(!game_nro_valid(p)){set_status("Invalid NRO");return;}
  if(store_busy()){set_status("Stop active transfers before launching");return;}
@@ -418,8 +430,8 @@ static void game_option_apply(int i){
  GameEntry*g=&game_library.entries[g_section_selected];engine_options_load(g->path);
  EngineRequest old=game_engine_options,*r=&game_engine_options;
  if(i<4&&i>=0){
+  if(!game_mode_allowed(g,(unsigned)i)){set_status("Mode unsupported for this game format. Choose Automatic or a compatible mode.");return;}
   r->mode=i;
-  if(i!=ENGINE_LAYERED){r->update[0]=0;memset(r->dlc,0,sizeof r->dlc);}
  }else if(i==4){game_options_open=false;game_find_cover();return;}
  else if(i==5){game_picker_start(g);return;}
  else if(i==6){r->update[0]=0;}
@@ -443,7 +455,7 @@ static void game_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exi
  if(game_art_open){game_suggestions_input(r,down,nav,accept,exit);draw_shop(g_ui);return;}
  if(game_picker_open){game_picker_input(r,down,nav,accept,exit);draw_shop(g_ui);return;}
  if(game_options_open){
-   if((down&(HidNpadButton_B|HidNpadButton_Y))||exit)game_options_open=false;
+   if((down&(HidNpadButton_B|HidNpadButton_X))||exit)game_options_open=false;
    else if(action>=70&&action<=83){game_options_row=action-70;game_option_apply(game_options_row);}
    else if((down&HidNpadButton_A)||accept)game_option_apply(game_options_row);
    else if(nav&HidNpadButton_Down)game_options_row=(game_options_row+1)%14;
@@ -453,12 +465,12 @@ static void game_input(const TouchRegion*r,u64 down,u64 nav,bool accept,bool exi
    draw_shop(g_ui);return;
  }
  if((down&HidNpadButton_B)||exit){g_section_view=0;draw_shop(g_ui);return;}
- if(action==60||(down&HidNpadButton_X)){game_refresh();}
+ if(action==60){game_refresh();}
  else if(action==61||(down&HidNpadButton_Minus)){game_folder_edit();}
  else if(action==66||(down&HidNpadButton_ZR)){game_sync_missing();}
  else if(action==65){game_find_cover();}
  else if(action==68){game_scan_local();}
- else if(game_library.count&&(action==67||(down&HidNpadButton_Y))){game_options_open=true;game_options_row=0;}
+ else if(game_library.count&&(action==67||(down&HidNpadButton_X))){game_options_open=true;game_options_row=0;}
  else if(r&&r->kind==TCH_SECTION_ROW){if(r->index>=0&&r->index<(int)game_library.count)g_section_selected=r->index;}
  else if(game_library.count&&(action==62||(down&HidNpadButton_A)||accept)){if(game_library.entries[g_section_selected].role)set_status("Add-on only; choose a base game");else game_launch();}
  else if(game_library.count){int change=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:(nav&HidNpadButton_Down)?5:(nav&HidNpadButton_Up)?-5:0;if(!change)return;g_section_selected+=change;if(g_section_selected<0)g_section_selected=0;if(g_section_selected>=(int)game_library.count)g_section_selected=game_library.count-1;}

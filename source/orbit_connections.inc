@@ -161,16 +161,11 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     ui_text(u,154,322,label,18,ORBIT_M);
     for(int j=0;j<4;j++)ui_rect(u,451,207+j*44,757,1,ORBIT_E);
     if(usb){
-    int slots=usb?USB_HISTORY_SAMPLES:TS_HIST;
-    for(int j=0;peak>0&&j<86;j++){
-        double sample=j*(slots-1)/85.-(slots-samples);
-        if(sample<0)continue;
-        int i=(int)sample;
-        double v=cm_sample(usb,i,samples);
-        if(i+1<samples)v+=(cm_sample(usb,i+1,samples)-v)*(sample-i);
-        int h=(int)(136.*v/peak);
-        if(h>0)ui_fill_gradient(u,453+j*9,340-h,6,h,h<6?h/2:3,
-            RGBA8(62+j*9/5,235-j*7/5,255,255),RGBA8(27,65,161,255));
+    int slots=USB_HISTORY_SAMPLES,pitch=756/slots,bar=pitch>3?pitch-3:1;
+    for(int i=0;i<samples&&i<slots;i++){
+        int slot=slots-samples+i;
+        int h=transfer_chart_height(cm_sample(true,i,samples),true,136);
+        if(h>0)ui_fill_gradient(u,453+slot*pitch,340-h,bar,h,h<6?h/2:3,RGBA8(68+h,215-h/2,255,255),RGBA8(27,65,161,255));
     }
     }else{
     /* One immutable column per measured sample, right aligned. A fixed range
