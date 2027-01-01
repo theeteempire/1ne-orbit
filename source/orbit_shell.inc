@@ -113,11 +113,11 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
     ui_rect(u,0,0,90,720,RGBA8(6,12,25,206));ui_rect(u,89,0,1,720,ORBIT_E);
     if(g_app_icon_pixels)ui_image_rounded(u,17,20,56,56,14,g_app_icon_pixels,g_app_icon_w,g_app_icon_h);
     else orbit_icon(u,33,35,0,ORBIT_B);
-    touch_add(10,12,70,72,TCH_PRIMARY,7);
+    touch_add(10,12,70,72,TCH_PRIMARY,g_settings.launcher_enabled?7:0);
     const int glyphs[]={14,0,12,1,2,3,4},actions[]={7,0,6,1,2,4,3},pages[]={7,0,6,1,2,3,4};
     int j=0;
     for(int i=0;i<7;i++){
-        if(actions[i]==6&&!g_settings.games_enabled)continue;
+        if((actions[i]==6&&!g_settings.games_enabled)||(actions[i]==7&&!g_settings.launcher_enabled))continue;
         int y=124+j++*67;
         bool selected=pages[i]==active||(active==5&&actions[i]==3);
         if(selected){
@@ -151,7 +151,8 @@ static void orbit_shell(Ui*u,int active,const char*title,const char*sub){
         ui_text_truncated(u,407,670,metric,15,ORBIT_B,397);
         ui_rect_rounded(u,407,697,397,4,2,RGBA8(39,59,86,255));
         if(inet.total&&pct>0)ui_rect_rounded(u,407,697,(int)fmin(397.,397.*pct/100.),4,2,ORBIT_B);
-    }else if(armGetSystemTick()>=orbit_status_until){ui_text(u,407,677,active==4?"Y  Section   ·   ZL + X  Controls":active==1||active==3?"Y  View   ·   ZL + X  Controls":"Y  Layout   ·   ZL + X  Controls",15,ORBIT_M);}
+    }else if(armGetSystemTick()>=orbit_status_until){ui_text(u,407,677,"Y  Layout  ·  Hold Y  Choose",15,ORBIT_M);}
+    touch_add(407,662,330,51,TCH_LAYOUT,99);
     touch_add(824,662,136,51,TCH_PRIMARY,11);
     touch_add(973,662,108,51,TCH_PRIMARY,12);
     touch_add(1090,662,145,51,TCH_PRIMARY,13);
@@ -169,7 +170,7 @@ static void orbit_panel(Ui*u,int x,int y,int w,int h,int radius,bool focus){
 
 static void orbit_refresh_indicator(Ui*u,const OrbitScroll*s,int y){
     const char*label=os_refresh_label(s);if(!label)return;
-    int dy=(int)fminf(s->pull_vis*.22f,12.f);
+    int dy=(int)fminf(s->pull_vis*.65f,48.f);
     orbit_panel(u,480,y+dy,320,40,12,false);
     orbit_icon(u,494,y+dy+8,1,ORBIT_B);
     orbit_label(u,530,y+dy+11,label,17,ORBIT_B,255);

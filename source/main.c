@@ -2334,11 +2334,14 @@ static const char* button_theme_name(int theme) {
     return names[theme>=0&&theme<BUTTON_THEME_COUNT?theme:DEFAULT_BUTTON_THEME];
 }
 
+static bool layout_picker_open;
+static void draw_layout_picker(Ui*ui);
 static void draw_shop_content(Ui* ui);
 static bool catalog_sync_active(void);
 
 static void draw_section(Ui* ui);
 static void draw_shop(Ui* ui) {
+    if(layout_picker_open){draw_layout_picker(ui);return;}
     if (g_section_view) {draw_section(ui);return;}
     if (!ui)
         return;
@@ -3265,14 +3268,15 @@ static void select_button_theme(int next) {
     if(g_settings_screen)draw_settings(g_ui);
 }
 
-static void cycle_library_layout(void){
+static void set_library_layout(int chosen){
     AppSettings old=g_settings;bool old_list=g_list_view,old_detail=gallery_details;
-    g_settings.library_layout=(g_settings.library_layout+1)%LIBRARY_LAYOUT_COUNT;
+    g_settings.library_layout=chosen%LIBRARY_LAYOUT_COUNT;
     int mode=g_settings.library_layout;g_list_view=mode>=1&&mode<=3;gallery_details=mode==2;g_settings.list_view=g_list_view;
     char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings=old;g_list_view=old_list;gallery_details=old_detail;set_status("Layout not saved");}
     else set_status("Library layout: %s",orbit_library_layouts[mode]);
     clamp_selection();store_scroll=(OrbitScroll){.page=-1};
 }
+static void cycle_library_layout(void){set_library_layout((g_settings.library_layout+1)%LIBRARY_LAYOUT_COUNT);}
 static void clear_catalog_cache(void) {
     if (store_busy()) {set_status("Wait for sync and stop transfers before clearing caches.");draw_settings(g_ui);return;}
     path_remove_tree(REPO_CACHE_DIR);
@@ -6108,10 +6112,11 @@ static void local_report(LocalReportKind kind,int rc){
 #include "orbit_games.inc"
 #include "orbit_launcher.inc"
 static void section_open(int view) {
+    if((view==6&&!g_settings.games_enabled)||(view==7&&!g_settings.launcher_enabled))view=0;
     fm_reset();g_scroll_settling=false;g_scroll_velocity=0;
     g_section_view=view;g_section_selected=0;g_show_transfer_panel=false;
     launcher_menu=launcher_confirm=false;
-    if(view==7)launcher_enter();
+    if(view==7){if(!launcher_ready)launcher_cache_load();launcher_enter();}
     if(view==6) game_enter();
     if(view==2) {
         fm_peer_valid=false;
@@ -6217,6 +6222,7 @@ static bool handle_primary_touch(const TouchRegion*region){
     int a=region->index;
     if(a<0||a>7)return false;
     if(a==6&&!g_settings.games_enabled)return false;
+    if(a==7&&!g_settings.launcher_enabled)return false;
     orbit_focus_clear();
     g_log_screen=g_versions_screen=g_repo_manager=false;
     ds_inside=false;ds_section=0;
@@ -6247,7 +6253,7 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
     }
     if((g_section_view==7&&!launcher_menu&&!launcher_confirm)||(g_section_view==6&&!game_options_open&&!game_picker_open&&!game_art_open)){
         if(browse.page!=g_section_view)os_config(&browse,g_section_view,0,0,1,0,1);
-        bool horizontal=(g_section_view==6&&g_settings.games_view==0)||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
+        bool horizontal=(g_section_view==6&&orbit_game_layouts[g_settings.games_view].horizontal)||(g_section_view==7&&(g_settings.launcher_layout==1||g_settings.launcher_layout==2));
         if(g_touch_down&&g_touch_moved&&g_touch_start_x>=124&&g_touch_start_y>=149&&g_touch_start_y<550&&!g_touch_multi){
             int delta=horizontal?g_touch_drag_dx:g_touch_drag_dy;
             if(delta){os_drag(&browse,delta,dt);g_touch_drag_dx=g_touch_drag_dy=0;touch_mark_handled();draw_shop(g_ui);}
@@ -6263,7 +6269,9 @@ static void section_input(const TouchRegion* region,u64 down,u64 nav,bool key_up
                 }else{os_refresh_finish(&browse);set_status("Finish active transfers before refreshing.");}
                 refresh_changed=true;
             }
-            if(os_tick(&browse,dt,false,g_settings.animations)||refresh_changed)draw_shop(g_ui);
+            bool gesture=browse.dragging;bool moved=os_tick(&browse,dt,false,g_settings.animations);
+            if(gesture&&g_section_view==6&&(g_settings.games_view==5||g_settings.games_view==6)&&game_library.count){g_section_selected=(int)os_clamp(roundf(browse.target/208),0,(float)game_library.count-1);browse.selected=g_section_selected;}
+            if(moved||refresh_changed)draw_shop(g_ui);
         }
     }
     if(g_section_view==7){launcher_input(region,down,nav,key_accept,key_exit);return;}
@@ -6637,7 +6645,8 @@ static void ds_activate_row(int row){
         if(i==0){ds_launcher_picker=true;ds_launcher_focus=g_settings.launcher_layout;draw_settings(g_ui);return;}
         else if(i==1){g_settings.launcher_startup=(g_settings.launcher_startup+1)%(g_settings.games_enabled?3:2);}
         else if(i==2){g_settings.launcher_columns=g_settings.launcher_columns>=6?4:g_settings.launcher_columns+1;}
-        else if(i==3||i==4){if(i==3)launcher_refresh();g_settings_screen=false;section_open(7);return;}
+        else if(i==3){g_settings.launcher_enabled=!g_settings.launcher_enabled;if(!g_settings.launcher_enabled&&g_settings.launcher_startup==0)g_settings.launcher_startup=1;else if(g_settings.launcher_enabled)launcher_refresh();}
+        else if(i==4){if(g_settings.launcher_enabled){g_settings_screen=false;section_open(7);return;}set_status("Enable Launcher first");}
         char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))set_status("Cannot save preference.");
     }else if(ds_section==6){
         if(i==0){g_settings.games_enabled=!g_settings.games_enabled;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err)){g_settings.games_enabled=!g_settings.games_enabled;set_status("Cannot save preference");}}
@@ -6761,12 +6770,68 @@ static bool handle_repo_touch(const TouchRegion* region) {
 }
 
 
+/* One controller/touch layout picker for every top-level screen. No scans,
+ * cover decoding, or view mutation until the user chooses a card. */
+static int layout_picker_tab,layout_picker_selected;
+static const char*const layout_files[]={"Compact","Details","Grid","Split"};
+static const char*const layout_connections[]={"Live graph","Transfers","Activity log","Diagnostics","USB history"};
+static const char*const layout_downloads[]={"Application updates","Install queue"};
+static int layout_count(int tab){return tab==7?LAUNCHER_LAYOUT_COUNT:tab==6?GAME_LAYOUT_COUNT:tab==0?LIBRARY_LAYOUT_COUNT:tab==2?4:tab==1?5:tab==4?2:8;}
+static const char*layout_name(int tab,int i){return tab==7?orbit_launcher_layouts[i].name:tab==6?orbit_game_layouts[i].name:tab==0?orbit_library_layouts[i]:tab==2?layout_files[i]:tab==1?layout_connections[i]:tab==4?layout_downloads[i]:ds_titles[i];}
+static int layout_tab(void){return g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?3:g_section_view==6?6:g_section_view==7?7:g_section_view?4:0;}
+static int layout_current(int tab){return tab==7?g_settings.launcher_layout:tab==6?g_settings.games_view:tab==0?g_settings.library_layout:tab==2?g_settings.file_layout:tab==1?(cm_expanded?1+cm_section:0):tab==4?(g_section_view==1):ds_section;}
+static void layout_redraw(void){if(g_settings_screen)draw_settings(g_ui);else draw_shop(g_ui);}
+static void layout_open(void){
+    layout_picker_tab=layout_tab();layout_picker_selected=layout_current(layout_picker_tab);
+    layout_picker_open=true;ui_orbit_layout_changed();draw_layout_picker(g_ui);
+}
+static void draw_layout_picker(Ui*u){
+    if(!u)return;
+    ui_begin(u);touch_targets_clear();
+    orbit_shell(u,layout_picker_tab==3?4:layout_picker_tab==4?3:layout_picker_tab,"Choose layout","Select a view · A Apply · B Back");
+    ui_orbit_enter(142+layout_picker_tab,g_settings.animations);
+    touch_targets_clear();
+    int n=layout_count(layout_picker_tab),cols=4;
+    for(int i=0;i<n;i++){
+        int x=124+(i%cols)*281,y=108+(i/cols)*265;
+        bool focus=i==layout_picker_selected;
+        orbit_panel(u,x,y,268,248,17,focus);
+        ui_fill_gradient(u,x+13,y+13,242,179,11,RGBA8(13,31,57,255),RGBA8(6,16,32,255));
+        ui_rect_rounded(u,x+20,y+20,19,165,5,RGBA8(30,53,85,255));
+        for(int k=0;k<5;k++)ui_rect_rounded(u,x+25,y+27+k*28,9,10,3,k?ORBIT_M:ORBIT_B);
+        bool boxed=layout_picker_tab==6&&i>=5;
+        bool horizontal=boxed||(layout_picker_tab==7&&(i==1||i==2))||(layout_picker_tab==6&&i==0);
+        bool list=(layout_picker_tab==7&&(i==3||i==4||i==6))||(layout_picker_tab==6&&(i==1||i==3))||(layout_picker_tab==0&&i>=1&&i<=3)||(layout_picker_tab==2&&i!=2)||layout_picker_tab==3||layout_picker_tab==4;
+        if(layout_picker_tab==1&&i==0){for(int k=0;k<20;k++){int h=20+(k*37%100);ui_fill_gradient(u,x+50+k*9,y+167-h,6,h,3,ORBIT_B,RGBA8(40,62,150,255));}}
+        else if(horizontal){for(int k=0;k<5;k++){int d=abs(k-2),w=boxed?39-d*4:34,h=boxed?104-d*13:70;int xx=x+144+(k-2)*40-w/2,yy=y+99-h/2;if(boxed)ui_rect_rounded(u,xx+w-2,yy+4,7,h-4,2,ORBIT_M);ui_fill_gradient(u,xx,yy,w,h,4,d?RGBA8(43,75,111,255):ORBIT_B,RGBA8(18,38,77,255));}}
+        else if(list||layout_picker_tab==1){for(int k=0;k<6;k++){ui_rect_rounded(u,x+47,y+24+k*25,197,20,5,RGBA8(28,53,86,255));ui_rect_rounded(u,x+53,y+29+k*25,11,10,3,ORBIT_B);ui_rect(u,x+72,y+32+k*25,110-(k%3)*15,3,ORBIT_M);}}
+        else {for(int k=0;k<9;k++){int xx=x+47+k%3*66,yy=y+25+k/3*51;ui_rect_rounded(u,xx,yy,58,44,5,RGBA8(32,54,94,255));ui_rect_rounded(u,xx+16,yy+6,25,25,6,ORBIT_B);}}
+        orbit_label(u,x+13,y+206,layout_name(layout_picker_tab,i),19,ORBIT_W,238);
+        if(i==layout_current(layout_picker_tab))orbit_icon(u,x+235,y+205,10,ORBIT_G);
+        touch_add(x,y,268,248,TCH_LAYOUT,100+i);
+    }
+    ui_end(u);
+}
+static void layout_apply(int i){
+    int tab=layout_picker_tab;layout_picker_open=false;ui_orbit_layout_changed();
+    if(tab==7)launcher_set_layout(i);
+    else if(tab==0)set_library_layout(i);
+    else if(tab==6){int old=g_settings.games_view;g_settings.games_view=i;char err[128];if(settings_save(SETTINGS_PATH,&g_settings,err,sizeof err))g_settings.games_view=old;browse=(OrbitScroll){.page=-1};}
+    else if(tab==2){section_action(60+i);return;}
+    else if(tab==1){cm_expanded=i!=0;cm_section=i?i-1:0;}
+    else if(tab==4){section_open(i?1:5);return;}
+    else {ds_section=i;ds_inside=false;g_setting_row=0;}
+    set_status("View: %s",layout_name(tab,i));layout_redraw();
+}
+
 /* Copy before framebufferEnd, never from a released/rotating back buffer. */
 static void remote_frame_hook(const Ui* ui) {
     if(g_transfer_server && transfer_server_remote_wanted(g_transfer_server))
         transfer_server_capture_frame(g_transfer_server,ui->pixels,ui->stride/4);
 }
+static void remote_visual_hook(const uint32_t*p,unsigned stride,unsigned fps,unsigned us,unsigned boot){if(g_transfer_server)transfer_server_visual_capture(g_transfer_server,p,stride,fps,us,boot);}
 int main(int argc, char** argv) {
+    u64 boot_tick=armGetSystemTick();
     Ui ui;
     char error[256] = {0};
 
@@ -6775,7 +6840,7 @@ int main(int argc, char** argv) {
     if (ui_init(&ui, error, sizeof(error)) != 0)
         return 1;
     g_ui = &ui;
-    ui_set_frame_hook(remote_frame_hook);
+    ui_set_frame_hook(remote_frame_hook);ui_visual_hook(remote_visual_hook);
     mutexInit(&g_icon_lock);
     mutexInit(&g_icon_snapshot_lock);
     draw_loading(&ui, "Settings / local cache", 0);
@@ -6818,8 +6883,8 @@ int main(int argc, char** argv) {
     apply_ui_theme(g_settings.button_theme);
     kCategoryColors[0] = COLOR_ACCENT;
     path_mkdirs(g_settings.default_install_path);
-    launcher_cache_load();
-    if(g_settings.launcher_startup==0){g_section_view=7;launcher_enter();draw_shop(&ui);}
+    if(g_settings.launcher_enabled&&g_settings.launcher_startup==0)launcher_cache_load();
+    if(g_settings.launcher_startup==0&&g_settings.launcher_enabled){g_section_view=7;launcher_enter();draw_shop(&ui);}
 
     if (repos_load(REPOS_PATH, &g_repos, error, sizeof(error)) != 0) {
         snprintf(g_status, sizeof(g_status), "repos.json: %s", error);
@@ -6845,7 +6910,7 @@ int main(int argc, char** argv) {
     if(g_settings.launcher_startup!=0)draw_loading(&ui,"Library / network initialized",75);
     refresh_catalogs(false);
     restore_nav_state();
-    if(g_settings.launcher_startup==0){g_section_view=7;launcher_enter();}
+    if(g_settings.launcher_startup==0&&g_settings.launcher_enabled){g_section_view=7;launcher_enter();}
     else if(g_settings.launcher_startup==2&&g_settings.games_enabled){g_section_view=6;game_refresh();}
     g_sidebar_focus = false;
     g_sidebar_selected = SIDEBAR_NAV_ALL;
@@ -6857,6 +6922,7 @@ int main(int argc, char** argv) {
     {FILE*f=fopen(ORBIT_ENGINE_RESULT,"r");if(f){char line[192];if(fgets(line,sizeof line,f)){line[strcspn(line,"\r\n")]=0;set_status("%s",line);}fclose(f);remove(ORBIT_ENGINE_RESULT);}}
     if(access(ORBIT_ENGINE_ROOT "/return-games",F_OK)==0){remove(ORBIT_ENGINE_ROOT "/return-games");if(g_settings.games_enabled){g_section_view=6;g_section_selected=0;game_enter();}}
     draw_shop(&ui);
+    ui_boot_ms((unsigned)(armTicksToNs(armGetSystemTick()-boot_tick)/1000000ULL));
     if(g_settings.wifi_auto && !g_settings.usb_auto){toggle_transfer_server();wifi_boot_retry=!g_transfer_server;}
     if(!g_manifest.count||g_bootstrap_used)g_auto_sync_next_tick=armGetSystemTick();
     if(g_network_ready&&g_manifest.count>0)icon_prefetch_start(false);
@@ -6881,14 +6947,15 @@ int main(int argc, char** argv) {
             }
             internet_ui_state=st.state;
         }
-        bool launcher_changed=launcher_tick();
-        bool game_changed=game_tick();
+        bool launcher_changed=g_settings.launcher_enabled||launcher_running||launcher_image.running?launcher_tick():false;
+        bool game_changed=g_settings.games_enabled||game_index.running||game_image.running?game_tick():false;
         if(game_changed&&g_section_view==6&&!g_settings_screen&&!g_repo_manager&&!g_log_screen&&!g_show_transfer_panel&&!g_confirm_action&&!g_context_menu&&!g_screen_off)draw_shop(&ui);
         if(launcher_changed&&g_section_view==7&&!g_settings_screen&&!g_repo_manager&&!g_log_screen&&!g_show_transfer_panel&&!g_confirm_action&&!g_context_menu&&!g_screen_off)draw_shop(&ui);
         if (!catalog_sync_active()) transfer_server_resume(g_transfer_server);
         /* Initial/after-transfer snapshot even when the current UI is idle.
          * Normal updates are captured by ui_end before presentation. */
         if (g_transfer_server) {
+            ui_visual_qa(transfer_server_visual_wanted(g_transfer_server));
             if(transfer_server_remote_needs_frame(g_transfer_server) && !g_screen_off){
                 if(g_icon_load_all_screen)draw_icon_loading(&ui,g_icon_prefetch.done,g_icon_prefetch.total,"Loading remaining icons...");
                 else if(g_confirm_action)draw_confirm(&ui);
@@ -6905,7 +6972,9 @@ int main(int argc, char** argv) {
                 if(rtap){g_remote_touch_pending=true;g_remote_touch_x=rtx;g_remote_touch_y=rty;}
             }
         }
-        ui_orbit_busy(mtp_server_running()||cm_busy()||g_batch_active||catalog_sync_active()||transfer_server_remote_wanted(g_transfer_server));
+        bool qa=transfer_server_visual_wanted(g_transfer_server);
+        ui_visual_qa(qa);
+        ui_orbit_busy(mtp_server_running()||cm_busy()||g_batch_active||catalog_sync_active()||(!qa&&transfer_server_remote_wanted(g_transfer_server)));
         if(!g_screen_off)ui_orbit_tick(&ui);
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);
@@ -7029,7 +7098,7 @@ int main(int argc, char** argv) {
         /* ZL is a modifier, never a stand-alone Settings shortcut.
          * All visible controls also use the existing spatial hit map via ZL+X.
          * Chords are consumed here before A/B/Plus/shoulders can fire actions. */
-        if((padGetButtons(&pad)&HidNpadButton_ZL)&&!g_batch_active&&!g_icon_load_all_screen){
+        if((padGetButtons(&pad)&HidNpadButton_ZL)&&!g_batch_active&&!g_icon_load_all_screen&&!layout_picker_open){
             u64 chord=down&(HidNpadButton_A|HidNpadButton_B|HidNpadButton_X|HidNpadButton_Y|HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus|HidNpadButton_Down|HidNpadButton_Up);
             down&=~HidNpadButton_ZL;
             if(chord){
@@ -7075,7 +7144,7 @@ int main(int argc, char** argv) {
             int sync_result = 0;
             char sync_error[256] = "";
             if (!touch_tap && !g_touch_down && !g_scroll_settling && !g_sidebar_focus &&
-                !g_confirm_action && !g_context_menu && !g_versions_screen && !g_batch_active &&
+                !g_confirm_action && !g_context_menu && !g_versions_screen &&!g_batch_active &&
                 !g_settings_screen && !g_repo_manager && !g_log_screen && (!g_section_view || g_section_view==5 || g_section_view==7) && !launcher_menu && !launcher_confirm &&
                 catalog_sync_pending() && !catalog_sync_active() && !mtp_server_running() &&
                 transfer_server_pause_for_store(g_transfer_server) &&
@@ -7116,7 +7185,7 @@ int main(int argc, char** argv) {
         }
 
         if(wifi_boot_retry && !g_transfer_server && !mtp_server_running() && !catalog_sync_active() &&
-            !g_touch_down && !g_confirm_action && !g_batch_active && now_tick>=wifi_start_retry_at && wifi_start_retries<4){
+            !g_touch_down && !g_confirm_action &&!g_batch_active && now_tick>=wifi_start_retry_at && wifi_start_retries<4){
             toggle_transfer_server();wifi_boot_retry=!g_transfer_server;++wifi_start_retries;
             wifi_start_retry_at=now_tick+armNsToTicks(5000000000ULL);
         }
@@ -7126,7 +7195,7 @@ int main(int argc, char** argv) {
             toggle_transfer_server();
             if (g_show_transfer_panel) draw_shop(&ui);
         }
-        if (!startup_handled && !catalog_sync_active() && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
+        if (!startup_handled && !catalog_sync_active() && !g_confirm_action &&!g_batch_active && !g_icon_load_all_screen) {
             if (mtp_server_running() || g_transfer_server) startup_handled = true;
             else if (g_settings.usb_auto) {
                 startup_handled = true;
@@ -7139,7 +7208,7 @@ int main(int argc, char** argv) {
         if (!self_update_checked && !g_touch_down && !g_scroll_settling && g_network_ready && now_tick >= self_update_check_at &&
             !g_catalog_sync.running && !mtp_server_running() && (!g_section_view || g_section_view==5 || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) && !g_show_transfer_panel &&
             !g_settings_screen && !g_repo_manager && !g_log_screen && !g_versions_screen &&
-            !g_context_menu && !g_confirm_action && !g_batch_active && !g_icon_load_all_screen) {
+            !g_context_menu && !g_confirm_action &&!g_batch_active && !g_icon_load_all_screen) {
             self_update_checked = true;
             check_self_update(false);
             if (g_self_update_available && !self_update_prompt_seen_for(g_self_update_version)) {
@@ -7153,7 +7222,7 @@ int main(int argc, char** argv) {
         }
 
         if (now_tick >= g_auto_sync_next_tick && !g_touch_down && !g_scroll_settling && now_tick>=g_tap_suppress_until_tick && !g_show_transfer_panel && !mtp_server_running() && (!g_section_view || g_section_view==5 || (g_section_view==7&&!launcher_menu&&!launcher_confirm)) &&
-            g_network_ready && !g_catalog_sync.running && !g_batch_active &&
+            g_network_ready && !g_catalog_sync.running &&!g_batch_active &&
             g_confirm_action == CONFIRM_NONE && !g_context_menu &&
             !g_versions_screen && !g_settings_screen && !g_repo_manager) {
             if (catalog_sync_start())
@@ -7186,7 +7255,7 @@ int main(int argc, char** argv) {
         static u64 focus_repeat_tick;
         const HidAnalogStickState fs=padGetStickPos(&pad,1);
         int fd=0;
-        if(!g_touch_down && !touch_tap && !g_batch_active){
+        if(!g_touch_down && !touch_tap &&!g_batch_active){
             int ax=abs((int)fs.x),ay=abs((int)fs.y);
             if(ax>26000&&ax>=ay)fd=fs.x>0?1:2;
             else if(ay>26000)fd=fs.y>0?3:4;
@@ -7233,6 +7302,25 @@ int main(int argc, char** argv) {
             }
         }
 
+        /* Physical short Y calls the existing fast cycle; hold for 450 ms
+         * opens the visual picker. Remote Y remains a short tap; footer opens
+         * the picker for touch and remote users without synthetic hold. */
+        static u64 y_start;static bool y_consumed;
+        bool y_held=(padGetButtons(&pad)&HidNpadButton_Y)!=0;
+        bool layout_allowed=!g_batch_active&&!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus&&!game_confirm&&!game_options_open&&!game_picker_open&&!game_art_open&&!launcher_menu&&!launcher_confirm&&!ds_theme_picker&&!ds_launcher_picker&&!g_repo_manager&&!g_versions_screen&&!g_log_screen;
+        if(!layout_allowed){y_start=0;y_consumed=false;}
+        if(layout_allowed&&y_held&&(down&HidNpadButton_Y)){y_start=now_tick;y_consumed=false;down&=~HidNpadButton_Y;}
+        if(layout_allowed&&y_held&&y_start&&!y_consumed&&now_tick-y_start>=armNsToTicks(450000000ULL)){layout_open();y_consumed=true;}
+        if(!y_held&&y_start){if(!y_consumed&&layout_allowed)down|=HidNpadButton_Y;y_start=0;y_consumed=false;}
+        if(layout_allowed&&!layout_picker_open&&touch_region&&touch_region->kind==TCH_LAYOUT&&touch_region->index==99){layout_open();continue;}
+        if(layout_picker_open){
+            int n=layout_count(layout_picker_tab),old=layout_picker_selected;
+            if((down&HidNpadButton_B)||key_exit){layout_picker_open=false;layout_redraw();}
+            else if(touch_region&&touch_region->kind==TCH_LAYOUT&&touch_region->index>=100&&touch_region->index<100+n)layout_apply(touch_region->index-100);
+            else if((down&HidNpadButton_A)||key_accept)layout_apply(layout_picker_selected);
+            else{int delta=(nav&HidNpadButton_Right)?1:(nav&HidNpadButton_Left)?-1:(nav&HidNpadButton_Down)?4:(nav&HidNpadButton_Up)?-4:0;layout_picker_selected=(old+delta+n*4)%n;if(old!=layout_picker_selected)draw_layout_picker(&ui);}
+            memcpy(g_previous_keys,keyboard.keys,sizeof g_previous_keys);continue;
+        }
         /* Dispatch the rail before any page-specific handler can consume the event. */
         if(!g_confirm_action&&!g_context_menu&&!cm_confirm&&!fm_confirm&&!fm_menu&&!g_sidebar_focus&&!game_confirm&&!game_options_open&&!game_picker_open&&!game_art_open&&!launcher_menu&&!launcher_confirm){
             if(touch_region&&touch_region->kind==TCH_PRIMARY&&touch_region->index>=11){
@@ -7243,7 +7331,7 @@ int main(int argc, char** argv) {
             }
             if(!touch_region&&!g_repo_manager&&!g_versions_screen&&!g_log_screen&&(down&(HidNpadButton_L|HidNpadButton_R))){
                 int page=g_settings_screen?3:g_show_transfer_panel?1:g_section_view==2?2:g_section_view==3?3:g_section_view==6?6:g_section_view==7?7:g_section_view?4:0;
-                tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page_enabled(page,(down&HidNpadButton_R)?1:-1,g_settings.games_enabled)};
+                tap_snapshot=(TouchRegion){.kind=TCH_PRIMARY,.index=orbit_next_page_tabs(page,(down&HidNpadButton_R)?1:-1,g_settings.games_enabled,g_settings.launcher_enabled)};
                 touch_region=&tap_snapshot;
             }
             if(touch_region&&handle_primary_touch(touch_region)){

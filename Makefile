@@ -16,7 +16,7 @@ DATA		:=	assets
 INCLUDES	:=	include
 APP_TITLE	:=	AllNROStore
 APP_AUTHOR	:=	theeteempire
-APP_VERSION	:=	6.2.0-beta.12
+APP_VERSION	:=	6.2.0-beta.13
 
 #---------------------------------------------------------------------------------
 # options for code generation

@@ -23,6 +23,20 @@ static inline int transfer_chart_height(double bps,bool usb,int height){
     return (int)(height*bps/ceiling);
 }
 
+/* A rising session scale: all heights share the same scale, so historical
+ * proportions remain correct and old columns never change due to scrolling. */
+static inline double transfer_chart_scale(double previous,double sample,bool usb){
+    double floor=usb?80000000.:16000000.;
+    double next=sample*1.08;
+    return previous>floor?(previous>next?previous:next):(next>floor?next:floor);
+}
+static inline int transfer_chart_scaled(double bps,double scale,int height){
+    if(!(bps>0)||!(scale>0)||height<=0)return 0;
+    if(bps>=scale)return height;
+    int n=(int)(height*bps/scale+.5);
+    return n>0?n:1;
+}
+
 /* Fixed time-series ring: every committed column preserves its raw height. */
 #define WIFI_GRAPH_SLOTS 60
 typedef struct {double value[WIFI_GRAPH_SLOTS];unsigned head,count;uint64_t bytes,tick;} WifiGraph;

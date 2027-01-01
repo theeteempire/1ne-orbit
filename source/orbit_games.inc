@@ -127,14 +127,14 @@ static bool game_tick(void){
       if(g_section_view==6&&g_section_selected>=(int)game_library.count)g_section_selected=0;
     }
  }
- if(g_section_view==6&&!game_index.running&&game_seen!=game_revision&&!mtp_server_running()){
+ if(g_settings.games_enabled&&g_section_view==6&&!game_index.running&&game_seen!=game_revision&&!mtp_server_running()){
     game_index.revision=game_revision;snprintf(game_index.folder,sizeof game_index.folder,"%s",g_settings.games_folder);
     atomic_store(&game_index.done,false);
     if(R_SUCCEEDED(threadCreate(&game_index.thread,game_scan_worker,NULL,NULL,0x40000,0x30,-2))){
       if(R_SUCCEEDED(threadStart(&game_index.thread)))game_index.running=true;else threadClose(&game_index.thread);
     }
  }
- if(g_section_view==6&&!game_index.running&&!game_image.running&&game_seen==game_revision&&game_wanted>=0&&game_wanted<(int)game_library.count&&!mtp_server_running()){
+ if(g_settings.games_enabled&&g_section_view==6&&!game_index.running&&!game_image.running&&game_seen==game_revision&&game_wanted>=0&&game_wanted<(int)game_library.count&&!mtp_server_running()){
     game_image.entry=game_library.entries[game_wanted];game_image.art=(GameArt){.index=game_wanted};game_image.revision=game_seen;game_wanted=-1;
     atomic_store(&game_image.done,false);
     if(R_SUCCEEDED(threadCreate(&game_image.thread,game_image_worker,NULL,NULL,0x40000,0x30,-2))){
@@ -205,7 +205,38 @@ static void game_art_box(Ui*u,int index,int x,int y,int w,int h){
  if(a&&a->pixels&&a->w>0&&a->h>0){float scale=fminf((float)w/a->w,(float)h/a->h);int iw=(int)(a->w*scale),ih=(int)(a->h*scale);if(iw<1)iw=1;if(ih<1)ih=1;ui_image_rounded(u,x+(w-iw)/2,y+(h-ih)/2,iw,ih,9,a->pixels,a->w,a->h);}
  else {ui_fill_gradient(u,x,y,w,h,9,RGBA8(36,65,112,255),RGBA8(10,23,48,255));if(w>=25&&h>=25)orbit_icon(u,x+w/2-12,y+h/2-12,12,ORBIT_B);}
 }
+/* Original 2.5D box art: cover front, lit spine, top edge and reflected
+ * highlight. Uses the user's cached cover, not another network request. */
+static void game_case(Ui*u,int id,int x,int y,int w,int h,int depth,bool focus){
+    if(w<20||h<30)return;
+    ui_shadow(u,x,y,w+depth,h,10,5,45);
+    ui_fill_gradient(u,x+w-2,y+5,depth+2,h-5,4,RGBA8(90,134,193,255),RGBA8(14,32,63,255));
+    ui_fill_gradient(u,x+4,y-4,w-2,8,2,RGBA8(139,211,243,255),RGBA8(36,64,98,255));
+    orbit_panel(u,x,y,w,h,7,focus);game_art_box(u,id,x+4,y+4,w-8,h-8);
+    ui_rect_rounded_outline(u,x,y,w,h,7,1,focus?ORBIT_B:RGBA8(133,181,220,150));
+}
+static void game_case_flow(Ui*u,int mode){
+    int total=(int)game_library.count;const int pitch=208,viewport=1118;
+    os_config(&browse,6,mode,(total-1)*pitch+viewport,viewport,browse.page==6&&browse.layout==mode?browse.selected:-1,pitch);
+    if(!browse.dragging&&browse.selected!=g_section_selected){browse.selected=g_section_selected;browse.target=g_section_selected*pitch;browse.opacity=1;}
+    float center=browse.pos/pitch;
+    /* Position derived from scroll, not a series of discrete animation steps. */
+    ui_clip_set(u,124,153,1118,386);
+    for(int pass=0;pass<2;pass++)for(int id=(int)center-3;id<=(int)center+4;id++){
+        if(id<0||id>=total)continue;
+        float d=id-center;float a=fabsf(d);bool focus=id==g_section_selected;
+        if((pass==1)!=focus||a>3.5f)continue;
+        int h=mode==5?(int)(324-43*fminf(a,3)):270;
+        int w=mode==5?(int)(220-24*fminf(a,3)):178;
+        int x=683+(int)(d*pitch)-w/2,y=153+(350-h)/2;
+        game_case(u,id,x,y,w,h,mode==5?21:15,focus);
+        if(mode==6)orbit_label(u,x,y+h+8,game_library.entries[id].title,16,ORBIT_W,w);
+        browse_row(x,y,w+15,h,id,124,153,1242,539);
+    }
+    ui_clip_clear(u);browse_scrollbar(u,true,124,544,1118);
+}
 static void game_other_layout(Ui*u,int layout){
+ if(layout==5||layout==6){game_case_flow(u,layout);return;}
  const OrbitLayout*d=&orbit_game_layouts[layout];int cols=d->cols,pitch=d->pitch,total=(int)game_library.count;
  os_config(&browse,6,layout,((total+cols-1)/cols)*pitch,386,g_section_selected/cols,pitch);
  int first=(int)browse.pos/pitch*cols,shift=(int)browse.pos%pitch;
@@ -215,7 +246,8 @@ static void game_other_layout(Ui*u,int layout){
  for(int j=0;j<cols*(386/pitch+2)&&first+j<total;j++){
    int id=first+j,x=start+j%cols*w,y=153+j/cols*pitch-shift;GameEntry*g=&game_library.entries[id];
    orbit_panel(u,x,y,w-9,pitch-5,10,id==g_section_selected);
-   if(layout==2){game_art_box(u,id,x+12,y+7,w-33,pitch-43);orbit_label(u,x+12,y+pitch-31,g->title,16,ORBIT_W,w-27);}
+   if(layout==7){game_case(u,id,x+24,y+7,w-58,pitch-45,13,id==g_section_selected);orbit_label(u,x+12,y+pitch-31,g->title,16,ORBIT_W,w-27);}
+   else if(layout==2){game_art_box(u,id,x+12,y+7,w-33,pitch-43);orbit_label(u,x+12,y+pitch-31,g->title,16,ORBIT_W,w-27);}
    else if(layout==3){orbit_label(u,x+18,y+11,g->title,20,ORBIT_W,w-40);ui_text_truncated(u,x+18,y+36,game_type(g),15,ORBIT_B,w-40);}
    else{int side=pitch-14;game_art_box(u,id,x+9,y+5,side,side);orbit_label(u,x+side+23,y+9,g->title,19,ORBIT_W,w-side-40);ui_text_truncated(u,x+side+23,y+34,game_type(g),15,ORBIT_B,w-side-40);}
    browse_row(x,y,w-9,pitch-5,id,start,153,1242,539);
@@ -304,19 +336,16 @@ static void game_launch_stage(int stage,const char*message){
  if(!g_ui||!game_library.count)return;
  GameEntry*g=&game_library.entries[g_section_selected];
  ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,6,"Games","Launching game");
- ui_orbit_enter(200,g_settings.animations);ui_orbit_launch(266,218,180,264);
- orbit_panel(g_ui,235,180,850,360,24,false);
+ ui_orbit_enter(200,g_settings.animations);ui_orbit_launch(565,155,150,219);
  GameArt*art=game_cover_get(g_section_selected);
- if(art&&art->pixels&&art->w>0&&art->h>0){float scale=fminf(180.f/art->w,264.f/art->h);int iw=(int)(art->w*scale),ih=(int)(art->h*scale);if(iw>0&&ih>0)ui_image_rounded(g_ui,266+(180-iw)/2,218+(264-ih)/2,iw,ih,14,art->pixels,art->w,art->h);}
- else {ui_fill_gradient(g_ui,266,218,180,264,16,RGBA8(36,65,112,255),RGBA8(10,23,48,255));orbit_icon(g_ui,344,338,12,ORBIT_B);}
- ui_orbit_launch_effect(g_ui,266,218,180,264,true);
- orbit_label(g_ui,480,237,g->title,27,ORBIT_W,570);
- ui_text(g_ui,480,286,message,19,ORBIT_M);
+ if(art&&art->pixels&&art->w>0&&art->h>0){float scale=fminf(150.f/art->w,219.f/art->h);int iw=(int)(art->w*scale),ih=(int)(art->h*scale);if(iw>0&&ih>0)ui_image_rounded(g_ui,565+(150-iw)/2,155+(219-ih)/2,iw,ih,14,art->pixels,art->w,art->h);}
+ else {ui_fill_gradient(g_ui,565,155,150,219,16,RGBA8(36,65,112,255),RGBA8(10,23,48,255));orbit_icon(g_ui,625,251,12,ORBIT_B);}
+ ui_orbit_launch_effect(g_ui,565,155,150,219,true);
+ orbit_label(g_ui,380,397,g->title,27,ORBIT_W,760);
+ ui_text(g_ui,380,440,message,19,ORBIT_M);
  const char*steps[]={"Check","Prepare","Handoff","Launch"};
- for(int i=0;i<4;i++){int x=480+i*135;orbit_icon(g_ui,x,341,i+1<stage?10:i==2?14:20,i+1<=stage?ORBIT_B:ORBIT_M);ui_text(g_ui,x,378,steps[i],16,i+1<=stage?ORBIT_W:ORBIT_M);}
- orbit_bar(g_ui,480,423,555,(stage-1)/4.);
- char number[32];snprintf(number,sizeof number,"Step %d of 4",stage);
- ui_text(g_ui,480,449,number,16,ORBIT_B);
+ for(int i=0;i<4;i++){int x=380+i*135;orbit_icon(g_ui,x,480,i+1<stage?10:i==2?14:20,i+1<=stage?ORBIT_B:ORBIT_M);ui_text(g_ui,x+28,484,steps[i],16,i+1<=stage?ORBIT_W:ORBIT_M);}
+ orbit_bar(g_ui,380,529,555,(stage-1)/4.);
  ui_end(g_ui);
 }
 static bool game_mode_allowed(const GameEntry*g,unsigned mode){

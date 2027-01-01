@@ -12,3 +12,5 @@ void orbit_gpu_theme(int tab);
 void orbit_gpu_launch(float x,float y,float w,float h);
 void orbit_gpu_focus(float x,float y,float w,float h,float radius);
 void orbit_gpu_close(void);
+
+bool orbit_gpu_capture(uint32_t *rgba);

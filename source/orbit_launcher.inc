@@ -233,8 +233,8 @@ static bool launcher_tick(void){
         threadWaitForExit(&launcher_thread);threadClose(&launcher_thread);launcher_running=false;
         launcher_publish();changed=true;
     }
-    if(!launcher_running&&!mtp_server_running()&&(!launcher_ready||launcher_seen_revision!=g_launcher_revision))launcher_start();
-    if(!launcher_image.running&&g_section_view==7&&launcher_wanted>=0&&launcher_wanted<launcher_count&&!mtp_server_running()){
+    if(g_settings.launcher_enabled&&g_section_view==7&&!launcher_running&&!mtp_server_running()&&(!launcher_ready||launcher_seen_revision!=g_launcher_revision))launcher_start();
+    if(g_settings.launcher_enabled&&!launcher_image.running&&g_section_view==7&&launcher_wanted>=0&&launcher_wanted<launcher_count&&!mtp_server_running()){
         launcher_image.art=(LauncherArt){.index=launcher_wanted};
         launcher_image.game=launcher_apps[launcher_wanted].game;
         launcher_image.revision=launcher_seen_revision;launcher_wanted=-1;
@@ -469,7 +469,7 @@ static void launcher_action(int action){
         GameEntry check;if(!games_read_nro(a->game.path,&check)){set_status("App no longer available.");launcher_refresh();return;}
         if(store_busy()){set_status("Finish active transfers before launching.");return;}
 #ifndef LAUNCHER_HOST_TEST
-        if(g_ui){ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,7,"Launcher","Launching application");ui_orbit_enter(201,g_settings.animations);orbit_panel(g_ui,235,180,850,360,24,false);launcher_icon(g_ui,launcher_visible[g_section_selected],266,256,180);ui_orbit_launch(266,256,180,180);ui_orbit_launch_effect(g_ui,266,256,180,180,false);orbit_label(g_ui,480,237,a->game.title,27,ORBIT_W,570);ui_text(g_ui,480,286,"Launching application",19,ORBIT_M);ui_end(g_ui);}
+        if(g_ui){ui_begin(g_ui);touch_targets_clear();orbit_shell(g_ui,7,"Launcher","Launching application");ui_orbit_enter(201,g_settings.animations);launcher_icon(g_ui,launcher_visible[g_section_selected],550,191,180);ui_orbit_launch(550,191,180,180);ui_orbit_launch_effect(g_ui,550,191,180,180,false);orbit_label(g_ui,380,410,a->game.title,27,ORBIT_W,760);ui_text(g_ui,380,454,"Launching application",19,ORBIT_M);ui_end(g_ui);}
 #endif
         char args[GAME_PATH+4];snprintf(args,sizeof args,"\"%s\"",a->game.path);
         if(R_SUCCEEDED(envSetNextLoad(a->game.path,args)))g_quit=true;

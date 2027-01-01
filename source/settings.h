@@ -31,7 +31,7 @@ typedef struct {
     int launcher_layout,launcher_startup,launcher_columns;
     int games_view,library_layout;
     bool local_reports;
-    bool games_enabled;
+    bool games_enabled,launcher_enabled;
     char games_folder[512];
     int featured_rank; /* 0 activity, 1 stars, 2 downloads */
     int navigation_layout; /* 0 = Compact C, 1 = Top A, 2 = Dock B */

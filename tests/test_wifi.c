@@ -185,6 +185,18 @@ int main(void){
     server.remote_wanted_until=armGetSystemTick()-1;
     assert(!transfer_server_remote_needs_frame(&server) && !server.frame);
     request(FRAME,"",403,NULL);
+    request("POST /api/remote/start?visual=1&client=" CLIENT,"",200,NULL);
+    assert(transfer_server_visual_wanted(&server));
+    transfer_server_capture_frame(&server,pixels,UI_WIDTH);
+    assert(!server.frame_valid);
+    transfer_server_visual_capture(&server,pixels,UI_WIDTH,599,16667,850);
+    assert(server.frame_valid&&server.qa_fps10==599&&server.qa_boot_ms==850);
+    server.remote_file_requests=1;
+    assert(!transfer_server_visual_wanted(&server));
+    request(FRAME,"",204,NULL);
+    server.remote_file_requests=0;
+    request("POST /api/remote/stop?client=" CLIENT,"",200,NULL);
+    assert(!server.remote_visual&&!server.frame);
     free(pixels);
     fprintf(stderr,"Remote: off/start/PNG/color/input/transfer priority/stop/expiry PASS\n");
     ul_close_all(&server);

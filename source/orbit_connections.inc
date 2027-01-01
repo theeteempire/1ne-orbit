@@ -4,11 +4,12 @@
  * remain responsible for their own I/O, counters and failure recovery. */
 static TransferServerStatus cm_wifi;
 static WifiGraph cm_wifi_graph,cm_wifi_down,cm_wifi_up;
+static double cm_chart_scale[2];
 static TransferServer*cm_graph_server;
 static void cm_wifi_graph_tick(void){
     if(cm_graph_server!=g_transfer_server){
         memset(&cm_wifi_graph,0,sizeof cm_wifi_graph);memset(&cm_wifi_down,0,sizeof cm_wifi_down);memset(&cm_wifi_up,0,sizeof cm_wifi_up);
-        cm_graph_server=g_transfer_server;
+        cm_graph_server=g_transfer_server;cm_chart_scale[0]=0;
     }
     if(!g_transfer_server)return;
     u64 now=armGetSystemTick(),hz=armGetSystemTickFreq();
@@ -153,6 +154,7 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     if(!usb)rate=online&&samples?wifi_graph_at(&cm_wifi_graph,samples-1):0;
     double peak=0;
     for(int i=0;i<samples;i++){double v=cm_sample(usb,i,samples);if(v>peak)peak=v;}
+    cm_chart_scale[usb]=transfer_chart_scale(cm_chart_scale[usb],peak,usb);
     orbit_panel(u,124,168,1118,213,18,false);
     orbit_title(u,152,193,"TRANSFER SPEED",16,ORBIT_B);
     snprintf(label,sizeof label,"%.1f",rate/1000000.);
@@ -161,16 +163,16 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     ui_text(u,sx>329?sx:329,253,"MB/s",21,ORBIT_M);
     snprintf(label,sizeof label,"Peak   %.1f MB/s",peak/1000000.);
     ui_text(u,154,322,label,18,ORBIT_M);
-    ui_text(u,154,348,"Download",14,RGBA8(91,209,122,255));ui_text(u,255,348,"Upload",14,RGBA8(79,163,255,255));
+    ui_text(u,154,348,"Download",14,RGBA8(74,234,244,255));ui_text(u,255,348,"Upload",14,RGBA8(113,131,255,255));
     if(!samples||peak==0)ui_text(u,604,280,"The graph moves while files are transferring",17,ORBIT_M);
     for(int j=0;j<4;j++)ui_rect(u,451,207+j*44,757,1,ORBIT_E);
     if(usb){
     int slots=USB_HISTORY_SAMPLES,pitch=756/slots,bar=pitch>3?pitch-3:1;
     for(int i=0;i<samples&&i<slots;i++){
         int slot=slots-samples+i;
-        int h=transfer_chart_height(cm_sample(true,i,samples),true,136);
+        int h=transfer_chart_scaled(cm_sample(true,i,samples),cm_chart_scale[1],154);
         int dir=g_usb_meter.history_direction[(g_usb_meter.head+USB_HISTORY_SAMPLES-samples+i)%USB_HISTORY_SAMPLES];
-        if(h>0)ui_rect_rounded(u,453+slot*pitch,340-h,bar,h,2,dir==1?RGBA8(91,209,122,255):RGBA8(79,163,255,255));
+        if(h>0)ui_fill_gradient(u,453+slot*pitch,340-h,bar,h,bar/2,dir==1?RGBA8(106,249,255,255):RGBA8(176,143,255,255),dir==1?RGBA8(14,127,201,255):RGBA8(49,62,206,255));
     }
     }else{
     /* One immutable column per measured sample, right aligned. A fixed range
@@ -181,10 +183,10 @@ static void cm_overview(Ui*u,bool usb,bool online,const MtpServerStatus*m){
     for(int i=0;i<samples&&i<slots;i++){
         int slot=slots-samples+i;
         double v=cm_sample(usb,i,samples);
-        int h=transfer_chart_height(v,false,136);
+        int h=transfer_chart_scaled(v,cm_chart_scale[0],154);
         double down=wifi_graph_at(&cm_wifi_down,i);int dh=v>0?(int)(h*down/v):0;if(dh<0)dh=0;if(dh>h)dh=h;
-        if(dh)ui_rect_rounded(u,453+slot*pitch,340-dh,bar,dh,2,RGBA8(91,209,122,255));
-        if(h>dh)ui_rect_rounded(u,453+slot*pitch,340-h,bar,h-dh,2,RGBA8(79,163,255,255));
+        if(dh)ui_fill_gradient(u,453+slot*pitch,340-dh,bar,dh,bar/2,RGBA8(106,249,255,255),RGBA8(14,127,201,255));
+        if(h>dh)ui_fill_gradient(u,453+slot*pitch,340-h,bar,h-dh,bar/2,RGBA8(176,143,255,255),RGBA8(49,62,206,255));
     }
     }
     const char*name=NULL,*direction="";

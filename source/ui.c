@@ -500,6 +500,28 @@ static int gpu_tab;
 void ui_orbit_tab(int tab){gpu_tab=tab;}
 void ui_orbit_layout_changed(void){gpu_layout_pending=true;}
 static double gpu_last,gpu_start;
+static bool visual_qa;
+static double qa_last,present_last,present_interval;
+static unsigned boot_ms;
+static uint32_t *qa_pixels;
+static void (*visual_hook)(const uint32_t*,unsigned,unsigned,unsigned,unsigned);
+void ui_visual_qa(bool enabled){visual_qa=enabled;if(!enabled){free(qa_pixels);qa_pixels=NULL;}}
+void ui_visual_hook(void (*hook)(const uint32_t*,unsigned,unsigned,unsigned,unsigned)){visual_hook=hook;}
+void ui_boot_ms(unsigned ms){boot_ms=ms;}
+static void ui_visual_presented(Ui*ui){
+    double now=monotonic_ms();
+    if(present_last>0&&now-present_last<250)present_interval=present_interval>0?present_interval*.80+(now-present_last)*.20:now-present_last;
+    else present_interval=0;
+    present_last=now;
+    if(!visual_qa||gpu_busy||!visual_hook||now-qa_last<125.)return;
+    qa_last=now;
+    if(!qa_pixels)qa_pixels=malloc(640*360*4);
+    if(!qa_pixels)return;
+    bool ok=false;
+    if(ui->gpu)ok=orbit_gpu_capture(qa_pixels);
+    else if(ui->pixels){for(int y=0;y<360;y++)for(int x=0;x<640;x++)qa_pixels[y*640+x]=ui->pixels[(y*2)*(ui->stride/4)+x*2];ok=true;}
+    if(ok)visual_hook(qa_pixels,640,present_interval>0?(unsigned)(10000./present_interval):0,(unsigned)(present_interval*1000),boot_ms);
+}
 void ui_orbit_busy(bool busy){gpu_busy=busy;}
 void ui_orbit_focus(Ui*ui,int x,int y,int w,int h,int radius){
     if(!ui||!ui->gpu||!gpu_animation||w<12||h<12)return;
@@ -563,7 +585,7 @@ static void orbit_cpu_ribbons(Ui*ui,double now){
 }
 static void orbit_blit(Ui*ui,double progress,double now){
     double t=1.-progress;
-    int offset=(int)(8*t*t*t+0.5);
+    int offset=0;
     int alpha=(int)(256-30*t*t*t);
     for(int y=0;y<UI_HEIGHT;y++){
         u32*dst=ui->pixels+y*(ui->stride/4);
@@ -593,11 +615,11 @@ void ui_orbit_tick(Ui*ui){
         if(gpu_busy){gpu_was_busy=true;return;}
         double now=monotonic_ms();
         if(gpu_was_busy){gpu_was_busy=false;motion.playing=false;gpu_last=now;}
-        if(now-gpu_last<(motion.playing?1000./120.:1000./24.))return;
+        if(now-gpu_last<(motion.playing?1000./60.:1000./30.))return;
         double t=motion.playing?(now-gpu_start)/150.:1.;
         if(t>=1.){t=1.;motion.playing=false;}
         float ease=1.f-(float)pow(1.-t,3.);
-        if(!orbit_gpu_present(NULL,ease,(float)fmod(now/1000.,3600.),true))gpu_fallback(ui);
+        if(!orbit_gpu_present(NULL,ease,(float)fmod(now/1000.,3600.),true))gpu_fallback(ui);else ui_visual_presented(ui);
         gpu_last=now;return;
     }
     if(!motion.image||ui->active||!gpu_animation||!gpu_ready||!ui->framebuffer_open)return;
@@ -611,11 +633,12 @@ void ui_orbit_tick(Ui*ui){
     double t=motion.playing?(motion.last-motion.start)/150.:1.;
     if(t>=1.){t=1.;motion.playing=false;}
     orbit_blit(ui,t,motion.last);
-    framebufferEnd(&ui->framebuffer);ui->pixels=NULL;
+    ui_visual_presented(ui);framebufferEnd(&ui->framebuffer);ui->pixels=NULL;
 
 }
 
 void ui_exit(Ui* ui) {
+    ui_visual_qa(false);
     if(ui->gpu)orbit_gpu_close();ui->gpu=false;free(ui->gpu_pixels);ui->gpu_pixels=NULL;gpu_ready=false;
     free(motion.image);motion.image=NULL;motion.playing=false;
     for(int i=0;i<3;i++){stbi_image_free(orbit_pixels[i]);orbit_pixels[i]=NULL;}
@@ -700,7 +723,7 @@ void ui_end(Ui* ui) {
             orbit_gpu_scene(motion.page==200?2:motion.page==201?3:motion.page>=100?1:0);
             orbit_gpu_theme(gpu_tab);
             float progress=motion.playing?1.f-(float)pow(1.-fmin(1.,(now-gpu_start)/150.),3.):1.f;
-            if(!orbit_gpu_present(ui->gpu_pixels,progress,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);
+            if(!orbit_gpu_present(ui->gpu_pixels,progress,(float)fmod(now/1000.,3600.),gpu_animation&&!gpu_busy))gpu_fallback(ui);else ui_visual_presented(ui);
             ui->active=false;ui_record_frame(ui);return;
         }
         /* Keep just one immutable fallback frame, reused for transitions and
@@ -717,7 +740,7 @@ void ui_end(Ui* ui) {
                 if(!gpu_busy)orbit_blit(ui,progress,now);
             }
         }else{motion.playing=false;gpu_ready=false;if(!gpu_animation){free(motion.image);motion.image=NULL;}}
-        framebufferEnd(&ui->framebuffer);
+        ui_visual_presented(ui);framebufferEnd(&ui->framebuffer);
         ui->active = false;ui_record_frame(ui);
     }
 }

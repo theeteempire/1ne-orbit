@@ -74,3 +74,6 @@ void transfer_server_resume(TransferServer* s);
 
 /* Volatile paired-LAN import, never writes credentials to the SD. */
 bool transfer_server_take_cover_key(TransferServer* s,char out[33]);
+
+bool transfer_server_visual_wanted(TransferServer*server);
+void transfer_server_visual_capture(TransferServer*server,const uint32_t*rgba,unsigned stride,unsigned fps10,unsigned frame_us,unsigned boot_ms);

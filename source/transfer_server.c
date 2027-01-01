@@ -120,6 +120,8 @@ struct TransferServer {
     uint64_t down_bps;
     uint64_t up_bps;
     _Atomic u64 remote_wanted_until;
+    _Atomic bool remote_visual;
+    unsigned qa_fps10,qa_frame_us,qa_boot_ms;
     _Atomic u64 remote_quiet_until;
     _Atomic int remote_file_requests;
     char remote_client[33];
@@ -1031,6 +1033,7 @@ static bool remote_owner_locked(TransferServer* s, const char* client) {
 }
 static void remote_clear_locked(TransferServer* s) {
     s->remote_wanted_until=0;
+    s->remote_visual=false;
     s->remote_client[0]=0;
     s->frame_valid=false;
     free(s->frame); s->frame=NULL;
@@ -1054,6 +1057,7 @@ static void handle_remote_control(TransferServer* s,int fd,const char* query,boo
         }
         remote_clear_locked(s);
         memcpy(s->remote_client,client,33);
+        char visual[8]={0};query_get(query,"visual",visual,sizeof visual);s->remote_visual=!strcmp(visual,"1");
         s->remote_wanted_until=armGetSystemTick()+armNsToTicks(REMOTE_LEASE_NS);
     }else if(!strcmp(client,s->remote_client))remote_clear_locked(s);
     mutexUnlock(&s->frame_lock);
@@ -1072,6 +1076,7 @@ static void handle_screen(TransferServer* s,int fd,const char* query) {
     if(remote_busy(s)){s->frame_valid=false;mutexUnlock(&s->frame_lock);remote_empty(fd,"transfer");return;}
     if(!s->frame_valid || !s->frame){mutexUnlock(&s->frame_lock);remote_empty(fd,"waiting");return;}
     uint32_t id=s->frame_id;
+    unsigned fps=s->qa_fps10,frame_us=s->qa_frame_us,boot=s->qa_boot_ms;bool visual=s->remote_visual;
     if(s->frame_sending || id==strtoul(since,NULL,10)){mutexUnlock(&s->frame_lock);remote_empty(fd,"unchanged");return;}
     unsigned char* snapshot=malloc(REMOTE_RGB_SIZE);
     if(!snapshot){mutexUnlock(&s->frame_lock);send_json_error(fd,503,"frame memory");return;}
@@ -1088,7 +1093,7 @@ static void handle_screen(TransferServer* s,int fd,const char* query) {
         /* A slow screen client must not hold a worker/socket for ten seconds. */
         struct timeval short_timeout={.tv_sec=1,.tv_usec=0};
         setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&short_timeout,sizeof short_timeout);
-        if(send_fmt(fd,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %zu\r\nX-Frame-Id: %u\r\nX-Remote-State: live\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",size,id)==0)send_all(fd,png,size);
+        if(send_fmt(fd,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %zu\r\nX-Frame-Id: %u\r\nX-Remote-State: live\r\nX-Visual-QA: %u\r\nX-Present-Fps10: %u\r\nX-Frame-Us: %u\r\nX-Boot-Ms: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",size,id,(unsigned)visual,fps,frame_us,boot)==0)send_all(fd,png,size);
     }
     free(png);mutexLock(&s->frame_lock);s->frame_sending=false;mutexUnlock(&s->frame_lock);
 }
@@ -1796,6 +1801,20 @@ void transfer_server_stop(TransferServer* s) {
 bool transfer_server_remote_wanted(TransferServer* s) {
     return s && armGetSystemTick()<s->remote_wanted_until && !remote_busy(s);
 }
+bool transfer_server_visual_wanted(TransferServer*s){return transfer_server_remote_wanted(s)&&s->remote_visual;}
+void transfer_server_visual_capture(TransferServer*s,const uint32_t*rgba,unsigned stride,unsigned fps10,unsigned frame_us,unsigned boot_ms){
+    if(!rgba||stride<REMOTE_WIDTH||!transfer_server_visual_wanted(s))return;
+    mutexLock(&s->frame_lock);
+    if(transfer_server_visual_wanted(s)&&!s->frame_sending){
+        if(!s->frame)s->frame=malloc(REMOTE_RGB_SIZE);
+        if(s->frame){
+            for(unsigned y=0;y<REMOTE_HEIGHT;y++)for(unsigned x=0;x<REMOTE_WIDTH;x++){uint32_t c=rgba[y*stride+x];unsigned j=(y*REMOTE_WIDTH+x)*3;s->frame[j]=c;s->frame[j+1]=c>>8;s->frame[j+2]=c>>16;}
+            s->qa_fps10=fps10;s->qa_frame_us=frame_us;s->qa_boot_ms=boot_ms;
+            if(!++s->frame_id)++s->frame_id;s->frame_valid=true;
+        }
+    }
+    mutexUnlock(&s->frame_lock);
+}
 bool transfer_server_remote_needs_frame(TransferServer* s) {
     if(!s || !s->remote_wanted_until)return false;
     mutexLock(&s->frame_lock);
@@ -1805,7 +1824,7 @@ bool transfer_server_remote_needs_frame(TransferServer* s) {
     mutexUnlock(&s->frame_lock);return need;
 }
 void transfer_server_capture_frame(TransferServer* s,const unsigned int* pixels,unsigned int stride_pixels) {
-    if(!pixels || stride_pixels<UI_WIDTH || !transfer_server_remote_wanted(s))return;
+    if(!pixels || stride_pixels<UI_WIDTH || !transfer_server_remote_wanted(s)||s->remote_visual)return;
     mutexLock(&s->frame_lock);
     if(!transfer_server_remote_wanted(s)){mutexUnlock(&s->frame_lock);return;}
     if(!s->frame)s->frame=malloc(REMOTE_RGB_SIZE);

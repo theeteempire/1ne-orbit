@@ -92,3 +92,7 @@ void ui_image_rounded(Ui* ui, int x, int y, int width, int height, int radius,
 /// Loads a PNG/JPEG from SD into an RGBA8 buffer. Caller frees pixels.
 int ui_load_image_memory(const unsigned char* data, size_t length, u32** pixels, int* width, int* height);
 int ui_load_image(const char* path, u32** pixels, int* width, int* height);
+
+void ui_visual_qa(bool enabled);
+void ui_visual_hook(void (*hook)(const uint32_t*,unsigned,unsigned,unsigned,unsigned));
+void ui_boot_ms(unsigned ms);

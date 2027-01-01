@@ -13,6 +13,12 @@ int main(void){
     assert(transfer_chart_height(36000000.,false,136)==old);
     assert(transfer_chart_height(900000000.,true,136)==136);
     assert(transfer_chart_height(0,false,136)==0);
+    double scale=transfer_chart_scale(0,20000000.,false);
+    int first=transfer_chart_scaled(10000000.,scale,154);
+    assert(first>0&&transfer_chart_scale(scale,1000000.,false)==scale);
+    double higher=transfer_chart_scale(scale,60000000.,false);
+    assert(higher>scale&&transfer_chart_scaled(10000000.,higher,154)<first);
+    assert(transfer_chart_scaled(60000000.,higher,154)>transfer_chart_scaled(20000000.,higher,154));
     WifiGraph graph={0};
     assert(!wifi_graph_sample(&graph,0,100,100));
     assert(wifi_graph_sample(&graph,36000000,200,100));

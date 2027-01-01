@@ -34,7 +34,7 @@ for i,(page,code) in enumerate([("Library",gallery),("Connections",connections),
     assert f'orbit_shell(u,{i},"{page}"' in code,page
     for old in ("primary_header(","primary_tabs(","primary_popup(","ds_home("):
         assert old not in code+main,old
-assert 'touch_add(10,12,70,72,TCH_PRIMARY,7)' in shell
+assert 'touch_add(10,12,70,72,TCH_PRIMARY,g_settings.launcher_enabled?7:0)' in shell
 assert 'actions[]={7,0,6,1,2,4,3}' in shell
 assert 'orbit_battery(u,1042,39,true)' in shell
 assert 'section_open(4)' not in main
@@ -87,7 +87,7 @@ typedef struct { int kind,index; } TouchRegion;
 static int g_section_view, g_transfer_tab, g_setting_row, g_selected, g_scroll_page;
 static int ds_section,cm_section,g_category,g_filter,g_scroll_pixels,g_scroll_velocity;
 static int request, action, search;
-static struct {bool games_enabled;int library_layout;} g_settings;
+static struct {bool games_enabled,launcher_enabled;int library_layout;} g_settings;
 static bool g_settings_screen,g_show_transfer_panel,g_log_screen,g_versions_screen,g_repo_manager;
 static bool ds_inside,cm_expanded,gallery_details,ds_theme_picker,g_sidebar_focus,g_scroll_settling;
 static char g_search[4];
@@ -114,7 +114,7 @@ static void go(int id){
     assert(!request);
 }
 int main(void){
-    const int pages[]={7,0,1,2,4,3};
+    g_settings.launcher_enabled=true;const int pages[]={7,0,1,2,4,3};
     for(int i=0;i<6;i++) for(int j=0;j<6;j++){
         go(pages[i]);
         g_repo_manager=g_versions_screen=g_log_screen=cm_expanded=true;
@@ -152,7 +152,7 @@ assert all(name in layouts for name in ("Orbit Compact","Orbit Shelf","Orbit Flo
 print("PASS: native Launcher routing and safety boundaries")
 
 # Performance routes: revisiting Launcher/Games uses the current snapshots.
-assert 'if(view==7)launcher_enter();' in main and 'if(view==6) game_enter();' in main
+assert 'if(view==7){if(!launcher_ready)launcher_cache_load();launcher_enter();}' in main and 'if(view==6) game_enter();' in main
 assert 'launcher_build(&launcher_snapshot)' in launcher and 'launcher_image_worker' in launcher
 assert 'ds_draw_launcher_layouts' in prefs and 'ds_launcher_picker' in main
 games=Path("source/orbit_games.inc").read_text()

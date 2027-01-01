@@ -89,6 +89,7 @@ int settings_save(const char* path, const AppSettings* settings, char* err, size
     fprintf(file, ",\n  \"gamesEnabled\": %d,\n  \"gamesFolder\": ", settings->games_enabled);
     write_json_string(file, settings->games_folder);
     fprintf(file, ",\n  \"launcherLayout\": %d,\n  \"launcherStartup\": %d,\n  \"launcherColumns\": %d",settings->launcher_layout,settings->launcher_startup,settings->launcher_columns);
+    fprintf(file, ",\n  \"launcherEnabled\": %d",settings->launcher_enabled);
     fprintf(file, ",\n  \"gamesView\": %d,\n  \"libraryLayout\": %d,\n  \"localReports\": %d",settings->games_view,settings->library_layout,settings->local_reports);
     fprintf(file, ",\n  \"featuredRank\": %d", settings->featured_rank);
     fprintf(file, ",\n  \"navigationLayout\": %d", settings->navigation_layout);
@@ -196,6 +197,7 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
     settings->button_theme = DEFAULT_BUTTON_THEME;
     settings->list_view = 0;
     settings->launcher_columns=6;
+    settings->games_enabled=true;settings->launcher_enabled=true;
     settings->gallery_rows=4;settings->list_rows=8;
     settings->ignore_sha = false;
     settings->animations = true;
@@ -304,8 +306,9 @@ int settings_load(const char* path, AppSettings* settings, char* err, size_t err
             } else if (key_length == 8 && memcmp(key_text, "listView", 8) == 0) {
                 settings->list_view = number != 0;
             } else if(key_length==12&&!memcmp(key_text,"gamesEnabled",12)){settings->games_enabled=number!=0;
+            } else if(key_length==15&&!memcmp(key_text,"launcherEnabled",15)){settings->launcher_enabled=number!=0;
             } else if(key_length==14&&!memcmp(key_text,"launcherLayout",14)){if(number>=0&&number<7)settings->launcher_layout=number;
-            } else if(key_length==9&&!memcmp(key_text,"gamesView",9)){if(number>=0&&number<5)settings->games_view=number;
+            } else if(key_length==9&&!memcmp(key_text,"gamesView",9)){if(number>=0&&number<8)settings->games_view=number;
             } else if(key_length==13&&!memcmp(key_text,"libraryLayout",13)){if(number>=0&&number<6)settings->library_layout=number;
             } else if(key_length==12&&!memcmp(key_text,"localReports",12)){settings->local_reports=number!=0;
             } else if(key_length==15&&!memcmp(key_text,"launcherStartup",15)){if(number>=0&&number<3)settings->launcher_startup=number;
