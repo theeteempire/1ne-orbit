@@ -1,36 +1,33 @@
-﻿# sw2store
+# 1ne Orbit
 
-SW2 Store is a homebrew store app for **Nintendo Switch 2 + kaiHEN**.
+> **A new beginning — 1ne Orbit 1.0 is in development.**
 
-It reads the catalog from [theeteempire/sw2store-catalog](https://github.com/theeteempire/sw2store-catalog), shows install/update status, and verifies SHA-256 before installing `.nro` packages.
+1ne Orbit is the next generation of our Nintendo Switch 2 homebrew launcher, library and store. The previous AllNROStore / SW2 Store series is part of our history; its existing releases and source history remain available for reference.
 
-## Features
+## Introducing 1ne Orbit 1.0
 
-- Catalog sync from `sw2store-catalog` (manual sync + automatic background sync every hour).
-- Install / update / delete homebrew packages from trusted catalog entries.`n- Suggest and add catalog repositories from sw2store-catalog discovery.
-- SHA-256 verification before install.
-- Local catalog fallback when network is unavailable.
+A new identity, a new version series and a redesigned experience:
+- A cinematic, animated orbital environment and a unified glass interface.
+- A redesigned Launcher, Store, Games, Transfers, Files, Downloads and Settings experience.
+- Clearer download and update management, including a planned Update All workflow.
+- An emphasis on visual quality, responsiveness and preservation of existing application and transfer functionality.
 
-## Catalog
+The screenshots and design plans are still under development. **Version 1.0 has not been released yet.** The previous release archive remains accessible on the [Releases page](https://github.com/theeteempire/1ne-orbit/releases). We will publish a verified 1.0 build only after testing.
 
-Default catalog:
+## Official Orbit Catalog
 
-```text
-https://raw.githubusercontent.com/theeteempire/sw2store-catalog/refs/heads/main/catalog.json
-```
+- [Orbit Catalog](https://github.com/theeteempire/orbit-catalog)
+- [Live catalog JSON](https://raw.githubusercontent.com/theeteempire/orbit-catalog/refs/heads/main/catalog.json)
 
-Catalog source and rules live in [sw2store-catalog](https://github.com/theeteempire/sw2store-catalog).
+The catalog is separately maintained for Nintendo Switch 2 homebrew applications. Existing catalog and release history is preserved.
 
 ## Build
 
-Requires devkitPro / Switch 2 homebrew toolchain.
+Requires devkitPro and the compatible Switch homebrew toolchain.
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
 make -j4
 ```
 
-## License
-
 See [LICENSE](LICENSE).
-
